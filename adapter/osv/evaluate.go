@@ -67,10 +67,12 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	// 2. Fall back to ecosystem+name+version queries when OSV's PURL indexing
 	// strays from the PURL spec (VS Code / Open VSX extensions, mixed-case Go
 	// module paths, and Alpine APK PURLs with a ?distro= qualifier) (#96).
+	// Every fallback query is executed and deduplicated by advisory ID so
+	// advisories split across casing variants on OSV are never missed.
 	var fallbackEco, fallbackPkg string
-	// fallbackTried lists each fallback sent to OSV as "<ecosystem>/<name>".
 	var fallbackTried []string
 	if len(vulns) == 0 {
+		seenIDs := make(map[string]struct{})
 		for _, fbReq := range buildFallbackQueries(queryPURL) {
 			fbVulns, fbPages, fbErr := a.queryAllPages(ctx, fbReq)
 			if fbErr != nil {
@@ -80,13 +82,18 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 				fallbackTried = append(fallbackTried, fbReq.Package.Ecosystem+"/"+fbReq.Package.Name)
 			}
 			rawPages = append(rawPages, fbPages...)
-			if len(fbVulns) > 0 {
-				vulns = fbVulns
-				if fbReq.Package != nil {
-					fallbackEco = fbReq.Package.Ecosystem
-					fallbackPkg = fbReq.Package.Name
+			if len(fbVulns) > 0 && fallbackEco == "" && fbReq.Package != nil {
+				fallbackEco = fbReq.Package.Ecosystem
+				fallbackPkg = fbReq.Package.Name
+			}
+			for _, v := range fbVulns {
+				if v.ID != "" {
+					if _, dup := seenIDs[v.ID]; dup {
+						continue
+					}
+					seenIDs[v.ID] = struct{}{}
 				}
-				break
+				vulns = append(vulns, v)
 			}
 		}
 	}

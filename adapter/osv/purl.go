@@ -60,10 +60,13 @@ func mapOSVQueryPURL(canonicalPURL string) string {
 }
 
 // validateOSVQueryPURL fails closed on PURLs that OSV cannot answer correctly.
-// An Alpine PURL without "?distro=" matches nothing on OSV, by PURL or by
-// name, because OSV files every Alpine advisory under a release ("Alpine:v3.14").
-// Without this check such a PURL would be reported as clean (#96).
+// An Alpine PURL without "?distro=" or a VS Code extension with an unknown
+// "?repository_url=" matches nothing on OSV and would otherwise be reported
+// as clean (#96).
 func validateOSVQueryPURL(queryPURL string) error {
+	if err := validateVSCodeRepositoryURL(queryPURL); err != nil {
+		return err
+	}
 	rest, ok := strings.CutPrefix(queryPURL, apkAlpinePURLPrefix)
 	if !ok {
 		return nil

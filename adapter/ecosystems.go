@@ -100,6 +100,12 @@ func ValidateVersionedPURL(
 			Message: fmt.Sprintf("%s adapter requires a PURL namespace for ecosystem %q", providerSlug, purlType),
 		}
 	}
+	if forbidsPURLNamespace(Ecosystem(purlType)) && hasPURLNamespace(canonical) {
+		return "", "", &AdapterError{
+			Code:    ErrUnsupportedInput,
+			Message: fmt.Sprintf("%s adapter does not allow a PURL namespace for ecosystem %q", providerSlug, purlType),
+		}
+	}
 	// Reject semver/comparator/bracket version ranges in @version while allowing
 	// '~' inside exact Debian/RPM/pre-release versions (e.g. 1.2.3~rc1) and '+'
 	// in build metadata (#95, #96, #97).
@@ -119,6 +125,19 @@ func requiresPURLNamespace(eco Ecosystem) bool {
 	switch eco {
 	case EcosystemMaven, EcosystemComposer, EcosystemDeb, EcosystemAPK,
 		EcosystemRPM, EcosystemSwift, EcosystemVSCodeExtension:
+		return true
+	default:
+		return false
+	}
+}
+
+// forbidsPURLNamespace reports whether the PURL specification prohibits a
+// namespace segment for eco, preventing malformed coordinates such as
+// "pkg:pypi/ns/requests@2.31.0" from producing silent false negatives (#96).
+func forbidsPURLNamespace(eco Ecosystem) bool {
+	switch eco {
+	case EcosystemPyPI, EcosystemCargo, EcosystemGem, EcosystemNuGet,
+		EcosystemCRAN, EcosystemBioconductor, EcosystemHackage, EcosystemPub:
 		return true
 	default:
 		return false

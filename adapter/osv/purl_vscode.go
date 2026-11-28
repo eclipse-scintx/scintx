@@ -22,6 +22,10 @@ const (
 	vscodeExtensionPURLPrefix = "pkg:" + string(adapter.EcosystemVSCodeExtension) + "/"
 	// marketplaceHost is the host of the Microsoft Visual Studio Marketplace.
 	marketplaceHost = "marketplace.visualstudio.com"
+	// openVSXHost is the host of the Eclipse Open VSX Registry.
+	openVSXHost = "open-vsx.org"
+	// openVSXOSVEcosystem is the OSV ecosystem string for Open VSX extensions.
+	openVSXOSVEcosystem = "VSCode:https://open-vsx.org"
 )
 
 // buildVSCodeQueries returns the OSV queries for a pkg:vscode-extension PURL,
@@ -69,29 +73,50 @@ func parseVSCodeExtensionPURL(purl string) (extName, version, ecosystem string, 
 
 // resolveVSCodeEcosystem maps the PURL spec's optional repository_url qualifier
 // onto OSV's VSCode ecosystem naming ("VSCode" by default for Microsoft Visual
-// Studio Marketplace, or "VSCode:<repository_url>" for Open VSX) (#96).
-//
-// The scheme and host are lowercased first. URL hosts are not case sensitive,
-// but OSV compares the ecosystem string exactly, so "https://Open-VSX.org"
-// matched nothing and a malicious extension was reported as clean.
-//
-// The Marketplace is detected by its exact host (or a subdomain of it). The
-// old substring test also accepted hosts such as
-// "notmarketplace.visualstudio.com.evil.example".
+// Studio Marketplace, or "VSCode:https://open-vsx.org" for Open VSX) (#96).
 func resolveVSCodeEcosystem(rawQuery string) string {
+	eco, err := parseVSCodeRepositoryEcosystem(rawQuery)
+	if err != nil {
+		return vscodeEcosystem
+	}
+	return eco
+}
+
+// validateVSCodeRepositoryURL rejects pkg:vscode-extension PURLs whose
+// repository_url qualifier is malformed or names a registry that OSV does not
+// index, preventing silent false-clean evaluations (#96).
+func validateVSCodeRepositoryURL(queryPURL string) error {
+	rest, ok := strings.CutPrefix(queryPURL, vscodeExtensionPURLPrefix)
+	if !ok {
+		return nil
+	}
+	_, rawQuery := splitPURLCoordAndQuery(rest)
+	_, err := parseVSCodeRepositoryEcosystem(rawQuery)
+	return err
+}
+
+func parseVSCodeRepositoryEcosystem(rawQuery string) (string, error) {
 	repoURL := strings.TrimRight(extractQualifier(rawQuery, qualifierRepositoryURL), "/")
 	if repoURL == "" {
-		return vscodeEcosystem
+		return vscodeEcosystem, nil
 	}
 	parsed, err := url.Parse(repoURL)
-	if err != nil || parsed.Host == "" {
-		// Not a usable URL. Pass it through unchanged; OSV will match nothing.
-		return vscodeEcosystem + ":" + repoURL
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return "", &adapter.AdapterError{
+			Code:    adapter.ErrUnsupportedInput,
+			Message: "osv adapter requires a valid http(s) repository_url on vscode-extension PURLs",
+		}
 	}
-	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	parsed.Host = strings.ToLower(parsed.Host)
-	if host := parsed.Hostname(); host == marketplaceHost || strings.HasSuffix(host, "."+marketplaceHost) {
-		return vscodeEcosystem
+	host := strings.ToLower(parsed.Hostname())
+	switch {
+	case host == marketplaceHost || strings.HasSuffix(host, "."+marketplaceHost):
+		return vscodeEcosystem, nil
+	case host == openVSXHost:
+		return openVSXOSVEcosystem, nil
+	default:
+		return "", &adapter.AdapterError{
+			Code:    adapter.ErrUnsupportedInput,
+			Message: "osv adapter only supports Visual Studio Marketplace and Open VSX for vscode-extension PURLs",
+		}
 	}
-	return vscodeEcosystem + ":" + strings.TrimRight(parsed.String(), "/")
 }

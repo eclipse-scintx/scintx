@@ -46,6 +46,7 @@ var (
 	purlRe         = regexp.MustCompile(`^pkg:([^/#?]+)((?:/[^?#]*)?)(([?#].*)?)$`)
 	purlTypeRe     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9.+-]*$`)
 	qualifierKeyRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]*$`)
+	pypiSepRunRe   = regexp.MustCompile(`[-_]+`)
 )
 
 type parsedPurl struct {
@@ -108,9 +109,9 @@ func parsePurl(purl string) (*parsedPurl, error) {
 		return nil, err
 	}
 	if typ == "pypi" {
-		// Per the PURL specification for pypi (PEP 503), underscores in PyPI
-		// package names must be replaced with dashes (#96).
-		p.Name = strings.ReplaceAll(p.Name, "_", "-")
+		// Per the PURL specification for pypi (PEP 503), runs of underscores
+		// and dashes in PyPI package names collapse to a single dash (#96).
+		p.Name = pypiSepRunRe.ReplaceAllString(p.Name, "-")
 	}
 	if p.Name == "" || strings.Contains(p.Name, "/") {
 		return nil, fmt.Errorf("invalid purl package coordinates in %s", purl)

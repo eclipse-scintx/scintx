@@ -36,6 +36,10 @@ func TestOSVPURLConformanceMatrix(t *testing.T) {
 			_, _ = w.Write([]byte(`{"vulns":[{"id":"MAL-2025-191158","summary":"Malicious Open VSX extension"}]}`))
 		case q.Package.Ecosystem == "VSCode:https://open-vsx.org" && q.Package.Name == "aquasecurityofficial.trivy-vulnerability-scanner" && q.Version == "1.8.12":
 			_, _ = w.Write([]byte(`{"vulns":[{"id":"MAL-2026-2230","summary":"Compromised Open VSX extension"}]}`))
+		case q.Package.Ecosystem == "VSCode" && q.Package.Name == "DualCase.Ext" && q.Version == "1.0.0":
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"MAL-2026-0001","summary":"First finding"}]}`))
+		case q.Package.Ecosystem == "VSCode" && q.Package.Name == "dualcase.ext" && q.Version == "1.0.0":
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"MAL-2026-0001","summary":"Duplicate"},{"id":"MAL-2026-0002","summary":"Second finding"}]}`))
 		case q.Package.Ecosystem == "Go" && q.Package.Name == "github.com/Masterminds/vcs" && q.Version == "1.13.0":
 			_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-6635-c626-vj4r","summary":"Command injection in Masterminds/vcs"}]}`))
 		case q.Package.Ecosystem == "Alpine:v3.14" && q.Package.Name == "libstdc++" && q.Version == "10.3.1-r1":
@@ -66,7 +70,10 @@ func TestOSVPURLConformanceMatrix(t *testing.T) {
 			wantFinding: "MAL-2025-191158",
 			wantEco:     "VSCode:https://open-vsx.org",
 			wantPkg:     "CodeInKlingon.git-worktree-menu",
-			wantTried:   []string{"VSCode:https://open-vsx.org/CodeInKlingon.git-worktree-menu"},
+			wantTried: []string{
+				"VSCode:https://open-vsx.org/CodeInKlingon.git-worktree-menu",
+				"VSCode:https://open-vsx.org/codeinklingon.git-worktree-menu",
+			},
 		},
 		{
 			id:          "OSV-2 (mixed-case input falling back to lowercase Open VSX record)",
@@ -132,5 +139,18 @@ func TestOSVPURLConformanceMatrix(t *testing.T) {
 		RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
 	}); !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
 		t.Fatalf("expected non-retryable ErrUnsupportedInput on Alpine PURL without ?distro=, got %v", err)
+	}
+
+	// Verify fallback query completeness: advisories across both casing variants are unioned and deduplicated (#96).
+	dualRes, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+		Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/DualCase/Ext@1.0.0"},
+		RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
+	})
+	if err != nil {
+		t.Fatalf("DualCase Evaluate failed: %v", err)
+	}
+	dualFindings := dualRes.Report.Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Findings
+	if len(dualFindings) != 2 || dualFindings[0].ID != "MAL-2026-0001" || dualFindings[1].ID != "MAL-2026-0002" {
+		t.Fatalf("expected 2 deduplicated findings across fallback queries, got %+v", dualFindings)
 	}
 }

@@ -34,8 +34,10 @@ func TestCanonicalPurl_DecodesAndFoldsCase(t *testing.T) {
 		"pkg:rpm/AlmaLinux/NetworkManager@1.30.0-7.el8": "pkg:rpm/almalinux/NetworkManager@1.30.0-7.el8",
 		"pkg:apk/ALPINE/OpenSSL@1.1.1k-r0?distro=v3.14": "pkg:apk/alpine/openssl@1.1.1k-r0?distro=v3.14",
 		"pkg:pub/HTTP@0.13.0":                           "pkg:pub/http@0.13.0",
-		// PyPI package names fold case and replace '_' with '-' (#96).
+		// PyPI package names fold case and collapse runs of '_' and '-' (#96).
 		"pkg:pypi/Django_Debug_Toolbar@3.2": "pkg:pypi/django-debug-toolbar@3.2",
+		"pkg:pypi/My__Custom---Pkg@1.0.0":   "pkg:pypi/my-custom-pkg@1.0.0",
+		"pkg:pypi/zope.interface@6.0":       "pkg:pypi/zope.interface@6.0",
 		// "+" is not unreserved, so the canonical form encodes it.
 		"pkg:npm/foo@1.0.0+build": "pkg:npm/foo@1.0.0%2Bbuild",
 	}

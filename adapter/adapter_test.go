@@ -117,10 +117,11 @@ func TestAvailabilityAndErrorClassifiers(t *testing.T) {
 }
 
 func TestValidateVersionedPURL(t *testing.T) {
-	supported := []Ecosystem{EcosystemNPM, EcosystemMaven, EcosystemGolang, EcosystemRPM, EcosystemVSCodeExtension}
+	supported := []Ecosystem{EcosystemNPM, EcosystemPyPI, EcosystemCargo, EcosystemMaven, EcosystemGolang, EcosystemRPM, EcosystemVSCodeExtension}
 
 	for _, valid := range []string{
 		"pkg:npm/lodash@4.17.20",
+		"pkg:pypi/requests@2.31.0",
 		"pkg:rpm/fedora/openssl@3.0.8~rc1",
 		"pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible",
 	} {
@@ -136,6 +137,8 @@ func TestValidateVersionedPURL(t *testing.T) {
 		"pkg:maven/commons-text@1.9",
 		"pkg:rpm/openssl@3.0.8",
 		"pkg:vscode-extension/trivy@1.8.12",
+		"pkg:pypi/unexpected-ns/requests@2.31.0",
+		"pkg:cargo/unexpected-ns/serde@1.0.0",
 		"pkg:npm/lodash@^4.17.0",
 		"pkg:npm/lodash@~4.17.0",
 		"pkg:npm/lodash@>=4.0.0",
