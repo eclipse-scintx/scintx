@@ -4,6 +4,28 @@ Eclipse SCINTX accepts Package URLs (PURLs) as defined by [`package-url/purl-spe
 
 Each entry has a stable ID (`OSV-1`, `OSSI-1`, and so on). The conformance tests in `adapter/osv/conformance_test.go` and `adapter/ossindex/conformance_test.go` use the same IDs.
 
+## Overview
+
+SCINTX aims to follow the PURL specification. A client should be able to send any valid PURL and get a correct answer. Many providers do not follow the specification fully, so a valid PURL can match nothing, or match the wrong package. Each adapter therefore translates the PURL into the form its provider understands.
+
+These are the general cases and how SCINTX handles them. The numbered sections below give the details for each provider.
+
+| Where a provider differs from the specification | What SCINTX does |
+|---|---|
+| It does not ignore qualifiers or the subpath. A PURL that carries them matches nothing. | The adapter removes the qualifiers that only pick a file or build of the same release, and the subpath. |
+| It only covers one registry, but a qualifier names another registry, release, or variant. | The adapter refuses the PURL. Removing that qualifier would make the provider answer for a different package. |
+| It needs a qualifier to tell packages apart, such as the release of a Linux distribution. | The adapter refuses a PURL without it, and the error says why. |
+| It does not know a PURL type, or uses its own name for the ecosystem. | The adapter maps the PURL to the provider's own ecosystem and package name, and queries by those. |
+| It compares names in a different letter case than the specification says. | SCINTX keeps the case as submitted. The adapter also tries the other spelling where needed. |
+| It compares the version as plain text. A prefix or percent-encoding changes the match. | SCINTX sends the version as submitted and decodes percent-encoding. Send the version as the registry lists it. |
+
+Two rules hold in every case:
+
+- **SCINTX never guesses.** When an adapter cannot translate a PURL safely, it refuses the PURL. That adapter's report is marked `errored` with the reason. The submission ends as `partial` if another provider answered, and as `failed` if none did.
+- **The translation is recorded.** Each report's `responseMetadata` shows what was really sent to the provider.
+
+## Contents
+
 - [1. OSV.dev](#1-osvdev)
 - [2. Sonatype OSS Index](#2-sonatype-oss-index)
 - [3. SCINTX deviations from the PURL specification](#3-scintx-deviations-from-the-purl-specification)

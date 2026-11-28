@@ -97,6 +97,14 @@ Provider adapters are configured with environment variables only.
 - **OSS Index is off by default.** It runs only when a token or a base URL is set.
 - **Both adapters scan Package URLs only.** A PURL must carry an exact version.
 
+### Package URL conformance
+
+The gateway aims to follow the [Package URL specification](https://github.com/package-url/purl-spec). A client should be able to send any valid PURL and get a correct answer.
+
+Many providers do not follow the specification fully. A valid PURL can then match nothing, or match the wrong package. So each adapter translates the PURL into the form its provider understands. When it cannot do that safely, it refuses the PURL and reports why. It never guesses.
+
+[docs/PURL_CONFORMANCE.md](docs/PURL_CONFORMANCE.md) lists the cases and how each one is handled.
+
 ---
 
 ## Walkthrough: Submit, Poll Status, and Validation Error
@@ -115,7 +123,7 @@ curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
 curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>
 ```
 
-A scanned submission ends as `completed`. Its `reports` array holds one report per provider, with the findings for each capability and check.
+The `reports` array of a scanned submission holds one report per provider, with the findings for each capability and check.
 
 A submission has three final states:
 
@@ -155,7 +163,7 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
 
 - **Persistent state retention (`SQLite` & `PostgreSQL`):** Submissions are persisted via `database/sql` (`internal/gateway/sql_store.go`). By default, the gateway uses a pure-Go embedded SQLite database (`file:data/scintx.db` locally, `file:/data/scintx.db` in containers) with Write-Ahead Logging (`WAL`). For multi-instance deployments, set `SCINTX_DATABASE_URL` (or `SCINTX_DATABASE_URL_FILE`) to a `postgres://...` connection URI.
 - **Self-healing restart behavior (no stuck scans):** Work is claimed from the persistent store using time-bounded leases (`lease_until`) and an execution attempt counter (`attempts`). If the gateway restarts or crashes while a submission is in `accepted` or `running` state, the submission is not killed: once its lease expires, the gateway's normal worker loop automatically re-claims and completes it. If a submission repeatedly fails or crashes across `DefaultMaxAttempts` (3 attempts), it automatically transitions to terminal `failed` state (fail-closed) so scans never get stuck and no separate recovery service is required.
-- **Retries and deploys:** An attempt that fails with a retryable error is retried after a backoff (5s, then 10s). An attempt that a graceful shutdown cuts short is released at once and does not count toward the 3-attempt limit. The `attempts` field counts every claim; the `interruptions` field counts the ones a shutdown cut short.
+- **Retries and deploys:** An attempt that fails with a retryable error is retried after a backoff (5s, then 10s). If a provider still fails after the last attempt, the submission ends as `partial` when another provider answered, and as `failed` when none did. An attempt that a graceful shutdown cuts short is released at once and does not count toward the 3-attempt limit. The `attempts` field counts every claim; the `interruptions` field counts the ones a shutdown cut short.
 - **Uploaded content (`SCINTX_BLOB_DIR`):** The bytes of a `content` upload are streamed to a file in the blob directory (`data/blobs` locally, `/data/blobs` in containers) so provider adapters can read them. An upload uses a small fixed amount of memory, whatever the file size, so many uploads at once do not grow memory. The file is deleted as soon as its submission reaches `completed`, `partial` or `failed`. It is kept across retries and graceful shutdowns, because the next attempt still needs it. A background sweep (once per minute, and at startup) removes anything a crash left behind.
 - **Deployment limitations:**
   - Embedded SQLite supports a single gateway container instance; multi-replica deployments require PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`).
