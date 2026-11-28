@@ -1,0 +1,118 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+package adapter
+
+import (
+	"math"
+	"testing"
+)
+
+// TestCVSSV4OfficialVectors verifies that cvssV4BaseScore and
+// SeverityFromCVSSScore match the official FIRST.org CVSS v4.0 specification
+// scoring examples and equivalence-class boundaries (#94, #98).
+func TestCVSSV4OfficialVectors(t *testing.T) {
+	cases := []struct {
+		vector    string
+		wantScore float64
+		wantSev   Severity
+	}{
+		{
+			// Maximum severity (MacroVector 000000 with MSI:S).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/MSI:S",
+			wantScore: 10.0,
+			wantSev:   SeverityCritical,
+		},
+		{
+			// Maximum Base-only vector (MacroVector 000100).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H",
+			wantScore: 10.0,
+			wantSev:   SeverityCritical,
+		},
+		{
+			// High vulnerable impact, no subsequent impact (MacroVector 000200).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+			wantScore: 9.3,
+			wantSev:   SeverityCritical,
+		},
+		{
+			// PR:L with full vulnerable + subsequent impact (MacroVector 100100 = 9.4 Critical).
+			// Previously misclassified as High by the heuristic.
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H",
+			wantScore: 9.4,
+			wantSev:   SeverityCritical,
+		},
+		{
+			// AT:P and PR:L with high vulnerable impact (MacroVector 110200 = 7.7 High).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+			wantScore: 7.7,
+			wantSev:   SeverityHigh,
+		},
+		{
+			// Subsequent-only low integrity impact (MacroVector 002201 = 6.9).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N",
+			wantScore: 6.9,
+			wantSev:   SeverityMedium,
+		},
+		{
+			// Low vulnerable and subsequent impact with PR:L/UI:P (MacroVector 102201 = 5.1 Medium).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:P/VC:L/VI:L/VA:N/SC:L/SI:L/SA:N",
+			wantScore: 5.1,
+			wantSev:   SeverityMedium,
+		},
+		{
+			// Physical attack with high complexity, requirements, privileges, active UI,
+			// and single high confidentiality impact (MacroVector 211200 = 4.1 Medium).
+			// Previously misclassified as High by the heuristic.
+			vector:    "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+			wantScore: 4.1,
+			wantSev:   SeverityMedium,
+		},
+		{
+			// Same physical attack with Unreported exploit maturity E:U (MacroVector 211220 = 0.6 Low).
+			// Previously misclassified as High by the heuristic.
+			vector:    "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:U",
+			wantScore: 0.6,
+			wantSev:   SeverityLow,
+		},
+		{
+			// Local attack with AT:P, PR:L, UI:P and low vulnerable impact (MacroVector 212201 = 1.0 Low).
+			vector:    "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:P/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N",
+			wantScore: 1.0,
+			wantSev:   SeverityLow,
+		},
+		{
+			// Zero impact across both vulnerable and subsequent systems (0.0 Info).
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N",
+			wantScore: 0.0,
+			wantSev:   SeverityInfo,
+		},
+	}
+
+	for _, tc := range cases {
+		score, ok := cvssV4BaseScore(tc.vector)
+		if !ok {
+			t.Fatalf("cvssV4BaseScore(%q) returned ok=false", tc.vector)
+		}
+		if math.Abs(score-tc.wantScore) > 0.05 {
+			t.Errorf("cvssV4BaseScore(%q) = %.1f, want %.1f", tc.vector, score, tc.wantScore)
+		}
+		sev, ok := SeverityFromCVSSScore(tc.vector)
+		if !ok || sev != tc.wantSev {
+			t.Errorf("SeverityFromCVSSScore(%q) = (%q, %v), want (%q, true)", tc.vector, sev, ok, tc.wantSev)
+		}
+	}
+
+	// Reject malformed or incomplete CVSS v4.0 vectors.
+	for _, bad := range []string{
+		"CVSS:4.0/",
+		"CVSS:4.0/AV:N/AC:L/PR:N/UI:N/VC:H/VI:H/VA:H", // missing AT, SC, SI, SA
+		"CVSS:4.0/AV:X/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+		"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:S/VI:H/VA:H/SC:N/SI:N/SA:N", // S is invalid for VC
+	} {
+		if _, ok := SeverityFromCVSSScore(bad); ok {
+			t.Errorf("expected invalid CVSS v4 vector %q to be rejected", bad)
+		}
+	}
+}

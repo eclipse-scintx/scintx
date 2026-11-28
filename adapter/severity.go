@@ -48,7 +48,10 @@ func SeverityFromCVSSScore(score string) (Severity, bool) {
 		}
 	}
 	if strings.HasPrefix(trimmed, "CVSS:4.0/") {
-		return severityFromCVSSV4Vector(trimmed)
+		if base, ok := cvssV4BaseScore(trimmed); ok {
+			return SeverityFromCVSSFloat(base)
+		}
+		return "", false
 	}
 	return ParseSeverityLabel(trimmed)
 }
@@ -70,6 +73,25 @@ func SeverityFromCVSSFloat(val float64) (Severity, bool) {
 		return SeverityLow, true
 	default:
 		return SeverityInfo, true
+	}
+}
+
+// SeverityRank returns an ordinal priority for s so adapters can select the
+// highest severity when an advisory provides multiple ratings (#94, #98).
+func SeverityRank(s Severity) int {
+	switch s {
+	case SeverityCritical:
+		return 5
+	case SeverityHigh:
+		return 4
+	case SeverityMedium:
+		return 3
+	case SeverityLow:
+		return 2
+	case SeverityInfo:
+		return 1
+	default:
+		return 0
 	}
 }
 
@@ -146,33 +168,6 @@ func cvssV3BaseScore(vector string) (float64, bool) {
 		raw = 10.0
 	}
 	return math.Ceil(math.Round(raw*100000.0)/10000.0) / 10.0, true
-}
-
-// severityFromCVSSV4Vector derives a qualitative Severity rating from a CVSS v4.0
-// vector string based on vulnerable/subsequent system impact and exploitability.
-func severityFromCVSSV4Vector(vector string) (Severity, bool) {
-	m := parseCVSSVector(vector)
-	vc, vi, va := m["VC"], m["VI"], m["VA"]
-	sc, si, sa := m["SC"], m["SI"], m["SA"]
-	if vc == "" || vi == "" || va == "" {
-		return "", false
-	}
-	hasHigh := vc == "H" || vi == "H" || va == "H" || sc == "H" || si == "H" || sa == "H"
-	hasLow := vc == "L" || vi == "L" || va == "L" || sc == "L" || si == "L" || sa == "L"
-	if !hasHigh && !hasLow {
-		return SeverityInfo, true
-	}
-	easyExploit := m["AV"] == "N" && m["AC"] == "L" && (m["AT"] == "" || m["AT"] == "N") && m["PR"] == "N" && m["UI"] == "N"
-	if hasHigh {
-		if easyExploit && (vc == "H" || vi == "H" || va == "H") {
-			return SeverityCritical, true
-		}
-		return SeverityHigh, true
-	}
-	if m["AV"] == "N" && m["AC"] == "L" {
-		return SeverityMedium, true
-	}
-	return SeverityLow, true
 }
 
 func parseCVSSVector(vector string) map[string]string {
