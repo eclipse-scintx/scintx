@@ -100,7 +100,7 @@ func normalizePurlPath(raw, what string, lower bool) (string, error) {
 
 // PurlType returns the lowercase ecosystem type of a Package URL.
 func PurlType(purl string) (string, error) {
-	p, err := parsePurl(purl)
+	p, err := ParsePurl(purl)
 	if err != nil {
 		return "", err
 	}
@@ -109,9 +109,40 @@ func PurlType(purl string) (string, error) {
 
 // PurlVersion returns the version component of a Package URL and whether it is present.
 func PurlVersion(purl string) (string, bool, error) {
-	p, err := parsePurl(purl)
+	p, err := ParsePurl(purl)
 	if err != nil {
 		return "", false, err
 	}
 	return p.Version, p.Version != "", nil
+}
+
+// DecodedNamespace returns the percent-decoded namespace segment(s) of p.
+func (p *ParsedPurl) DecodedNamespace() string {
+	val, _ := url.PathUnescape(p.Namespace)
+	return val
+}
+
+// DecodedName returns the percent-decoded package name of p.
+func (p *ParsedPurl) DecodedName() string {
+	val, _ := url.PathUnescape(p.Name)
+	return val
+}
+
+// DecodedVersion returns the percent-decoded package version of p.
+func (p *ParsedPurl) DecodedVersion() string {
+	val, _ := url.PathUnescape(p.Version)
+	return val
+}
+
+// DecodedQualifier returns the percent-decoded value for qualifier key.
+func (p *ParsedPurl) DecodedQualifier(key string) string {
+	raw, ok := p.Qualifiers[strings.ToLower(key)]
+	if !ok {
+		return ""
+	}
+	val, err := url.PathUnescape(raw)
+	if err != nil {
+		return raw
+	}
+	return strings.TrimSpace(val)
 }

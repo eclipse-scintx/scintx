@@ -130,6 +130,14 @@ func TestValidateVersionedPURL(t *testing.T) {
 		}
 	}
 
+	cp, err := ParseVersionedPURL("test", "pkg:npm/%40angular/core@1.0.0?type=tgz&repository_url=https://registry.npmjs.org#dist", supported)
+	if err != nil || cp.Namespace() != "@angular" || cp.Name() != "core" || cp.FullName() != "@angular/core" ||
+		cp.Version() != "1.0.0" || cp.BaseCoordinate() != "pkg:npm/%40angular/core@1.0.0" ||
+		!IsArtifactSelectionQualifier("type") || !IsDefaultRegistryURL(EcosystemNPM, cp.Qualifier(PURLQualifierRepositoryURL)) ||
+		!MatchesPackageCoordinate(cp, "pkg:npm/%40angular/core", "") {
+		t.Fatalf("unexpected CanonicalPURL inspection: cp=%+v err=%v", cp, err)
+	}
+
 	for _, invalid := range []string{
 		"",
 		"not-a-purl",

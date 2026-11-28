@@ -12,17 +12,19 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file implements Evaluate and stub-record hydration via GET /v1/vulns/{id}
-// for the OSV adapter (#94, #96).
+// This file implements the canonical OSV v1 evaluation flow (#94, #96, #98).
+// All OSV.dev deviations from the canonical PURL specification are isolated
+// behind adaptPURLForOSV in purl.go and purl_vscode.go.
 
 // malwareIDPrefix identifies OSV malicious-package advisories (MAL-*).
 const malwareIDPrefix = "MAL-"
 
-// Evaluate queries OSV for the submitted PURL, retrieves full vulnerability
-// records via GET /v1/vulns/{id} whenever query entries are stubs (#94), and
-// returns a normalized ProviderReport for the requested capabilities.
+// Evaluate validates the submitted PURL against the canonical PURL
+// specification, derives the OSV query plan across any upstream PURL
+// conformance gaps, hydrates stub records via GET /v1/vulns/{id}, and returns
+// a normalized ProviderReport.
 func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
-	canonicalPURL, _, err := adapter.ValidateVersionedPURL(AdapterSlug, req.Artifact.PURL, supportedPURLTypes)
+	canonical, err := adapter.ParseVersionedPURL(AdapterSlug, req.Artifact.PURL, supportedPURLTypes)
 	if err != nil {
 		return nil, err
 	}
@@ -44,9 +46,8 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 	}
 
-	queryPURL := mapOSVQueryPURL(canonicalPURL)
-	// Reject PURLs that OSV would answer with a false "no findings" (#96).
-	if err = validateOSVQueryPURL(queryPURL); err != nil {
+	plan, err := adaptPURLForOSV(canonical)
+	if err != nil {
 		return nil, err
 	}
 
@@ -58,31 +59,25 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		defer cancel()
 	}
 
-	// 1. Query POST /v1/query by PURL across all pages.
-	// VS Code extensions skip this step. OSV stores no package.purl for them,
-	// so a PURL query can never match and only costs one upstream request (#96).
+	// 1. Execute the primary canonical PURL query when supported by OSV.
 	var vulns []Vulnerability
 	var rawPages []json.RawMessage
-	purlQueried := !strings.HasPrefix(queryPURL, vscodeExtensionPURLPrefix)
-	if purlQueried {
+	if plan.SendPURLQuery {
 		vulns, rawPages, err = a.queryAllPages(ctx, QueryRequest{
-			Package: &PackageQuery{PURL: queryPURL},
+			Package: &PackageQuery{PURL: plan.QueryPURL},
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	// 2. Fall back to ecosystem+name+version queries when OSV's PURL indexing
-	// strays from the PURL spec (VS Code / Open VSX extensions, mixed-case Go
-	// module paths, and Alpine APK PURLs with a ?distro= qualifier) (#96).
-	// Every fallback query is executed and deduplicated by advisory ID so
-	// advisories split across casing variants on OSV are never missed.
+	// 2. Execute conformance fallback queries when OSV's PURL index misses
+	// canonical PURLs, deduplicating returned advisories by ID (#96).
 	var fallbackEco, fallbackPkg string
 	var fallbackTried []string
 	if len(vulns) == 0 {
 		seenIDs := make(map[string]struct{})
-		for _, fbReq := range buildFallbackQueries(queryPURL) {
+		for _, fbReq := range plan.FallbackQueries {
 			fbVulns, fbPages, fbErr := a.queryAllPages(ctx, fbReq)
 			if fbErr != nil {
 				return nil, fbErr
@@ -114,8 +109,7 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	}
 
 	// 4. Normalize active records into the requested SCINTX capabilities and checks.
-	// Withdrawn advisories (retracted by upstream) are excluded from active findings
-	// so retracted records do not cause false positives (#94, #98).
+	// Withdrawn advisories are excluded from active findings (#94, #98).
 	vulnFindings := make([]adapter.Finding, 0)
 	threatFindings := make([]adapter.Finding, 0)
 	for _, v := range hydratedVulns {
@@ -124,12 +118,12 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 		if strings.HasPrefix(v.ID, malwareIDPrefix) {
 			if wantThreats {
-				threatFindings = append(threatFindings, normalizeFinding(v, canonicalPURL, true))
+				threatFindings = append(threatFindings, normalizeFinding(v, canonical.String, true))
 			}
 			continue
 		}
 		if wantVulns {
-			vulnFindings = append(vulnFindings, normalizeFinding(v, canonicalPURL, false))
+			vulnFindings = append(vulnFindings, normalizeFinding(v, canonical.String, false))
 		}
 	}
 
@@ -142,15 +136,12 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	}
 
 	respMeta := map[string]any{
-		// Redacted: the base URL may hold credentials (#98).
 		adapter.RespMetaKeyEndpoint:  adapter.RedactEndpoint(a.cfg.BaseURL),
 		adapter.RespMetaKeyPageCount: len(rawPages),
 	}
-	if purlQueried {
-		respMeta[adapter.RespMetaKeyQueryPURL] = queryPURL
+	if plan.SendPURLQuery {
+		respMeta[adapter.RespMetaKeyQueryPURL] = plan.QueryPURL
 	}
-	// Record every fallback query that was sent, even when none matched. A
-	// clean report then still shows which names were checked (#98).
 	if len(fallbackTried) > 0 {
 		respMeta[adapter.RespMetaKeyFallbackQueries] = fallbackTried
 	}
@@ -166,8 +157,6 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	if len(hydratedRaw) > 0 {
 		evidenceMap[adapter.EvidenceKeyHydratedRecords] = hydratedRaw
 	}
-	// All values in evidenceMap are JSON-safe types, so this should never fail.
-	// We handle the error explicitly rather than discarding it with _ (#98).
 	rawEvidence, err := json.Marshal(evidenceMap)
 	if err != nil {
 		return nil, &adapter.AdapterError{

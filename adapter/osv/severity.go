@@ -8,10 +8,12 @@ import (
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/api"
 )
 
 // This file extracts normalized SCINTX adapter.Severity values from OSV
-// advisory records using the shared adapter severity helpers (#94, #98).
+// advisory records using the shared canonical adapter severity and package
+// coordinate matching helpers (#94, #98).
 
 // metaKeyUrgency is used by Debian, Ubuntu, and Alpine OSV advisories under
 // affected[].ecosystem_specific to record qualitative urgency ratings.
@@ -22,13 +24,12 @@ const metaKeyUrgency = "urgency"
 //
 // Precedence rules (#94, #98):
 //  1. MAL-* malicious-package advisories are always Critical.
-//  2. Only affected[] entries that match artifactPURL (or have no package set)
-//     are inspected first, so a multi-package advisory never picks a severity
-//     that belongs to a different package. If no affected[] entry matches, all
-//     affected[] entries are considered as a fallback.
-//  3. Within each tier (database/ecosystem labels, then CVSS scores/vectors),
-//     all entries are evaluated and the highest severity is selected so a lower
-//     score listed first cannot shadow a higher one.
+//  2. Only affected[] entries that match artifactPURL (via the shared
+//     canonical adapter.MatchesPackageCoordinate helper) are inspected first,
+//     so a multi-package advisory never picks a severity belonging to a
+//     different package.
+//  3. Across applicable CVSS vectors/scores and qualitative labels, the
+//     highest severity rating is selected.
 func extractSeverity(v Vulnerability, artifactPURL ...string) adapter.Severity {
 	if strings.HasPrefix(v.ID, malwareIDPrefix) {
 		return adapter.SeverityCritical
@@ -67,7 +68,6 @@ func extractSeverity(v Vulnerability, artifactPURL ...string) adapter.Severity {
 		}
 	}
 
-	// Prefer the highest severity across CVSS vectors and qualitative labels.
 	if best := maxSeverity(bestCVSS, bestLabel); best != "" {
 		return best
 	}
@@ -75,28 +75,21 @@ func extractSeverity(v Vulnerability, artifactPURL ...string) adapter.Severity {
 }
 
 // filterMatchingAffected returns the subset of affected entries whose package
-// matches targetPURL. If targetPURL is empty or no entry matches (for example,
-// when upstream uses a non-standard package name), all entries are returned.
+// matches targetPURL using the shared canonical adapter.MatchesPackageCoordinate
+// helper. If targetPURL is empty or no entry matches, all entries are returned.
 func filterMatchingAffected(affected []AffectedEntry, targetPURL string) []AffectedEntry {
 	if targetPURL == "" || len(affected) <= 1 {
 		return affected
 	}
-	targetCoord := stripPURLVersionAndTail(mapOSVQueryPURL(targetPURL))
-	targetName := extractPURLPackageName(targetCoord)
+	parsed, err := api.ParsePurl(mapOSVQueryPURL(targetPURL))
+	if err != nil {
+		return affected
+	}
+	target := adapter.CanonicalPURL{Parsed: parsed, String: parsed.String()}
 
 	var matched []AffectedEntry
 	for _, aff := range affected {
-		if aff.Package == nil {
-			matched = append(matched, aff)
-			continue
-		}
-		if aff.Package.PURL != "" && strings.EqualFold(stripPURLVersionAndTail(aff.Package.PURL), targetCoord) {
-			matched = append(matched, aff)
-			continue
-		}
-		if aff.Package.Name != "" && targetName != "" &&
-			(strings.EqualFold(aff.Package.Name, targetName) ||
-				strings.EqualFold(strings.ReplaceAll(aff.Package.Name, ".", "/"), targetName)) {
+		if aff.Package == nil || adapter.MatchesPackageCoordinate(target, aff.Package.PURL, aff.Package.Name) {
 			matched = append(matched, aff)
 		}
 	}
@@ -104,23 +97,6 @@ func filterMatchingAffected(affected []AffectedEntry, targetPURL string) []Affec
 		return matched
 	}
 	return affected
-}
-
-func stripPURLVersionAndTail(purl string) string {
-	coord, _ := splitPURLCoordAndQuery(purl)
-	if at := strings.LastIndexByte(coord, '@'); at > 0 {
-		return coord[:at]
-	}
-	return coord
-}
-
-func extractPURLPackageName(coordWithoutVer string) string {
-	// Drop "pkg:<type>/" prefix to leave "<namespace>/<name>" or "<name>".
-	rest := strings.TrimPrefix(coordWithoutVer, "pkg:")
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		return rest[slash+1:]
-	}
-	return ""
 }
 
 func maxSeverity(a, b adapter.Severity) adapter.Severity {

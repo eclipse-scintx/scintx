@@ -5,174 +5,170 @@
 package osv
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/api"
 )
 
-// This file translates canonical PURLs into OSV query requests and documents
-// every place where OSV.dev strays from the PURL specification (#96).
-// The VS Code extension mapping lives in purl_vscode.go.
+// This file is the OSV PURL conformance boundary (#96).
+//
+// Architectural boundary:
+//   - Canonical PURL parsing, validation, and qualifier semantics live in the
+//     shared adapter package (adapter/ecosystems.go and adapter/purl.go).
+//   - This file (together with purl_vscode.go) isolates every place where
+//     OSV.dev's /v1/query endpoint deviates from the canonical PURL
+//     specification (OSV-1 through OSV-5 in docs/PURL_CONFORMANCE.md).
+//   - evaluate.go calls adaptPURLForOSV and executes the returned osvQueryPlan
+//     without embedding provider-specific PURL workarounds.
 
 const (
 	goOSVEcosystem           = "Go"
 	alpineOSVEcosystemPrefix = "Alpine:"
-	qualifierDistro          = "distro"
-	golangPURLPrefix         = "pkg:" + string(adapter.EcosystemGolang) + "/"
-	apkAlpinePURLPrefix      = "pkg:apk/alpine/"
 )
 
-// standardDistroPURL is the PURL spec type and namespace of one Linux distro.
+// osvQueryPlan describes the queries needed to evaluate a canonical PURL
+// against OSV.dev while compensating for upstream PURL non-conformance (#96).
+type osvQueryPlan struct {
+	// QueryPURL is the PURL string mapped to OSV's expected PURL type/namespace.
+	QueryPURL string
+	// SendPURLQuery reports whether POST /v1/query supports querying QueryPURL
+	// via package.purl (false for pkg:vscode-extension under OSV-1).
+	SendPURLQuery bool
+	// FallbackQueries lists ordered ecosystem+name+version fallback queries
+	// when OSV's PURL index misses valid canonical PURLs (OSV-1 through OSV-5).
+	FallbackQueries []QueryRequest
+}
+
+// standardDistroPURL maps non-standard Linux distro PURL types (#71) onto the
+// canonical PURL spec type and namespace indexed by OSV.dev (#96).
 type standardDistroPURL struct {
 	purlType  string
 	namespace string
 }
 
-// distroTypeToStandardPURL maps the Linux distro PURL types declared in #71
-// ("debian", "ubuntu", "alpine", "rocky", "almalinux") onto the canonical PURL
-// type and namespace ("pkg:deb/debian/", "pkg:apk/alpine/", "pkg:rpm/...")
-// indexed by OSV.dev (#96).
-var distroTypeToStandardPURL = map[string]standardDistroPURL{
-	"pkg:debian/":    {"deb", "debian"},
-	"pkg:ubuntu/":    {"deb", "ubuntu"},
-	"pkg:alpine/":    {"apk", "alpine"},
-	"pkg:rocky/":     {"rpm", "rocky-linux"},
-	"pkg:almalinux/": {"rpm", "almalinux"},
+var distroTypeToStandardPURL = map[adapter.Ecosystem]standardDistroPURL{
+	adapter.EcosystemDebian:    {"deb", "debian"},
+	adapter.EcosystemUbuntu:    {"deb", "ubuntu"},
+	adapter.EcosystemAlpine:    {"apk", "alpine"},
+	adapter.EcosystemRocky:     {"rpm", "rocky-linux"},
+	adapter.EcosystemAlmaLinux: {"rpm", "almalinux"},
 }
 
-// mapOSVQueryPURL translates non-standard distro-typed PURLs ("pkg:debian/...",
-// "pkg:ubuntu/...", "pkg:alpine/...", "pkg:rocky/...", "pkg:almalinux/...") into
-// the canonical PURL spec forms ("pkg:deb/...", "pkg:apk/...", "pkg:rpm/...")
-// indexed by OSV (#96).
-func mapOSVQueryPURL(canonicalPURL string) string {
-	for prefix, std := range distroTypeToStandardPURL {
-		rest, ok := strings.CutPrefix(canonicalPURL, prefix)
-		if !ok {
-			continue
-		}
-		// The caller may already repeat the distro as a namespace, for example
-		// "pkg:debian/debian/openssl". Drop it so it is not added twice.
-		rest = strings.TrimPrefix(rest, std.namespace+"/")
-		return "pkg:" + std.purlType + "/" + std.namespace + "/" + rest
+// adaptPURLForOSV translates a validated CanonicalPURL into an osvQueryPlan
+// that bridges OSV.dev's PURL conformance gaps (#96).
+func adaptPURLForOSV(cp adapter.CanonicalPURL) (osvQueryPlan, error) {
+	mapped := normalizeOSVDistroPURL(cp)
+	if err := validateOSVConformance(mapped); err != nil {
+		return osvQueryPlan{}, err
 	}
-	return canonicalPURL
+	return osvQueryPlan{
+		QueryPURL:       mapped.String,
+		SendPURLQuery:   mapped.Ecosystem() != adapter.EcosystemVSCodeExtension,
+		FallbackQueries: buildConformanceFallbacks(mapped),
+	}, nil
 }
 
-// validateOSVQueryPURL fails closed on PURLs that OSV cannot answer correctly.
-// An Alpine PURL without "?distro=" or a VS Code extension with an unknown
-// "?repository_url=" matches nothing on OSV and would otherwise be reported
-// as clean (#96).
-func validateOSVQueryPURL(queryPURL string) error {
-	if err := validateVSCodeRepositoryURL(queryPURL); err != nil {
+// normalizeOSVDistroPURL maps distro-typed PURL aliases ("pkg:debian/...",
+// "pkg:ubuntu/...", "pkg:alpine/...", "pkg:rocky/...", "pkg:almalinux/...")
+// onto the standard PURL types ("deb", "apk", "rpm") indexed by OSV (#96).
+func normalizeOSVDistroPURL(cp adapter.CanonicalPURL) adapter.CanonicalPURL {
+	std, ok := distroTypeToStandardPURL[cp.Ecosystem()]
+	if !ok {
+		return cp
+	}
+	cloned := *cp.Parsed
+	cloned.Type = std.purlType
+	ns := strings.TrimPrefix(cloned.Namespace, std.namespace+"/")
+	if ns == "" || ns == std.namespace {
+		cloned.Namespace = std.namespace
+	} else {
+		cloned.Namespace = std.namespace + "/" + ns
+	}
+	return adapter.CanonicalPURL{Parsed: &cloned, String: cloned.String()}
+}
+
+// validateOSVConformance fails closed on PURLs that OSV.dev would otherwise
+// answer with a silent false negative (#96):
+//   - OSV-1/OSV-2: VS Code extensions from registries other than Visual Studio
+//     Marketplace or Open VSX.
+//   - OSV-4: Alpine APK PURLs without a "?distro=" release qualifier.
+func validateOSVConformance(cp adapter.CanonicalPURL) error {
+	if err := validateVSCodeRepository(cp); err != nil {
 		return err
 	}
-	rest, ok := strings.CutPrefix(queryPURL, apkAlpinePURLPrefix)
-	if !ok {
-		return nil
-	}
-	if _, rawQuery := splitPURLCoordAndQuery(rest); extractQualifier(rawQuery, qualifierDistro) != "" {
-		return nil
-	}
-	return &adapter.AdapterError{
-		Code:    adapter.ErrUnsupportedInput,
-		Message: "osv adapter requires a distro qualifier on Alpine PURLs, for example ?distro=v3.14",
-	}
-}
-
-// buildFallbackQueries returns ordered ecosystem+name+version fallback queries
-// when OSV's PURL lookup strays from the PURL specification (#96).
-func buildFallbackQueries(queryPURL string) []QueryRequest {
-	if out := buildVSCodeQueries(queryPURL); out != nil {
-		return out
-	}
-	if modPath, ver, ok := parseMixedCaseGolangPURL(queryPURL); ok {
-		return []QueryRequest{{Package: &PackageQuery{Ecosystem: goOSVEcosystem, Name: modPath}, Version: ver}}
-	}
-	if pkgName, ver, eco, ok := parseAlpineDistroPURL(queryPURL); ok {
-		return []QueryRequest{{Package: &PackageQuery{Ecosystem: eco, Name: pkgName}, Version: ver}}
+	if cp.Ecosystem() == adapter.EcosystemAPK && cp.Namespace() == "alpine" &&
+		cp.Qualifier(adapter.PURLQualifierDistro) == "" {
+		return &adapter.AdapterError{
+			Code:    adapter.ErrUnsupportedInput,
+			Message: "osv adapter requires a distro qualifier on Alpine PURLs, for example ?distro=v3.14",
+		}
 	}
 	return nil
 }
 
-// parseMixedCaseGolangPURL works around an OSV provider deviation from the PURL
-// spec: Go module paths are case-sensitive in the PURL spec and in OSV's stored
-// records, but OSV's /v1/query PURL endpoint lowercases pkg:golang paths before
-// lookup and misses mixed-case modules unless queried via ecosystem="Go" (#96).
-func parseMixedCaseGolangPURL(purl string) (modulePath, version string, ok bool) {
-	if !strings.HasPrefix(purl, golangPURLPrefix) {
-		return "", "", false
-	}
-	coord, _ := splitPURLCoordAndQuery(strings.TrimPrefix(purl, golangPURLPrefix))
-	modPath, ver, ok := splitNameAndVersion(coord)
-	if !ok || modPath == strings.ToLower(modPath) {
-		return "", "", false
-	}
-	// OSV stores Go versions without a leading "v" prefix even though Go PURLs
-	// commonly include "v" (for example "@v1.13.0").
-	if len(ver) > 1 && (ver[0] == 'v' || ver[0] == 'V') && ver[1] >= '0' && ver[1] <= '9' {
-		ver = ver[1:]
-	}
-	return modPath, ver, true
-}
-
-// parseAlpineDistroPURL works around an OSV provider deviation from the PURL
-// spec: Alpine PURLs specify the release via "?distro=<vX.Y>", but OSV's Alpine
-// records omit "?distro=" from package.purl and encode the branch only in
-// package.ecosystem ("Alpine:vX.Y") (#96).
-func parseAlpineDistroPURL(purl string) (pkgName, version, ecosystem string, ok bool) {
-	if !strings.HasPrefix(purl, apkAlpinePURLPrefix) {
-		return "", "", "", false
-	}
-	coord, rawQuery := splitPURLCoordAndQuery(strings.TrimPrefix(purl, apkAlpinePURLPrefix))
-	name, ver, ok := splitNameAndVersion(coord)
-	if !ok || strings.Contains(name, "/") {
-		return "", "", "", false
-	}
-	distro := strings.TrimPrefix(strings.ToLower(extractQualifier(rawQuery, qualifierDistro)), "alpine-")
-	if distro == "" {
-		return "", "", "", false
-	}
-	if distro[0] >= '0' && distro[0] <= '9' {
-		distro = "v" + distro
-	}
-	return name, ver, alpineOSVEcosystemPrefix + distro, true
-}
-
-func splitPURLCoordAndQuery(rest string) (coord, rawQuery string) {
-	if hash := strings.IndexByte(rest, '#'); hash >= 0 {
-		rest = rest[:hash]
-	}
-	if q := strings.IndexByte(rest, '?'); q >= 0 {
-		return rest[:q], rest[q+1:]
-	}
-	return rest, ""
-}
-
-// splitNameAndVersion splits "<name>@<version>" and percent-decodes both parts.
-// The name must be decoded too. A canonical PURL encodes "+" as "%2B", so
-// "libstdc++" arrives as "libstdc%2B%2B". OSV stores the plain name, and an
-// encoded name never matches, which reported the package as clean (#96).
-func splitNameAndVersion(coord string) (name, version string, ok bool) {
-	at := strings.LastIndexByte(coord, '@')
-	if at <= 0 {
-		return "", "", false
-	}
-	name, nameErr := url.PathUnescape(coord[:at])
-	ver, verErr := url.PathUnescape(coord[at+1:])
-	if nameErr != nil || verErr != nil || name == "" || ver == "" {
-		return "", "", false
-	}
-	return name, ver, true
-}
-
-func extractQualifier(rawQuery, key string) string {
-	for _, kv := range strings.Split(rawQuery, "&") {
-		if k, v, found := strings.Cut(kv, "="); found && k == key {
-			if decoded, err := url.PathUnescape(v); err == nil {
-				return strings.TrimSpace(decoded)
-			}
+// buildConformanceFallbacks returns ecosystem+name+version fallback queries
+// using decoded canonical PURL components (automatically handling OSV-5
+// percent-decoded '+' in package names such as "libstdc++") (#96).
+func buildConformanceFallbacks(cp adapter.CanonicalPURL) []QueryRequest {
+	switch cp.Ecosystem() {
+	case adapter.EcosystemVSCodeExtension:
+		return buildVSCodeFallbacks(cp)
+	case adapter.EcosystemGolang:
+		// OSV-3: OSV's /v1/query PURL handler lowercases pkg:golang paths and
+		// misses mixed-case Go modules unless queried via ecosystem="Go".
+		modPath := cp.FullName()
+		if modPath == strings.ToLower(modPath) {
+			return nil
 		}
+		ver := cp.Version()
+		if len(ver) > 1 && (ver[0] == 'v' || ver[0] == 'V') && ver[1] >= '0' && ver[1] <= '9' {
+			ver = ver[1:]
+		}
+		return []QueryRequest{{Package: &PackageQuery{Ecosystem: goOSVEcosystem, Name: modPath}, Version: ver}}
+	case adapter.EcosystemAPK:
+		// OSV-4: OSV stores Alpine advisories under ecosystem="Alpine:vX.Y"
+		// and omits ?distro= from package.purl.
+		if cp.Namespace() != "alpine" {
+			return nil
+		}
+		distro := strings.TrimPrefix(strings.ToLower(cp.Qualifier(adapter.PURLQualifierDistro)), "alpine-")
+		if distro == "" {
+			return nil
+		}
+		if distro[0] >= '0' && distro[0] <= '9' {
+			distro = "v" + distro
+		}
+		return []QueryRequest{{
+			Package: &PackageQuery{Ecosystem: alpineOSVEcosystemPrefix + distro, Name: cp.Name()},
+			Version: cp.Version(),
+		}}
+	default:
+		return nil
 	}
-	return ""
+}
+
+// Helper wrappers preserving direct unit-test entry points in purl_test.go.
+func mapOSVQueryPURL(canonicalPURL string) string {
+	p, err := api.ParsePurl(canonicalPURL)
+	if err != nil {
+		return canonicalPURL
+	}
+	return normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}).String
+}
+
+func validateOSVQueryPURL(queryPURL string) error {
+	p, err := api.ParsePurl(queryPURL)
+	if err != nil {
+		return err
+	}
+	return validateOSVConformance(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
+}
+
+func buildFallbackQueries(queryPURL string) []QueryRequest {
+	p, err := api.ParsePurl(queryPURL)
+	if err != nil {
+		return nil
+	}
+	return buildConformanceFallbacks(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
 }

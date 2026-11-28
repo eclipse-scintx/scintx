@@ -49,7 +49,10 @@ var (
 	pypiSepRunRe   = regexp.MustCompile(`[-_]+`)
 )
 
-type parsedPurl struct {
+// ParsedPurl holds the validated, canonicalized components of a Package URL
+// per the canonical PURL specification so adapters can inspect components
+// without re-parsing raw PURL strings (#96).
+type ParsedPurl struct {
 	Type       string
 	Namespace  string
 	Name       string
@@ -58,7 +61,9 @@ type parsedPurl struct {
 	Subpath    string
 }
 
-func parsePurl(purl string) (*parsedPurl, error) {
+// ParsePurl validates and normalizes a Package URL string into its canonical
+// components (#96).
+func ParsePurl(purl string) (*ParsedPurl, error) {
 	if len(purl) == 0 || len(purl) > MaxPurlLength {
 		return nil, fmt.Errorf("invalid purl length: %d", len(purl))
 	}
@@ -78,7 +83,7 @@ func parsePurl(purl string) (*parsedPurl, error) {
 	rest := m[2]
 	tail := m[3]
 
-	p := &parsedPurl{Type: typ, Qualifiers: map[string]string{}}
+	p := &ParsedPurl{Type: typ, Qualifiers: map[string]string{}}
 	if len(rest) > 0 {
 		body := rest[1:]
 		if lastSlash := strings.LastIndex(body, "/"); lastSlash >= 0 {
@@ -163,10 +168,16 @@ func parsePurl(purl string) (*parsedPurl, error) {
 
 // CanonicalPurl validates and normalizes a Package URL string.
 func CanonicalPurl(purl string) (string, error) {
-	p, err := parsePurl(purl)
+	p, err := ParsePurl(purl)
 	if err != nil {
 		return "", err
 	}
+	return p.String(), nil
+}
+
+// BaseCoordinate returns "pkg:<type>[/<namespace>]/<name>[@<version>]" without
+// qualifiers or subpath.
+func (p *ParsedPurl) BaseCoordinate() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "pkg:%s", p.Type)
 	if p.Namespace != "" {
@@ -176,6 +187,13 @@ func CanonicalPurl(purl string) (string, error) {
 	if p.Version != "" {
 		fmt.Fprintf(&b, "@%s", p.Version)
 	}
+	return b.String()
+}
+
+// String returns the full canonical Package URL string.
+func (p *ParsedPurl) String() string {
+	var b strings.Builder
+	b.WriteString(p.BaseCoordinate())
 	if len(p.Qualifiers) > 0 {
 		keys := make([]string, 0, len(p.Qualifiers))
 		for k := range p.Qualifiers {
@@ -191,5 +209,5 @@ func CanonicalPurl(purl string) (string, error) {
 	if p.Subpath != "" {
 		fmt.Fprintf(&b, "#%s", p.Subpath)
 	}
-	return b.String(), nil
+	return b.String()
 }

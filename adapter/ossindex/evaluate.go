@@ -8,19 +8,26 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file implements Evaluate and PURL coordinate validation/mapping for the
-// OSS Index adapter against Sonatype Guide's Compatibility API (#95, #96, #98).
+// This file implements the canonical OSS Index v3 evaluation flow against
+// Sonatype Guide's Compatibility API (#95, #96, #98).
+// All Sonatype OSS Index deviations from the canonical PURL specification are
+// isolated behind adaptPURLForOSSIndex in qualifiers.go.
 
-// Evaluate queries Sonatype Guide's OSS Index Compatibility API for the
-// submitted PURL and normalizes any returned component vulnerabilities into a
-// SCINTX ProviderReport.
+// Evaluate validates the submitted PURL against the canonical PURL
+// specification, adapts the coordinate across OSS Index's PURL conformance
+// boundary, queries POST /api/v3/component-report, and normalizes any returned
+// component vulnerabilities into a SCINTX ProviderReport.
 func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
-	canonicalPURL, queryCoord, err := validateAndMapPURL(req.Artifact.PURL)
+	canonical, err := adapter.ParseVersionedPURL(AdapterSlug, req.Artifact.PURL, supportedPURLTypes)
+	if err != nil {
+		return nil, err
+	}
+
+	queryCoord, err := adaptPURLForOSSIndex(canonical)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +54,7 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	findings := make([]adapter.Finding, 0)
 	for _, comp := range reports {
 		for _, v := range comp.Vulnerabilities {
-			findings = append(findings, normalizeFinding(comp, v, canonicalPURL))
+			findings = append(findings, normalizeFinding(comp, v, canonical.String))
 		}
 	}
 
@@ -58,8 +65,6 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		),
 	}
 
-	// All values in the evidence map are JSON-safe types, so this should never fail.
-	// We handle the error explicitly rather than discarding it with _ (#98).
 	rawEvidence, err := json.Marshal(map[string]any{
 		adapter.EvidenceKeyComponents: json.RawMessage(rawBody),
 		adapter.EvidenceKeyCount:      len(findings),
@@ -91,51 +96,15 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	}, nil
 }
 
-// validateAndMapPURL verifies that rawPURL is a valid, exact-version PURL in a
-// supported OSS Index ecosystem and returns both the canonical SCINTX PURL and
-// the minimized coordinate sent to POST /api/v3/component-report (#95, #96, #97).
+// validateAndMapPURL preserves the direct unit-test entry point in ossindex_test.go.
 func validateAndMapPURL(rawPURL string) (canonicalPURL, queryCoord string, err error) {
-	canonical, _, err := adapter.ValidateVersionedPURL(AdapterSlug, rawPURL, supportedPURLTypes)
+	cp, err := adapter.ParseVersionedPURL(AdapterSlug, rawPURL, supportedPURLTypes)
 	if err != nil {
 		return "", "", err
 	}
-	// Qualifiers are removed below. First make sure none of them says which
-	// package is meant, such as a repository_url for another registry.
-	// See qualifiers.go for the rules (#96).
-	if err = checkQualifiers(canonical); err != nil {
+	coord, err := adaptPURLForOSSIndex(cp)
+	if err != nil {
 		return "", "", err
 	}
-	return canonical, minimizeCoordinate(canonical), nil
-}
-
-// minimizeCoordinate adapts a canonical SCINTX PURL for OSS Index where the
-// upstream /api/v3/component-report endpoint strays from the PURL spec (#96):
-//  1. OSS Index fails to match coordinates containing ?qualifiers or #subpath.
-//     Callers must run checkQualifiers first, so only qualifiers that are
-//     safe to remove reach this function. The subpath names a path inside
-//     the package, and advisories are filed per package, so it is removed.
-//     This was confirmed against the live API: "commons-text@1.9" returns
-//     CVE-2022-42889, and the same coordinate with "?type=jar" or "#sub"
-//     returns nothing.
-//  2. '%2B' in the version is sent as a literal '+'. For Go the live API
-//     treats both forms the same. Other ecosystems were not checked, so the
-//     literal form is kept as the safer one.
-//
-// The version is otherwise sent exactly as submitted. A leading 'v' used to be
-// stripped, first for every ecosystem and later for Go and Composer only.
-// A live check showed that this was wrong for both:
-//   - Go: the API adds or removes the 'v' itself. "@0.3.7" and "@v0.3.7"
-//     return the same result, so stripping did nothing.
-//   - Composer: the API matches the version exactly as Packagist lists it.
-//     "laravel/framework@v8.0.0" returns 10 advisories and "@8.0.0" returns
-//     none. Stripping the 'v' therefore reported vulnerable packages as clean.
-func minimizeCoordinate(canonical string) string {
-	coord := canonical
-	if i := strings.IndexAny(coord, "?#"); i >= 0 {
-		coord = coord[:i]
-	}
-	if at := strings.LastIndex(coord, "@"); at >= 0 {
-		coord = coord[:at+1] + strings.ReplaceAll(coord[at+1:], "%2B", "+")
-	}
-	return coord
+	return cp.String, coord, nil
 }
