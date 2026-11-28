@@ -12,7 +12,7 @@ The initial gateway establishes the core HTTP entrypoint, artifact validation, p
   - Accepts **exclusively one** artifact form per submission: `purl` (canonicalized Package URL), cryptographic `digest` (`sha256`, `sha384`, `sha512`), or raw `content` bytes (`multipart/form-data`).
   - Rejects empty, malformed, or multi-type artifacts with `422 Unprocessable Entity` (`application/problem+json`).
 - **Submission Lifecycle & Persistent Storage (`internal/gateway/`):**
-  - `POST /v1/submissions` creates a `Submission` (`schemaVersion: "1"`) in `accepted` state and transitions it through `running` to `completed` once a provider adapter has finished. With no adapter installed (the case in this release) nothing can scan the artifact, so the submission fails closed: it ends as `failed` with a public reason and is not retried.
+  - `POST /v1/submissions` creates a `Submission` (`schemaVersion: "1"`) in `accepted` state and transitions it through `running` to `completed` once a provider adapter has finished. The OSV adapter is always registered, and the OSS Index adapter is registered when it is configured (`cmd/scintx/serve.go`). Both scan Package URLs only. When no adapter supports the artifact (a `digest` or `content` submission today), nothing can scan it, so the submission fails closed: it ends as `failed` with a public reason and is not retried.
   - `GET /v1/submissions/{id}` returns the current submission status (`accepted`, `running`, `completed`, `failed`).
   - Submissions are persisted via `database/sql` (`internal/gateway/sql_store.go`) using either pure-Go SQLite (`modernc.org/sqlite`, default `file:data/scintx.db`) or PostgreSQL (`github.com/jackc/pgx/v5`, via `postgres://...` DSN).
 - **Health & Readiness Probes (`internal/server/`, `cmd/scintx/health.go`):**
@@ -37,4 +37,5 @@ The initial gateway establishes the core HTTP entrypoint, artifact validation, p
   - **Swept as a safety net.** A sweeper (`internal/gateway/blob_sweep.go`) runs at startup and once per minute. It deletes blobs whose submission is finished, blobs older than 5 minutes that have no submission, and staging files not written for 15 minutes. It never deletes a blob when the database cannot be reached.
   - **Provider access.** A provider adapter reads the bytes as a stream with `Orchestrator.OpenContent(submissionID)`.
   - **Backend.** The only backend today is a local directory (`blob.FileStore`). Gateways that share one database must share that directory. `blob.Store` is an interface, so an object store can be added later without touching the gateway.
-- **Subsequent stages:** Provider adapter contracts, initial OSV and OSS Index adapters, and end-to-end provider dispatch and policy evaluation build on this foundation in subsequent stages.
+- **Provider adapters (`adapter/`, `internal/gateway/adapter_exec.go`):** The adapter contract and the OSV and OSS Index adapters are in place. The gateway runs every adapter that supports the artifact at the same time and stores one `ProviderReport` per adapter on the submission.
+- **Subsequent stages:** Aggregation across providers and policy evaluation build on this foundation in subsequent stages.

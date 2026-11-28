@@ -21,11 +21,15 @@ make build
 ./bin/scintx serve
 ```
 
-Or run the self-contained deterministic demonstration (requires no live provider credentials or network access):
+The gateway listens on `:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
+
+Or run the demonstration. It needs no provider credentials, but it does need network access to the OSV API (`https://api.osv.dev`):
 
 ```bash
 make demo
 ```
+
+The demo uses port `18080`. Set `SCINTX_DEMO_PORT` if that port is taken.
 
 ---
 
@@ -77,6 +81,22 @@ Configuration values resolve in precedence order (highest to lowest):
 
 Secrets and database credentials are supplied via environment variables or mounted secret files (`*_FILE`) and are never written into `gateway.yaml` or API responses.
 
+### Provider adapters
+
+Provider adapters are configured with environment variables only.
+
+| Variable | Provider | Purpose |
+|---|---|---|
+| `SCINTX_OSV_BASE_URL` | OSV | Optional. Overrides `https://api.osv.dev`, for example to use a mirror. |
+| `SCINTX_OSV_BEARER_TOKEN` | OSV | Optional. Bearer token for a mirror that requires one. |
+| `SCINTX_OSSINDEX_TOKEN` | OSS Index | Sonatype Guide token. Setting it turns the OSS Index adapter on. |
+| `SCINTX_OSSINDEX_USERNAME` | OSS Index | Optional. User name sent with the token. |
+| `SCINTX_OSSINDEX_BASE_URL` | OSS Index | Optional. Overrides `https://api.guide.sonatype.com`. Setting it without a token turns the adapter on in anonymous mode, for a mirror. |
+
+- **OSV is always on.** It needs no credentials.
+- **OSS Index is off by default.** It runs only when a token or a base URL is set.
+- **Both adapters scan Package URLs only.** A PURL must carry an exact version.
+
 ---
 
 ## Walkthrough: Submit, Poll Status, and Validation Error
@@ -93,6 +113,22 @@ curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
 
 ```bash
 curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>
+```
+
+A scanned submission ends as `completed`. Its `reports` array holds one report per provider, with the findings for each capability and check.
+
+A submission that no provider could scan ends as `failed`. The top-level `error` is a short public reason. The exact cause is in the `error` of each check inside `reports`, and in the gateway log. For example, an Alpine PURL must name its release:
+
+```bash
+# Fails: OSV files Alpine advisories per release, so the release is required.
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:apk/alpine/openssl@1.1.1k-r0"}}'
+
+# Works: the distro qualifier names the release.
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:apk/alpine/openssl@1.1.1k-r0?distro=v3.14"}}'
 ```
 
 ### 3. Validation failure (`HTTP 422 Unprocessable Entity`)
@@ -115,9 +151,9 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
   - Embedded SQLite supports a single gateway container instance; multi-replica deployments require PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`).
   - Multi-replica deployments must also mount one shared volume as the blob directory on every replica. Otherwise a worker on one replica cannot read a file that another replica received.
   - The blob directory has no size quota. Plan disk space for the largest upload (`gateway.maxContentBytes`, 64 MiB by default) times the number of submissions that can be queued or running at once.
-  - Provider adapter execution, aggregation, and policy evaluation are staged in subsequent releases.
-  - **The gateway fails closed: no submission can reach `completed` yet.** No provider adapters run in this release, so nothing can scan an artifact. Every valid submission therefore ends as `failed` with the error `no provider adapters are configured; the artifact was not scanned`. It is not retried. The gateway logs a warning about this at startup. A `completed` status will only appear once an adapter has actually run.
-  - **Uploaded content is not scanned yet.** The bytes of a `content` upload are stored for the provider adapters, but no adapter runs in this release. So today a submission fails closed at once and its file is deleted right away. The submission record keeps only the SHA-256, size, filename, and media type.
+  - Aggregation across providers and policy evaluation are staged in subsequent releases. A report lists each provider's findings; the gateway does not yet turn them into one verdict.
+  - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or a provider returns a permanent error, the submission ends as `failed` and is not retried. A `completed` status never appears for an artifact nobody checked.
+  - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.
 
 ---
