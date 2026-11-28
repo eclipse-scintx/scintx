@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 
@@ -132,11 +133,21 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 				errs[idx] = err
 				return
 			}
-			if res != nil {
-				if raw, mErr := json.Marshal(res.Report); mErr == nil {
-					rawReports[idx] = json.RawMessage(raw)
-				} else {
-					errs[idx] = mErr
+			// An adapter that returns neither a result nor an error did not
+			// scan anything. Count it as failed, so it can never look like
+			// the one adapter that succeeded.
+			if res == nil {
+				errs[idx] = errors.New("adapter returned no result")
+				return
+			}
+			if raw, mErr := json.Marshal(res.Report); mErr == nil {
+				rawReports[idx] = json.RawMessage(raw)
+			} else {
+				errs[idx] = mErr
+				// Store an errored report as well. Without it this adapter
+				// would be missing from a submission that still completes.
+				if errRaw, eErr := json.Marshal(adapter.NewErroredProviderReport(desc, runID, mErr)); eErr == nil {
+					rawReports[idx] = json.RawMessage(errRaw)
 				}
 			}
 		}(i, prov)
@@ -152,32 +163,16 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 			panic(p)
 		}
 	}
+	// Log every adapter failure here. A permanent failure of one adapter no
+	// longer fails the submission when another adapter answered (see
+	// selectAdapterError in adapter_errors.go), so this log line and the
+	// errored report are the only places where it shows up.
+	for i, err := range errs {
+		if err != nil {
+			slog.Warn("provider adapter failed", "id", sub.ID, "attempt", sub.Attempts, "provider", matched[i].Descriptor().Slug, "error", err)
+		}
+	}
 	return selectAdapterError(errs)
-}
-
-// selectAdapterError picks the highest-priority error across concurrent adapter
-// runs: ErrStaleAttempt first (lease fencing), then any permanent non-retryable
-// error (so a permanent failure in one provider never wastes retry attempts),
-// and finally the first retryable error.
-func selectAdapterError(errs []error) error {
-	var firstRetryable, firstNonRetryable error
-	for _, err := range errs {
-		if err == nil {
-			continue
-		}
-		if errors.Is(err, ErrStaleAttempt) {
-			return err
-		}
-		if !errors.Is(err, ErrRetryable) && firstNonRetryable == nil {
-			firstNonRetryable = err
-		} else if firstRetryable == nil {
-			firstRetryable = err
-		}
-	}
-	if firstNonRetryable != nil {
-		return firstNonRetryable
-	}
-	return firstRetryable
 }
 
 // prepareAdapterArtifact attaches OpenContent when ContentMeta is present and

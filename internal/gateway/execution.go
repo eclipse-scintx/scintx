@@ -57,6 +57,8 @@ const noExecutorReason = "no provider adapters are configured; the artifact was 
 //  5. Transient retryable error (ErrRetryable) with remaining attempts:
 //     retry after a backoff delay, up to maxAttempts.
 //  6. Any other error: fail closed with a generic public reason.
+//     With adapters, a permanent error reaches this point only when no
+//     adapter produced a report (see selectAdapterError in adapter_errors.go).
 func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Submission, claimedAt time.Time) {
 	maxDur := o.maxExecutionDuration
 	if maxDur <= 0 {

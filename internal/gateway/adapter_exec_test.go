@@ -175,10 +175,13 @@ func TestConcurrentAdapterPanicAndAdversarialFailures(t *testing.T) {
 		o.pollInterval = 10 * time.Millisecond
 	})
 
-	// 1. Permanent 402 on OSS Index takes precedence over 429 on OSV (no retries).
+	// 1. Permanent 402 on OSS Index together with 429 on OSV. The 402 used to
+	// fail the submission on attempt 1. A permanent error of one adapter no
+	// longer does that, so the 429 is retried until the attempts run out.
+	// The submission then fails, because no adapter ever answered.
 	sub1 := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
-	if f1 := waitForStatus(t, store, sub1.ID, api.SubmissionFailed); f1.Attempts != 1 || len(f1.Reports) != 2 {
-		t.Fatalf("expected 1 attempt and 2 reports on 402+429, got attempts=%d reports=%d", f1.Attempts, len(f1.Reports))
+	if f1 := waitForStatus(t, store, sub1.ID, api.SubmissionFailed); f1.Attempts != DefaultMaxAttempts || len(f1.Reports) != 2 {
+		t.Fatalf("expected %d attempts and 2 reports on 402+429, got attempts=%d reports=%d", DefaultMaxAttempts, f1.Attempts, len(f1.Reports))
 	}
 
 	// 2. Malformed upstream JSON fails on attempt 1 without retry.

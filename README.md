@@ -117,6 +117,8 @@ curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>
 
 A scanned submission ends as `completed`. Its `reports` array holds one report per provider, with the findings for each capability and check.
 
+`completed` means that at least one provider scanned the artifact. It does not mean that every provider did. When one provider fails for good and another answers, the submission still completes, and the failed provider's report has the status `errored` with the reason. Check the status of each report before you treat a result as complete.
+
 A submission that no provider could scan ends as `failed`. The top-level `error` is a short public reason. The exact cause is in the `error` of each check inside `reports`, and in the gateway log. For example, an Alpine PURL must name its release:
 
 ```bash
@@ -152,7 +154,7 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
   - Multi-replica deployments must also mount one shared volume as the blob directory on every replica. Otherwise a worker on one replica cannot read a file that another replica received.
   - The blob directory has no size quota. Plan disk space for the largest upload (`gateway.maxContentBytes`, 64 MiB by default) times the number of submissions that can be queued or running at once.
   - Aggregation across providers and policy evaluation are staged in subsequent releases. A report lists each provider's findings; the gateway does not yet turn them into one verdict.
-  - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or a provider returns a permanent error, the submission ends as `failed` and is not retried. A `completed` status never appears for an artifact nobody checked.
+  - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. A permanent error from one provider does not fail the submission when another provider answered: that provider's report is marked `errored` instead. A `completed` status never appears for an artifact nobody checked.
   - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.
 
