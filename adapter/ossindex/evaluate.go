@@ -33,6 +33,12 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 	}
 
+	if a.httpClient != nil && a.httpClient.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.httpClient.Timeout)
+		defer cancel()
+	}
+
 	reports, rawBody, err := a.queryComponentReport(ctx, queryCoord)
 	if err != nil {
 		return nil, err

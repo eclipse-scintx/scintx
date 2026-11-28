@@ -50,12 +50,21 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		return nil, err
 	}
 
+	// Bound the entire evaluation (pagination, fallback queries, and stub
+	// hydration collectively) by the adapter's configured timeout (#94, #97).
+	if a.httpClient != nil && a.httpClient.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.httpClient.Timeout)
+		defer cancel()
+	}
+
 	// 1. Query POST /v1/query by PURL across all pages.
 	// VS Code extensions skip this step. OSV stores no package.purl for them,
 	// so a PURL query can never match and only costs one upstream request (#96).
 	var vulns []Vulnerability
 	var rawPages []json.RawMessage
-	if !strings.HasPrefix(queryPURL, vscodeExtensionPURLPrefix) {
+	purlQueried := !strings.HasPrefix(queryPURL, vscodeExtensionPURLPrefix)
+	if purlQueried {
 		vulns, rawPages, err = a.queryAllPages(ctx, QueryRequest{
 			Package: &PackageQuery{PURL: queryPURL},
 		})
@@ -135,8 +144,10 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	respMeta := map[string]any{
 		// Redacted: the base URL may hold credentials (#98).
 		adapter.RespMetaKeyEndpoint:  adapter.RedactEndpoint(a.cfg.BaseURL),
-		adapter.RespMetaKeyQueryPURL: queryPURL,
 		adapter.RespMetaKeyPageCount: len(rawPages),
+	}
+	if purlQueried {
+		respMeta[adapter.RespMetaKeyQueryPURL] = queryPURL
 	}
 	// Record every fallback query that was sent, even when none matched. A
 	// clean report then still shows which names were checked (#98).
@@ -178,30 +189,4 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		},
 		RawProviderResponse: rawEvidence,
 	}, nil
-}
-
-// hydrateRecords ensures every Vulnerability returned by a query contains the
-// full fields needed for normalization. When a query entry is a stub (only id
-// and modified), hydrateRecords fetches the full record via GET /v1/vulns/{id}.
-func (a *Adapter) hydrateRecords(ctx context.Context, vulns []Vulnerability) ([]Vulnerability, []json.RawMessage, error) {
-	hydrated := make([]Vulnerability, 0, len(vulns))
-	var fetchedRaw []json.RawMessage
-	for _, v := range vulns {
-		if strings.TrimSpace(v.ID) == "" {
-			return nil, nil, &adapter.AdapterError{Code: adapter.ErrMalformedResponse, Message: "OSV advisory record is missing required id field"}
-		}
-		if !isStubRecord(v) {
-			hydrated = append(hydrated, v)
-			continue
-		}
-		full, raw, err := a.GetVulnerability(ctx, v.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		hydrated = append(hydrated, full)
-		if raw != nil {
-			fetchedRaw = append(fetchedRaw, raw)
-		}
-	}
-	return hydrated, fetchedRaw, nil
 }

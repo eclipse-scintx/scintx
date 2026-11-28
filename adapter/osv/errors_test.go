@@ -139,7 +139,7 @@ func TestEvaluateErrorClassification(t *testing.T) {
 	// 3. Upstream HTTP 401/403/429/400/502, malformed responses, stub hydration errors, pagination cap, and timeout (#97).
 	var qStatus, hStatus, pageSeq int
 	var qBody, hBody string
-	var slow bool
+	slow := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if slow {
 			time.Sleep(80 * time.Millisecond)
@@ -189,7 +189,6 @@ func TestEvaluateErrorClassification(t *testing.T) {
 			t.Fatalf("case %d: got err=%+v, want code=%s retryable=%v", i, err, tc.want, tc.retry)
 		}
 	}
-
 	slow, pageSeq = true, 0
 	tctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
 	defer cancel()

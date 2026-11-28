@@ -34,9 +34,20 @@ func normalizeFinding(comp ComponentReport, v Vulnerability, artifactPURL string
 		Artifact: &adapter.ArtifactInput{
 			PURL: artifactPURL,
 		},
-		Identifiers: adapter.DeduplicateStrings(v.ID, v.CVE, v.DisplayName),
+		Identifiers: collectOSSIndexIdentifiers(v),
 		Metadata:    buildFindingMetadata(comp, v),
 	}
+}
+
+// collectOSSIndexIdentifiers returns deduplicated advisory identifiers for v.
+// DisplayName is included only when it is a token-like identifier (no spaces)
+// rather than a prose description (#98).
+func collectOSSIndexIdentifiers(v Vulnerability) []string {
+	dn := strings.TrimSpace(v.DisplayName)
+	if strings.ContainsAny(dn, " \t\r\n") {
+		dn = ""
+	}
+	return adapter.DeduplicateStrings(v.ID, v.CVE, dn)
 }
 
 // extractSeverity maps an OSS Index vulnerability's numeric cvssScore (or

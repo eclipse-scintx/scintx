@@ -113,12 +113,14 @@ func NewErroredProviderReport(desc AdapterDescriptor, providerRunID string, err 
 }
 
 // NewProviderReportID returns a deterministic ProviderReport ID derived from
-// providerRunID (or providerSlug when providerRunID is empty) (#68, #72, #98).
+// providerRunID. When providerRunID is empty, it returns "" so ProviderReport.ID
+// is omitted rather than colliding across runs (#68, #72, #98).
 func NewProviderReportID(providerSlug, providerRunID string) string {
+	_ = providerSlug
 	if providerRunID != "" {
 		return "report-" + providerRunID
 	}
-	return "report-" + providerSlug
+	return ""
 }
 
 // Severity represents the normalized severity level of a finding.

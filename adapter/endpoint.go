@@ -23,7 +23,7 @@ import (
 // An unparsable URL yields "" so nothing is leaked by accident.
 func RedactEndpoint(rawURL string) string {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		return ""
 	}
 	safe := url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path}

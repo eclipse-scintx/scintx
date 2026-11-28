@@ -6,11 +6,13 @@ package osv
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 )
@@ -51,6 +53,35 @@ func TestCleanReportProvenance(t *testing.T) {
 	// No fallback matched, so no matching ecosystem is recorded.
 	if _, ok := meta[adapter.RespMetaKeyFallbackEcosystem]; ok {
 		t.Fatalf("unexpected fallbackEcosystem on a clean report: %+v", meta)
+	}
+	// VS Code extensions skip the PURL query, so queryPurl must not be recorded (#98).
+	if _, ok := meta[adapter.RespMetaKeyQueryPURL]; ok {
+		t.Fatalf("unexpected queryPurl on VS Code report where PURL query was skipped: %+v", meta)
+	}
+}
+
+// TestCumulativeEvaluateTimeout verifies that http.Client.Timeout bounds the
+// total Evaluate execution across multiple fallback/pagination requests even
+// when each individual request finishes under the timeout (#94, #97).
+func TestCumulativeEvaluateTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(35 * time.Millisecond)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	client := srv.Client()
+	client.Timeout = 55 * time.Millisecond
+	a := NewAdapter(Config{BaseURL: srv.URL}, client)
+
+	// Mixed-case VS Code extension sends 2 fallback queries (2 * 35ms = 70ms > 55ms).
+	_, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+		Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/Acme/Theme-Pro@1.0.2"},
+		RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
+	})
+	var ae *adapter.AdapterError
+	if !errors.As(err, &ae) || ae.Code != adapter.ErrTimeout || !ae.Retryable {
+		t.Fatalf("expected retryable ErrTimeout across cumulative requests, got %v", err)
 	}
 }
 

@@ -97,3 +97,21 @@ func normalizePurlPath(raw, what string, lower bool) (string, error) {
 	}
 	return strings.Join(out, "/"), nil
 }
+
+// PurlType returns the lowercase ecosystem type of a Package URL.
+func PurlType(purl string) (string, error) {
+	p, err := parsePurl(purl)
+	if err != nil {
+		return "", err
+	}
+	return p.Type, nil
+}
+
+// PurlVersion returns the version component of a Package URL and whether it is present.
+func PurlVersion(purl string) (string, bool, error) {
+	p, err := parsePurl(purl)
+	if err != nil {
+		return "", false, err
+	}
+	return p.Version, p.Version != "", nil
+}

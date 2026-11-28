@@ -4,7 +4,11 @@
 
 package adapter
 
-import "testing"
+import (
+	"net/url"
+	"strings"
+	"testing"
+)
 
 // TestRedactEndpoint verifies that credentials in a provider base URL never
 // reach the value stored in a report (#98).
@@ -15,6 +19,7 @@ func TestRedactEndpoint(t *testing.T) {
 		"https://" + "user:token@mirror.example/osv":     "https://mirror.example/osv",
 		"https://mirror.example/osv?api_key=secret#frag": "https://mirror.example/osv",
 		" https://user@mirror.example ":                  "https://mirror.example",
+		"ftp://" + "user:secret@mirror.example":          "",
 		"://bad":                                         "",
 		"":                                               "",
 		"not a url":                                      "",
@@ -22,5 +27,28 @@ func TestRedactEndpoint(t *testing.T) {
 		if got := RedactEndpoint(in); got != want {
 			t.Fatalf("RedactEndpoint(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestCredentialRedactionInValidationAndTransportErrors verifies that invalid
+// base URLs and transport *url.Error failures never leak credentials (#98).
+func TestCredentialRedactionInValidationAndTransportErrors(t *testing.T) {
+	st, ok := ValidateBaseURL("OSV", "ftp://"+"user:super-secret@mirror.example/osv?token=abc")
+	if ok || strings.Contains(st.Message, "super-secret") || strings.Contains(st.Message, "token=abc") {
+		t.Fatalf("ValidateBaseURL leaked credentials in message: %+v", st)
+	}
+
+	rawErr := &url.Error{
+		Op:  "Post",
+		URL: "https://" + "user:super-secret@mirror.example/v1/query?api_key=secret123",
+		Err: timeoutNetError{},
+	}
+	ae := ClassifyTransportError("OSV", "/v1/query", rawErr)
+	if strings.Contains(ae.Error(), "super-secret") || strings.Contains(ae.Unwrap().Error(), "super-secret") ||
+		strings.Contains(ae.Unwrap().Error(), "api_key=secret123") {
+		t.Fatalf("ClassifyTransportError leaked credentials: err=%q cause=%q", ae.Error(), ae.Unwrap().Error())
+	}
+	if NewProviderReportID("osv", "") != "" {
+		t.Fatalf("expected empty report ID when providerRunID is empty, got %q", NewProviderReportID("osv", ""))
 	}
 }
