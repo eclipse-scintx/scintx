@@ -136,7 +136,8 @@ func TestComponentReportAndGuidePATBasicAuth(t *testing.T) {
 }
 
 // TestExplicitBasicAuthAndCoordinateMinimization verifies explicit Username+Token
-// Basic Auth, Go '@v' prefix stripping, and '~' pre-release version handling (#95, #96).
+// Basic Auth, unchanged versions (no '@v' stripping), and '~' pre-release
+// version handling (#95, #96).
 func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 	var gotMethod, gotPath, gotUser, gotPass string
 	var gotReq ComponentReportRequest
@@ -149,7 +150,7 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
-		_, _ = w.Write([]byte(`[{"coordinates":"pkg:golang/golang.org/x/text@0.3.7","vulnerabilities":[]}]`))
+		_, _ = w.Write([]byte(`[{"coordinates":"pkg:golang/golang.org/x/text@v0.3.7","vulnerabilities":[]}]`))
 	}))
 	defer srv.Close()
 
@@ -168,26 +169,31 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 		t.Fatalf("expected explicit Basic Auth user/token, got (%q, %q)", gotUser, gotPass)
 	}
 
-	// Verify Go '@v0.3.7' strips leading 'v' for upstream coordinate while keeping canonical PURL.
+	// Verify the version is sent exactly as submitted. The 'v' prefix used to be
+	// stripped. A live check showed the API handles 'v' on Go by itself (#96).
 	if _, err := basicAdapter.Evaluate(context.Background(), adapter.EvaluationRequest{
 		Artifact:              adapter.ArtifactInput{PURL: "pkg:golang/golang.org/x/text@v0.3.7"},
 		RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
 	}); err != nil {
 		t.Fatalf("Evaluate Go @v0.3.7 failed: %v", err)
 	}
-	if !slices.Equal(gotReq.Coordinates, []string{"pkg:golang/golang.org/x/text@0.3.7"}) {
-		t.Fatalf("expected '@v' prefix stripped in upstream coordinate, got %v", gotReq.Coordinates)
+	if !slices.Equal(gotReq.Coordinates, []string{"pkg:golang/golang.org/x/text@v0.3.7"}) {
+		t.Fatalf("expected the version to be sent unchanged, got %v", gotReq.Coordinates)
 	}
 
 	// Verify exact pre-release version containing '~' and '+incompatible' build metadata are mapped cleanly.
 	if _, coord, err := validateAndMapPURL("pkg:rpm/fedora/openssl@3.0.8~rc1"); err != nil || coord != "pkg:rpm/fedora/openssl@3.0.8~rc1" {
 		t.Fatalf("expected exact '~rc1' version to be accepted, got coord=%q err=%v", coord, err)
 	}
-	if _, coord, err := validateAndMapPURL("pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible"); err != nil || coord != "pkg:golang/github.com/dgrijalva/jwt-go@3.2.0+incompatible" {
-		t.Fatalf("expected '@v' stripped and '+' preserved in coordinate, got coord=%q err=%v", coord, err)
+	if _, coord, err := validateAndMapPURL("pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible"); err != nil || coord != "pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible" {
+		t.Fatalf("expected 'v' kept and '+' sent literally in coordinate, got coord=%q err=%v", coord, err)
 	}
-	// The 'v' prefix is stripped for Go and Composer only (#96).
-	if _, coord, err := validateAndMapPURL("pkg:cargo/v8@v8"); err != nil || coord != "pkg:cargo/v8@v8" {
-		t.Fatalf("expected '@v8' kept for cargo, got coord=%q err=%v", coord, err)
+	// Composer versions must keep their 'v'. OSS Index matches the version
+	// exactly as Packagist lists it: "laravel/framework@v8.0.0" has advisories
+	// and "@8.0.0" has none. Stripping the 'v' reported it as clean (#96).
+	for _, purl := range []string{"pkg:composer/laravel/framework@v8.0.0", "pkg:composer/guzzlehttp/guzzle@7.4.0", "pkg:cargo/v8@v8"} {
+		if _, coord, err := validateAndMapPURL(purl); err != nil || coord != purl {
+			t.Fatalf("expected %q to be sent unchanged, got coord=%q err=%v", purl, coord, err)
+		}
 	}
 }
