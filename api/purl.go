@@ -43,7 +43,9 @@ var nameLowerTypes = map[string]bool{
 }
 
 var (
-	purlRe         = regexp.MustCompile(`^pkg:([^/#?]+)((?:/[^?#]*)?)(([?#].*)?)$`)
+	// Per package-url/purl-spec ("How to parse a purl string"), any leading '/'
+	// characters immediately following the "pkg:" scheme are stripped (#96).
+	purlRe         = regexp.MustCompile(`^pkg:/*([^/#?]+)((?:/[^?#]*)?)(([?#].*)?)$`)
 	purlTypeRe     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9.+-]*$`)
 	qualifierKeyRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]*$`)
 	pypiSepRunRe   = regexp.MustCompile(`[-_]+`)
