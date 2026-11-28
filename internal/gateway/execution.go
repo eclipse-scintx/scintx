@@ -53,12 +53,16 @@ const noExecutorReason = "no provider adapters are configured; the artifact was 
 //     release the active lease immediately so the next gateway instance can
 //     claim the submission with zero wait delay. The attempt is not counted.
 //  4. Per-attempt execution timeout exceeded (maxExecutionDuration):
-//     fail closed by transitioning the submission to "failed".
+//     fail closed by transitioning the submission to "failed". This does not
+//     apply when an adapter already produced a report (see step 6).
 //  5. Transient retryable error (ErrRetryable) with remaining attempts:
 //     retry after a backoff delay, up to maxAttempts.
-//  6. Any other error: fail closed with a generic public reason.
-//     With adapters, a permanent error reaches this point only when no
-//     adapter produced a report (see selectAdapterError in adapter_errors.go).
+//  6. Some adapters produced a report and some failed, and no retry is left:
+//     record "partial". The reports of the adapters that answered are kept
+//     (see selectAdapterError in adapter_errors.go).
+//  7. Any other error: fail closed with a generic public reason.
+//     With adapters, an error reaches this point only when no adapter
+//     produced a report.
 func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Submission, claimedAt time.Time) {
 	maxDur := o.maxExecutionDuration
 	if maxDur <= 0 {
@@ -109,11 +113,13 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	// After this call leaseLost can no longer change.
 	stopHeartbeat()
 
+	// partial is true when some adapter succeeded and some adapter failed.
+	partial := isPartialResult(hookErr)
 	switch {
 	case leaseLost.Load() || errors.Is(hookErr, ErrStaleAttempt):
 		log.Warn("lease lost; abandoning this attempt without writing a result")
 	case hookErr == nil:
-		o.completeSubmission(sub)
+		o.completeSubmission(sub, api.SubmissionCompleted)
 	case errors.Is(hookErr, ErrNoExecutor):
 		// Fail at once. A retry cannot help, because no adapter will
 		// appear between attempts.
@@ -121,11 +127,18 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		o.failSubmission(&sub, noExecutorReason)
 	case ctx.Err() != nil:
 		o.releaseForShutdown(sub)
-	case timedOut:
+	case timedOut && !partial:
 		log.Warn("submission execution timed out", "limit", maxDur.String())
 		o.failSubmission(&sub, fmt.Sprintf("submission execution timed out after %s", maxDur))
-	case errors.Is(hookErr, ErrRetryable) && !sub.AttemptsExhausted(o.maxAttempts):
+	case !timedOut && errors.Is(hookErr, ErrRetryable) && !sub.AttemptsExhausted(o.maxAttempts):
 		o.scheduleRetry(sub, hookErr)
+	case partial:
+		// At least one adapter produced a report and no retry is left: the
+		// other adapter failed for good, used up the attempts, or ran into
+		// the time limit. Keep the good report and end as "partial". The
+		// failed adapter's errored report says what went wrong.
+		log.Warn("submission ended as partial: at least one provider adapter failed", "error", hookErr, "timedOut", timedOut)
+		o.completeSubmission(sub, api.SubmissionPartial)
 	default:
 		log.Error("submission execution failed", "error", hookErr)
 		o.failSubmission(&sub, publicFailureReason)

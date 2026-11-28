@@ -221,4 +221,21 @@ func TestSubmissionStateMachineFailClosed(t *testing.T) {
 	if err := sub.TransitionTo(SubmissionRunning, "", now); err == nil {
 		t.Fatal("expected error transitioning from completed to running")
 	}
+
+	// "partial" is a terminal state that is reachable from "running" only.
+	var partial Submission
+	_ = partial.TransitionTo(SubmissionAccepted, "", now)
+	if err := partial.TransitionTo(SubmissionPartial, "", now); err == nil {
+		t.Fatal("expected error transitioning from accepted to partial")
+	}
+	_ = partial.TransitionTo(SubmissionRunning, "", now)
+	if err := partial.TransitionTo(SubmissionPartial, "", now); err != nil {
+		t.Fatalf("TransitionTo(partial) failed: %v", err)
+	}
+	if !partial.Status.IsTerminal() || partial.CompletedAt == nil || partial.Error != "" {
+		t.Fatalf("expected a terminal partial submission with completedAt and no error, got %+v", partial)
+	}
+	if err := partial.TransitionTo(SubmissionCompleted, "", now); err == nil {
+		t.Fatal("expected error transitioning from partial to completed")
+	}
 }

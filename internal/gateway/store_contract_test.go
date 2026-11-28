@@ -139,4 +139,30 @@ func runStoreContract(t *testing.T, store Store) {
 	if final.Status != api.SubmissionFailed || !strings.Contains(final.Error, "maximum execution attempts") || final.CompletedAt == nil {
 		t.Fatalf("expected the exhausted submission to be failed, got %+v", final)
 	}
+
+	// "partial" is saved like "completed": only from "running", and it is
+	// final. Every backend must agree on that.
+	third := newSub("pkg:npm/third@1.0.0", now.Add(20*time.Hour))
+	if err := store.PutSubmission(ctx, third); err != nil {
+		t.Fatalf("PutSubmission failed: %v", err)
+	}
+	c3, ok := claim(now.Add(20 * time.Hour))
+	if !ok || c3.ID != third.ID {
+		t.Fatalf("expected the third submission, got ok=%v %+v", ok, c3)
+	}
+	_ = c3.TransitionTo(api.SubmissionPartial, "", now)
+	if err := store.PutSubmission(ctx, c3); err != nil {
+		t.Fatalf("saving a partial submission failed: %v", err)
+	}
+	if got, _, _ := store.GetSubmission(ctx, third.ID); got.Status != api.SubmissionPartial || got.CompletedAt == nil {
+		t.Fatalf("expected a stored partial submission, got %+v", got)
+	}
+	if _, ok := claim(now.Add(30 * time.Hour)); ok {
+		t.Fatal("expected a partial submission to never be claimed again")
+	}
+	after := c3
+	after.Status = api.SubmissionCompleted
+	if err := store.PutSubmission(ctx, after); err == nil {
+		t.Fatal("expected a partial submission to refuse further changes")
+	}
 }

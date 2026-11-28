@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Submission status `partial`. A submission ends as `partial` when at least
+  one provider adapter produced a report and at least one failed. The good
+  reports are kept, and the failed adapter's report is marked `errored`.
+  Before, one failing adapter ended the whole submission as `failed`.
+  Clients that wait for a final status must now also accept `partial`.
 - Blob storage for `content` uploads (`SCINTX_BLOB_DIR` / `storage.blobDir`,
   default `data/blobs`). Uploads are streamed to disk with constant memory,
   kept only until their submission is `completed` or `failed`, and swept

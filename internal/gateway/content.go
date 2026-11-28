@@ -22,7 +22,7 @@ import (
 //     new submission ID, just before the submission row is written.
 //  3. OpenContent: a provider adapter streams the bytes while it runs.
 //  4. deleteContent: the blob is deleted the moment the submission reaches
-//     "completed" or "failed" (see outcome.go).
+//     "completed", "partial" or "failed" (see outcome.go).
 //
 // A blob is kept across retries and across a graceful shutdown, because the
 // next attempt still needs it. Anything a crash leaves behind is removed by

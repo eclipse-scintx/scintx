@@ -117,7 +117,15 @@ curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>
 
 A scanned submission ends as `completed`. Its `reports` array holds one report per provider, with the findings for each capability and check.
 
-`completed` means that at least one provider scanned the artifact. It does not mean that every provider did. When one provider fails for good and another answers, the submission still completes, and the failed provider's report has the status `errored` with the reason. Check the status of each report before you treat a result as complete.
+A submission has three final states:
+
+| Status | Meaning |
+| :--- | :--- |
+| `completed` | Every provider that ran produced a report. |
+| `partial` | At least one provider produced a report, and at least one failed. The reports of the providers that answered are kept. The failed provider's report has the status `errored` and names the reason. |
+| `failed` | No provider produced a report. Nothing scanned the artifact. |
+
+A provider counts as failed when it returns a permanent error, or when it still returns a temporary error (such as HTTP 429) after the last retry. Treat `partial` as an incomplete result: a provider that did not answer may know about findings that the others do not.
 
 A submission that no provider could scan ends as `failed`. The top-level `error` is a short public reason. The exact cause is in the `error` of each check inside `reports`, and in the gateway log. For example, an Alpine PURL must name its release:
 
@@ -148,13 +156,13 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
 - **Persistent state retention (`SQLite` & `PostgreSQL`):** Submissions are persisted via `database/sql` (`internal/gateway/sql_store.go`). By default, the gateway uses a pure-Go embedded SQLite database (`file:data/scintx.db` locally, `file:/data/scintx.db` in containers) with Write-Ahead Logging (`WAL`). For multi-instance deployments, set `SCINTX_DATABASE_URL` (or `SCINTX_DATABASE_URL_FILE`) to a `postgres://...` connection URI.
 - **Self-healing restart behavior (no stuck scans):** Work is claimed from the persistent store using time-bounded leases (`lease_until`) and an execution attempt counter (`attempts`). If the gateway restarts or crashes while a submission is in `accepted` or `running` state, the submission is not killed: once its lease expires, the gateway's normal worker loop automatically re-claims and completes it. If a submission repeatedly fails or crashes across `DefaultMaxAttempts` (3 attempts), it automatically transitions to terminal `failed` state (fail-closed) so scans never get stuck and no separate recovery service is required.
 - **Retries and deploys:** An attempt that fails with a retryable error is retried after a backoff (5s, then 10s). An attempt that a graceful shutdown cuts short is released at once and does not count toward the 3-attempt limit. The `attempts` field counts every claim; the `interruptions` field counts the ones a shutdown cut short.
-- **Uploaded content (`SCINTX_BLOB_DIR`):** The bytes of a `content` upload are streamed to a file in the blob directory (`data/blobs` locally, `/data/blobs` in containers) so provider adapters can read them. An upload uses a small fixed amount of memory, whatever the file size, so many uploads at once do not grow memory. The file is deleted as soon as its submission reaches `completed` or `failed`. It is kept across retries and graceful shutdowns, because the next attempt still needs it. A background sweep (once per minute, and at startup) removes anything a crash left behind.
+- **Uploaded content (`SCINTX_BLOB_DIR`):** The bytes of a `content` upload are streamed to a file in the blob directory (`data/blobs` locally, `/data/blobs` in containers) so provider adapters can read them. An upload uses a small fixed amount of memory, whatever the file size, so many uploads at once do not grow memory. The file is deleted as soon as its submission reaches `completed`, `partial` or `failed`. It is kept across retries and graceful shutdowns, because the next attempt still needs it. A background sweep (once per minute, and at startup) removes anything a crash left behind.
 - **Deployment limitations:**
   - Embedded SQLite supports a single gateway container instance; multi-replica deployments require PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`).
   - Multi-replica deployments must also mount one shared volume as the blob directory on every replica. Otherwise a worker on one replica cannot read a file that another replica received.
   - The blob directory has no size quota. Plan disk space for the largest upload (`gateway.maxContentBytes`, 64 MiB by default) times the number of submissions that can be queued or running at once.
   - Aggregation across providers and policy evaluation are staged in subsequent releases. A report lists each provider's findings; the gateway does not yet turn them into one verdict.
-  - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. A permanent error from one provider does not fail the submission when another provider answered: that provider's report is marked `errored` instead. A `completed` status never appears for an artifact nobody checked.
+  - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. An error from one provider does not fail the submission when another provider answered: the submission ends as `partial`, and that provider's report is marked `errored`. A `completed` status never appears for an artifact nobody checked, and never when a provider failed.
   - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.
 

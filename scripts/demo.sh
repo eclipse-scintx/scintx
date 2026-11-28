@@ -84,7 +84,8 @@ printf '%s\n' "${SUB_JSON}"
 
 SUB_ID="$(printf '%s' "${SUB_JSON}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
 
-# Poll until the submission reaches a final status ("completed" or "failed").
+# Poll until the submission reaches a final status ("completed", "partial",
+# or "failed"). "partial" means one provider answered and another failed.
 # The wait is up to 40 seconds. A provider call that fails with a retryable
 # error is retried after 5s and then 10s, so a final "failed" can take a while.
 #
@@ -96,7 +97,7 @@ STATUS=""
 for _ in $(seq 1 200); do
   STATUS_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}")"
   STATUS="$(printf '%s' "${STATUS_JSON}" | sed -n 's/^{"schemaVersion":"[^"]*","id":"[^"]*","status":"\([^"]*\)".*/\1/p')"
-  if [[ "${STATUS}" == "completed" || "${STATUS}" == "failed" ]]; then
+  if [[ "${STATUS}" == "completed" || "${STATUS}" == "partial" || "${STATUS}" == "failed" ]]; then
     break
   fi
   sleep 0.2
@@ -107,10 +108,17 @@ printf '%s\n' "${STATUS_JSON}"
 # The OSV adapter scans the PURL, so the submission must end as "completed"
 # and carry an OSV provider report. A "failed" result here almost always
 # means the OSV API could not be reached.
-if [[ "${STATUS}" != "completed" ]] || [[ "${STATUS_JSON}" != *'"provider":"osv"'* ]]; then
+#
+# "partial" is accepted too. It appears when a second provider is configured
+# (OSS Index) and that provider failed, for example with a wrong token. The
+# demo still worked in that case, so it only prints a note.
+if [[ "${STATUS}" != "completed" && "${STATUS}" != "partial" ]] || [[ "${STATUS_JSON}" != *'"provider":"osv"'* ]]; then
   die "expected a completed submission with an OSV report, got status=${STATUS:-none}; this demo needs network access to https://api.osv.dev (or SCINTX_OSV_BASE_URL); see /tmp/scintx-demo.log"
 fi
-log "submission completed: the OSV adapter scanned the artifact"
+if [[ "${STATUS}" == "partial" ]]; then
+  log "note: status is partial; one provider failed, see the errored report above"
+fi
+log "submission ${STATUS}: the OSV adapter scanned the artifact"
 
 log "5. Restart gateway and verify submission persists in SQLite across restart"
 kill "${GW_PID}" >/dev/null 2>&1 || true
