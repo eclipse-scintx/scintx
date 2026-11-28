@@ -97,10 +97,15 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		return nil, err
 	}
 
-	// 4. Normalize records into the requested SCINTX capabilities and checks.
+	// 4. Normalize active records into the requested SCINTX capabilities and checks.
+	// Withdrawn advisories (retracted by upstream) are excluded from active findings
+	// so retracted records do not cause false positives (#94, #98).
 	vulnFindings := make([]adapter.Finding, 0)
 	threatFindings := make([]adapter.Finding, 0)
 	for _, v := range hydratedVulns {
+		if strings.TrimSpace(v.Withdrawn) != "" {
+			continue
+		}
 		if strings.HasPrefix(v.ID, malwareIDPrefix) {
 			if wantThreats {
 				threatFindings = append(threatFindings, normalizeFinding(v, canonicalPURL, true))
@@ -168,15 +173,6 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	}, nil
 }
 
-// hydrateRecordStub returns v unchanged when it is a full record. When v is a
-// stub (only id and modified), it fetches the full record and its raw JSON.
-func hydrateRecordStub(ctx context.Context, a *Adapter, v Vulnerability) (Vulnerability, json.RawMessage, error) {
-	if isStubRecord(v) {
-		return a.GetVulnerability(ctx, v.ID)
-	}
-	return v, nil, nil
-}
-
 // hydrateRecords ensures every Vulnerability returned by a query contains the
 // full fields needed for normalization. When a query entry is a stub (only id
 // and modified), hydrateRecords fetches the full record via GET /v1/vulns/{id}.
@@ -187,7 +183,11 @@ func (a *Adapter) hydrateRecords(ctx context.Context, vulns []Vulnerability) ([]
 		if strings.TrimSpace(v.ID) == "" {
 			return nil, nil, &adapter.AdapterError{Code: adapter.ErrMalformedResponse, Message: "OSV advisory record is missing required id field"}
 		}
-		full, raw, err := hydrateRecordStub(ctx, a, v)
+		if !isStubRecord(v) {
+			hydrated = append(hydrated, v)
+			continue
+		}
+		full, raw, err := a.GetVulnerability(ctx, v.ID)
 		if err != nil {
 			return nil, nil, err
 		}

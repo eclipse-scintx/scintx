@@ -61,10 +61,13 @@ func TestQueryPaginationAndStubHydration(t *testing.T) {
 					"schema_version":"1.6.0","id":"GHSA-35jh-r3h4-6jhm",
 					"summary":"Command Injection in lodash","details":"lodash prior to 4.17.21 allows command injection.",
 					"aliases":["CVE-2021-23337"],"related":["CGA-1234"],"upstream":["CVE-2021-23337"],
-					"published":"2021-02-15T00:00:00Z","modified":"2023-01-01T00:00:00Z","withdrawn":"2024-01-01T00:00:00Z",
+					"published":"2021-02-15T00:00:00Z","modified":"2023-01-01T00:00:00Z",
 					"database_specific":{"severity":"HIGH","cwe_ids":["CWE-77"]},
 					"affected":[{"package":{"ecosystem":"npm","name":"lodash","purl":"pkg:npm/lodash"},"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"}],"versions":["4.17.20"]}],
 					"references":[{"type":"ADVISORY","url":"https://nvd.nist.gov/vuln/detail/CVE-2021-23337"}]
+				},{
+					"id":"GHSA-withdrawn-0001","summary":"Retracted false-positive advisory",
+					"withdrawn":"2024-01-01T00:00:00Z"
 				}],"next_page_token":"page-2"}`))
 				return
 			}
@@ -106,7 +109,7 @@ func TestQueryPaginationAndStubHydration(t *testing.T) {
 	vf, tf := vulnCheck.Findings[0], threatCheck.Findings[0]
 	if vf.ID != "GHSA-35jh-r3h4-6jhm" || vf.Severity != adapter.SeverityHigh || vf.Type != adapter.FindingTypeVulnerability ||
 		!slices.Equal(vf.Identifiers, []string{"GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"}) ||
-		vf.Metadata[adapter.MetaKeyPublished] != "2021-02-15T00:00:00Z" || vf.Metadata[adapter.MetaKeyWithdrawn] != "2024-01-01T00:00:00Z" ||
+		vf.Metadata[adapter.MetaKeyPublished] != "2021-02-15T00:00:00Z" ||
 		vf.Metadata[adapter.MetaKeyAliases] == nil || vf.Metadata[adapter.MetaKeyRelated] == nil || vf.Metadata[adapter.MetaKeySeverity] == nil {
 		t.Fatalf("unexpected vulnerability finding: %+v", vf)
 	}

@@ -173,11 +173,15 @@ func TestEvaluateErrorClassification(t *testing.T) {
 		{http.StatusBadRequest, 200, 0, "", "", adapter.ErrUpstreamUnavailable, false},
 		{http.StatusBadGateway, 200, 0, "", "", adapter.ErrUpstreamUnavailable, true},
 		{200, 200, 0, `not-json`, "", adapter.ErrMalformedResponse, false},
+		{200, 200, 0, `null`, "", adapter.ErrMalformedResponse, false},
+		{200, 200, 0, `{"error":"unexpected object"}`, "", adapter.ErrMalformedResponse, false},
 		{200, 200, 0, `{"vulns":[{"summary":"no id"}]}`, "", adapter.ErrMalformedResponse, false},
 		{200, 200, 0, `{"vulns":[],"next_page_token":"same"}`, "", adapter.ErrMalformedResponse, false},
 		{200, 200, 1, "", "", adapter.ErrMalformedResponse, false},
 		{200, 200, 0, stubJSON, `not-json`, adapter.ErrMalformedResponse, false},
+		{200, 200, 0, stubJSON, `null`, adapter.ErrMalformedResponse, false},
 		{200, 200, 0, stubJSON, `{"summary":"missing id"}`, adapter.ErrMalformedResponse, false},
+		{200, 200, 0, stubJSON, `{"id":"GHSA-wrong-id","summary":"mismatched hydrated id"}`, adapter.ErrMalformedResponse, false},
 		{200, http.StatusTooManyRequests, 0, stubJSON, "", adapter.ErrRateLimited, true},
 	} {
 		qStatus, hStatus, pageSeq, qBody, hBody = tc.qStatus, tc.hStatus, tc.pages, tc.qBody, tc.hBody
