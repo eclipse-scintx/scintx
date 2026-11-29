@@ -20,10 +20,17 @@ var requiredCVSSV4BaseMetrics = []string{
 	"AV", "AC", "AT", "PR", "UI", "VC", "VI", "VA", "SC", "SI", "SA",
 }
 
-// cvssV4BaseScore computes the official FIRST.org CVSS v4.0 numeric score in
+// cvssV4Score computes the official FIRST.org CVSS v4.0 numeric score in
 // [0.0, 10.0] from a "CVSS:4.0/..." vector string.
-func cvssV4BaseScore(vector string) (float64, bool) {
-	raw := parseCVSSVector(vector)
+//
+// The score includes the Threat and Environmental metrics when the vector
+// has them (CVSS-BT, CVSS-BE, CVSS-BTE in the words of the specification).
+// The vector is read strictly through cvssV4Grammar.
+func cvssV4Score(vector string) (float64, bool) {
+	raw, ok := cvssV4Grammar.parse(vector)
+	if !ok {
+		return 0, false
+	}
 	eff := make(map[string]string, 16)
 	for _, k := range requiredCVSSV4BaseMetrics {
 		val := raw[k]

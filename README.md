@@ -99,7 +99,7 @@ Provider adapters are configured with environment variables only.
 
 ### Specification conformance
 
-Specification logic (such as the [Package URL specification](https://github.com/package-url/purl-spec) and FIRST.org CVSS v3/v4) is implemented once in shared packages (`api/` and `adapter/`), while adapter-specific conformance logic (`adapter/<provider>/conformance.go`) is explicitly delineated to conform each provider to the specification. When a provider deviates from a specification and cannot be adapted safely, the adapter fails closed and reports why. It never guesses.
+Specification logic (such as the [Package URL specification](https://github.com/package-url/purl-spec) and FIRST.org CVSS v2/v3/v4) is implemented once in shared packages (`api/` and `adapter/`), while adapter-specific conformance logic (`adapter/<provider>/conformance.go`) is explicitly delineated to conform each provider to the specification. When a provider deviates from a specification and cannot be adapted safely, the adapter fails closed and reports why. It never guesses.
 
 [docs/CONFORMANCE.md](docs/CONFORMANCE.md) describes this boundary and lists the provider conformance rules.
 

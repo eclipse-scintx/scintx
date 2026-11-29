@@ -2,10 +2,10 @@
 
 Eclipse SCINTX follows a strict architectural principle for specification conformance:
 
-1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
+1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v2.0 / v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
 2. **Adapter conformance logic is explicitly delineated.** Upstream providers frequently deviate from industry specifications in the inputs they accept or the responses they return. Rather than mixing provider quirks into shared packages or scattering workarounds across HTTP client code, each adapter isolates provider-specific logic in a dedicated conformance layer (`adapter/<provider>/conformance.go` and response normalizers) whose sole job is to **conform the adapter to the shared specification**.
 
-**What this document covers.** Only the Package URL rules have numbered entries here (`OSV-1`, `OSSI-1`, and so on). The CVSS and severity mapping follows the same split in the code, and its tests are listed in the table below, but it has no numbered entries. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
+**What this document covers.** Only the Package URL rules have numbered entries here (`OSV-1`, `OSSI-1`, and so on). CVSS scoring is described in [CVSS Conformance of SCINTX](#cvss-conformance-of-scintx). The provider-side severity mapping follows the same split in the code, and its tests are listed in the table below, but it has no numbered entries. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
 
 We structure the codebase and this document this way so it is immediately clear where each provider deviates from the canonical specification. Isolating every deviation in one place—with a stable ID, a live reproducer, and a suggested upstream fix—helps providers identify where they are non-conformant and encourages them to support the canonical specification natively. As a provider adopts the specification natively, the corresponding rule in `conformance.go` can simply be removed without touching the shared specification logic.
 
@@ -24,7 +24,7 @@ flowchart TD
 | Specification | Shared Specification Logic (`api/`, `adapter/`) | Adapter Conformance Logic (`adapter/<provider>/`) |
 | :--- | :--- | :--- |
 | **Package URL (`purl-spec`, ECMA-427)** | `api/purl.go`, `api/purl_parse.go`, `api/purl_norm.go`, `api/purl_typedef.go`, `api/purl_types_gen.go` (generated), `api/purl_types.go`, `api/purl_type_rules.go`, `api/purl_build.go`, `adapter/purl.go`, `adapter/purl_qualifiers.go`, `adapter/ecosystems.go` (validated by the official test vectors in `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/osv/conformance_qualifiers.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go` and `conformance_qualifiers_test.go`) |
-| **CVSS v3.0 / v3.1 / v4.0 & Severity** | `adapter/severity.go`, `adapter/cvss_v4.go`, `adapter/cvss_v4_table.go` (validated by `adapter/cvss_v4_test.go`) | `adapter/osv/severity.go`, `adapter/ossindex/normalize.go` (maps provider-specific fields, vector-only entries, and multi-package advisories to the shared scale) |
+| **CVSS v2.0 / v3.0 / v3.1 / v4.0 & Severity** | `adapter/severity.go`, `adapter/cvss_vector.go`, `adapter/cvss_v2.go`, `adapter/cvss_v3.go`, `adapter/cvss_v4.go`, `adapter/cvss_v4_table.go` (validated by `adapter/cvss_test.go` and `adapter/cvss_v4_test.go`) | `adapter/osv/severity.go`, `adapter/ossindex/normalize.go` (maps provider-specific fields, vector-only entries, and multi-package advisories to the shared scale) |
 | **Advisory & Report Provenance** | `adapter/report.go`, `adapter.MatchesPackageCoordinate` in `adapter/purl.go` | `adapter/osv/normalize.go`, `adapter/ossindex/normalize.go`, `adapter/ossindex/client.go` (filters withdrawn advisories, verifies coordinate alignment, and preserves provenance) |
 
 Two rules hold across every conformance boundary:
@@ -57,6 +57,45 @@ SCINTX parses and canonicalizes a PURL exactly as the specification says ([ECMA-
 - A PURL longer than 2048 bytes is refused. The specification sets no length limit.
 - A control character (tab, newline, NUL, and so on) is refused, also when it is percent-encoded. It would let a client put line breaks into logs and reports.
 - A namespace or name segment that is `.` or `..` is refused, also as `%2e%2e`. The specification forbids these only in the subpath. Adapters put the namespace and name into provider URL paths.
+
+---
+
+## CVSS Conformance of SCINTX
+
+SCINTX scores CVSS vector strings with the equations of the FIRST.org specifications: CVSS v2.0, v3.0, v3.1, and v4.0. The code is in `adapter/cvss_v2.go`, `adapter/cvss_v3.go`, and `adapter/cvss_v4.go`.
+
+**Which score rates a vector.** A vector can carry more than its Base metrics. SCINTX rates a vector by the most refined score it defines, in every version alike:
+
+| Version | Vector has only Base metrics | Vector also has Temporal or Threat metrics | Vector also has Environmental metrics |
+|---|---|---|---|
+| v2.0, v3.0, v3.1 | Base score | Temporal score | Environmental score |
+| v4.0 | CVSS-B | CVSS-BT | CVSS-BE or CVSS-BTE |
+
+A metric set to Not Defined (`X`, or `ND` in v2.0) counts as left out. The v4.0 Supplemental metrics do not change the score.
+
+**From score to severity.** The score maps to the qualitative ratings of CVSS v3.x and v4.0:
+
+| Score | Severity |
+|---|---|
+| 9.0 to 10.0 | `critical` |
+| 7.0 to 8.9 | `high` |
+| 4.0 to 6.9 | `medium` |
+| 0.1 to 3.9 | `low` |
+| 0.0 | `info` (CVSS calls it None) |
+
+CVSS v2.0 defines no qualitative ratings. SCINTX rates a v2.0 score on the same scale, so all versions read alike.
+
+**Vectors are read strictly.** One reader (`adapter/cvss_vector.go`) checks every vector against the vector string rules of its version. A vector that breaks them has no defined score, so it gives no severity. SCINTX does not guess one. The reader refuses:
+
+- a missing or unknown version prefix. Only CVSS v2.0 may have none, because its specification defines no prefix. `CVSS:2.0/` is also read.
+- a missing Base metric.
+- a metric that appears twice.
+- an unknown metric or value. Names and values are case sensitive.
+- metrics out of order, in v2.0 and v4.0. Their specifications fix the order. CVSS v3.x accepts any order.
+
+A score given as a number must be a plain decimal from 0 to 10. `NaN`, `Inf`, and exponent or hexadecimal spellings are refused.
+
+**How this is proven.** `adapter/cvss_test.go` and `adapter/cvss_v4_test.go` check the worked examples of the specifications, the rules above, and each refused form. On 2026-11-28 the equations were also compared with the 878,034 reference vectors of Red Hat's [`cvss`](https://github.com/RedHatProductSecurity/cvss) library: the Base, Temporal, and Environmental scores for v2.0, v3.0, and v3.1, and the score for v4.0. Every score matched. Those vectors are under the LGPL, so they are not stored in this repository.
 
 ---
 

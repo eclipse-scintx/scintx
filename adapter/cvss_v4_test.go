@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestCVSSV4OfficialVectors verifies that cvssV4BaseScore and
+// TestCVSSV4OfficialVectors verifies that cvssV4Score and
 // SeverityFromCVSSScore match the official FIRST.org CVSS v4.0 specification
 // scoring examples and equivalence-class boundaries (#94, #98).
 func TestCVSSV4OfficialVectors(t *testing.T) {
@@ -91,12 +91,12 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		score, ok := cvssV4BaseScore(tc.vector)
+		score, ok := cvssV4Score(tc.vector)
 		if !ok {
-			t.Fatalf("cvssV4BaseScore(%q) returned ok=false", tc.vector)
+			t.Fatalf("cvssV4Score(%q) returned ok=false", tc.vector)
 		}
 		if math.Abs(score-tc.wantScore) > 0.05 {
-			t.Errorf("cvssV4BaseScore(%q) = %.1f, want %.1f", tc.vector, score, tc.wantScore)
+			t.Errorf("cvssV4Score(%q) = %.1f, want %.1f", tc.vector, score, tc.wantScore)
 		}
 		sev, ok := SeverityFromCVSSScore(tc.vector)
 		if !ok || sev != tc.wantSev {

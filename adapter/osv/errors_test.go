@@ -59,6 +59,12 @@ func TestEmptyResultCapabilityFilteringAndSeverity(t *testing.T) {
 		{Vulnerability{ID: "OSV-8", DatabaseSpecific: map[string]any{adapter.MetaKeySeverity: "NONE"}}, adapter.SeverityInfo},
 		{Vulnerability{ID: "DEBIAN-1", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityCritical},
 		{Vulnerability{ID: "GHSA-V4", Severity: []SeverityEntry{{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N"}}}, adapter.SeverityMedium},
+		// A record with only a CVSS v2.0 vector gets a severity (base 7.5). OSV writes v2.0 vectors without a prefix.
+		{Vulnerability{ID: "OSV-V2", Severity: []SeverityEntry{{Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}}}, adapter.SeverityHigh},
+		// Temporal metrics count in v3 too: base 9.8 (critical) becomes 7.8 (high).
+		{Vulnerability{ID: "OSV-V3-TEMPORAL", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:U"}}}, adapter.SeverityHigh},
+		// A vector that breaks the vector string rules gives no severity.
+		{Vulnerability{ID: "OSV-BAD-VECTOR", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityUnknown},
 		{Vulnerability{ID: "UBUNTU-1", Affected: []AffectedEntry{{EcosystemSpecific: map[string]any{"urgency": "unimportant"}}}}, adapter.SeverityInfo},
 		{Vulnerability{ID: "OSV-9"}, adapter.SeverityUnknown},
 	} {

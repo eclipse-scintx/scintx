@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a `repository_url` for a private registry. Before, it returned the
   findings of the public package with the same name. It also rewrites
   `?distro=debian-<n>` to the form OSV.dev understands.
+- CVSS v2.0 vectors are scored, so advisories that carry only a v2.0 vector
+  get a severity. CVSS v3.0 and v3.1 vectors with Temporal or Environmental
+  metrics are rated by the score that includes them, as v4.0 vectors with
+  Threat or Environmental metrics already were. Findings from such vectors
+  can show a different severity than before.
+- CVSS vectors are read strictly. A vector with a repeated or unknown metric,
+  an unknown value, a missing Base metric, or (in v2.0 and v4.0) metrics out
+  of order gives no severity. A score of `NaN` is refused. Before, such
+  input was given a guessed severity.
 - Submission status `partial`. A submission ends as `partial` when at least
   one provider adapter produced a report and at least one failed. The good
   reports are kept, and the failed adapter's report is marked `errored`.

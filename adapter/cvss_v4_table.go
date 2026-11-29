@@ -8,6 +8,28 @@ package adapter
 // (Section 8.2, Table 30), maximal vector sets per Equivalence Class, and
 // metric level rankings used by cvssV4BaseScore in cvss_v4.go (#94, #98).
 
+// cvssV4Grammar is the vector string of CVSS v4.0 (section 7, Table 23). The
+// first eleven metrics are the Base metrics. The order is fixed: the
+// specification calls every other order invalid. The last six metrics are the
+// Supplemental metrics. They are checked but do not change the score.
+var cvssV4Grammar = cvssGrammar{
+	prefixes:   []string{"CVSS:4.0"},
+	mandatory:  11,
+	fixedOrder: true,
+	metrics: []cvssMetric{
+		metric("AV", "N A L P"), metric("AC", "L H"), metric("AT", "N P"), metric("PR", "N L H"), metric("UI", "N P A"),
+		metric("VC", "H L N"), metric("VI", "H L N"), metric("VA", "H L N"),
+		metric("SC", "H L N"), metric("SI", "H L N"), metric("SA", "H L N"),
+		metric("E", "X A P U"),
+		metric("CR", "X H M L"), metric("IR", "X H M L"), metric("AR", "X H M L"),
+		metric("MAV", "X N A L P"), metric("MAC", "X L H"), metric("MAT", "X N P"), metric("MPR", "X N L H"), metric("MUI", "X N P A"),
+		metric("MVC", "X H L N"), metric("MVI", "X H L N"), metric("MVA", "X H L N"),
+		metric("MSC", "X H L N"), metric("MSI", "X S H L N"), metric("MSA", "X S H L N"),
+		metric("S", "X N P"), metric("AU", "X N Y"), metric("R", "X A U I"), metric("V", "X D C"),
+		metric("RE", "X L M H"), metric("U", "X Clear Green Amber Red"),
+	},
+}
+
 // cvssV4Lookup maps each valid 6-digit CVSS v4.0 MacroVector ("EQ1..EQ6") to
 // its official FIRST.org base score in [0.1, 10.0].
 var cvssV4Lookup = map[string]float64{
