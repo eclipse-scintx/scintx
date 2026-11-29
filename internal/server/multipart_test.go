@@ -140,6 +140,49 @@ func TestMultipartUploadIsHashedAndSizeLimited(t *testing.T) {
 	orch.Wait()
 }
 
+// TestSubmissionAcceptsPurlsTheSpecificationAllows sends Package URLs that
+// the gateway used to refuse with its own input limits: one longer than 2048
+// bytes, one with a percent-encoded line break, and one with a ".." segment.
+// The specification allows all three. Both request forms must accept them
+// and answer with the same canonical PURL.
+func TestSubmissionAcceptsPurlsTheSpecificationAllows(t *testing.T) {
+	srv, orch := newTestServer(t)
+	handler := srv.Routes()
+
+	for _, purl := range []string{
+		"pkg:generic/" + strings.Repeat("a", 5000) + "@1.0.0",
+		"pkg:generic/lodash@1.0.0%0AInjected",
+		"pkg:generic/../x@1.0.0",
+	} {
+		body, err := json.Marshal(map[string]any{"artifact": map[string]string{"purl": purl}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/submissions", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		viaJSON := httptest.NewRecorder()
+		handler.ServeHTTP(viaJSON, req)
+
+		viaForm := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) {
+			_ = mw.WriteField("purl", purl)
+		})
+
+		for form, rec := range map[string]*httptest.ResponseRecorder{"JSON": viaJSON, "multipart": viaForm} {
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("%s: expected 202 for %.50q, got %d: %.200s", form, purl, rec.Code, rec.Body.String())
+			}
+			var created api.Submission
+			if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+				t.Fatal(err)
+			}
+			if created.Artifact.PURL != purl {
+				t.Fatalf("%s: canonical purl = %.80q, want %.80q", form, created.Artifact.PURL, purl)
+			}
+		}
+	}
+	orch.Wait()
+}
+
 // TestJSONRejectsClientContentMetadata checks that a JSON client cannot send
 // the server-computed "contentMeta" object (#70). It used to be dropped without a word.
 func TestJSONRejectsClientContentMetadata(t *testing.T) {

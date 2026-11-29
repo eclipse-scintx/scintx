@@ -34,32 +34,6 @@ Two rules hold across every conformance boundary:
 
 ---
 
-## Package URL (`purl-spec`) Conformance of SCINTX
-
-SCINTX parses and canonicalizes a PURL exactly as the specification says ([ECMA-427](https://github.com/package-url/purl-spec), clause 5, and the type definitions in `types/*-definition.json`). It has no deviations.
-
-**How this is proven.** `api/purl_spec_conformance_test.go` runs the official test vectors of `package-url/purl-spec`: the parse, validate, and build vectors for the core specification and for every registered type (592 in total). The vectors are stored unchanged in `api/testdata/purl-spec/` (see the `README.md` there for the source commit). 
-
-**Where the per-type rules come from.** The type definitions are not copied by hand. `./scripts/gen-purl-types.sh` compiles `types/*-definition.json` of `package-url/purl-spec` into Go code (`api/purl_types_gen.go`), with every field and the same nesting as the source. The parser reads its rules from that code (`api/purl_types.go`). Tests check that the Go code matches the stored definition files and loses no data. `./scripts/gen-purl-types.sh --check` asks GitHub whether the definitions changed, and `--update` downloads them and regenerates.
-
-**Five official vectors are wrong and are not checked.** Each one contradicts the specification text, its own type definition, or another official vector for the same input. They are listed, with the reason, in `upstreamVectorErrors` in the test file:
-
-| Vector | Why it cannot pass |
-|---|---|
-| `gem` and `rpm` parse vectors with an uppercase qualifier key (`?Platform=java`, `?Arch=i386`) | They expect an error. The validate vector for the same input expects the key to be lowercased, and so does clause 5.6.6. SCINTX lowercases the key. |
-| `git` validate vector `pkg:git/github/Package-url/purl-Spec@...` | It expects lowercase. `git-definition.json` marks namespace and name as case sensitive. SCINTX keeps the case. |
-| `pypi` parse and build vectors for `My.PyPI_.--._Package` | A data entry mistake: a message text was put in the `subpath` field. The validate vector for the same input is correct and passes. |
-
-**The letter case a client typed is kept, but outside the canonical form.** Some types are not case sensitive, so their canonical form is lowercase (for example `vscode-extension`). A provider may still compare names case sensitively. For that case the gateway keeps the PURL as the client wrote it in `artifact.submittedPurl`, next to the canonical `artifact.purl`. It is only set when the two differ. Only a provider's conformance layer reads it (see OSV-2).
-
-**Gateway input limits.** These are the only places where SCINTX refuses a PURL that the specification would allow. They are safety limits of the service, not a different reading of the specification:
-
-- A PURL longer than 2048 bytes is refused. The specification sets no length limit.
-- A control character (tab, newline, NUL, and so on) is refused, also when it is percent-encoded. It would let a client put line breaks into logs and reports.
-- A namespace or name segment that is `.` or `..` is refused, also as `%2e%2e`. The specification forbids these only in the subpath. Adapters put the namespace and name into provider URL paths.
-
----
-
 ## CVSS Conformance of SCINTX
 
 SCINTX scores CVSS vector strings with the equations of the FIRST.org specifications: CVSS v2.0, v3.0, v3.1, and v4.0. The code is in `adapter/cvss_v2.go`, `adapter/cvss_v3.go`, and `adapter/cvss_v4.go`.

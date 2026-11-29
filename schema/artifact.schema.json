@@ -12,8 +12,8 @@
   "properties": {
     "purl": {
       "type": "string",
-      "description": "The Package URL in canonical form (ECMA-427).",
-      "pattern": "^pkg:[a-zA-Z0-9._-]+/.+"
+      "description": "The Package URL (ECMA-427). A create request may send any valid form, such as 'pkg://npm/x' or an uppercase scheme or type. A response holds the canonical form. There is no length limit.",
+      "pattern": "^[pP][kK][gG]:/*[a-zA-Z][a-zA-Z0-9.-]*/.+"
     },
     "submittedPurl": {
       "type": "string",

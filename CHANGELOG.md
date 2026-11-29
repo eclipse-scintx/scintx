@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Type rules are enforced at submission: a required or prohibited
     namespace, a required qualifier (`julia`, `swid`), and `+` in a type
     now answer `422`.
+- The gateway no longer refuses Package URLs that the specification allows.
+  Three input limits of its own are gone:
+  - There is no 2048-byte length limit. The request size limit (1 MiB for a
+    JSON body or a multipart text field) is what bounds a PURL now.
+  - A percent-encoded control character, such as `%0A`, is accepted. The
+    canonical PURL keeps it percent-encoded.
+  - A namespace or name segment that is `.` or `..` is accepted and kept.
+  In a subpath, `.` and `..` segments are now discarded instead of refused,
+  as "How to parse a PURL" says. Percent-encoded bytes that are not valid
+  UTF-8, such as `%FF`, are refused.
 - `artifact.submittedPurl` in submission responses. It holds the PURL as the
   client wrote it, and is only present when the canonical `artifact.purl` is
   a different string. A create request that sends it is rejected.

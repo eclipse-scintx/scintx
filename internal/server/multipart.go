@@ -18,9 +18,12 @@ import (
 // This file parses multipart/form-data submissions. It was split out of
 // handlers.go to keep each file small.
 
-// maxTextFieldBytes caps the "purl" and "digest" text fields. The longest
-// valid value is a purl of api.MaxPurlLength (2048) bytes, so 4096 is plenty.
-const maxTextFieldBytes = 4096
+// maxTextFieldBytes caps the "purl" and "digest" text fields. It is 1 MiB,
+// the same size the JSON body may have (see parseJSONSubmission), so both
+// request forms accept the same Package URLs. A Package URL has no length
+// limit of its own. (This cap used to be 4096 bytes, sized for a 2048-byte
+// PURL limit that is gone.)
+const maxTextFieldBytes = 1 << 20
 
 // parseMultipartSubmission reads a multipart/form-data submission as a stream.
 //

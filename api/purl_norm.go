@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // purlEncode percent-encodes one component for the canonical form
@@ -60,10 +61,16 @@ func hasControl(s string) bool {
 // "%20", and real versions use it ("1.0.0%20Final"). This function used to
 // refuse it. That was a deviation and is fixed.
 //
-// A decoded control character (tab, newline, NUL, ...) still fails closed.
-// This is a gateway input limit, like MaxPurlLength. No package name or
-// version holds one, and letting one through would let a client put line
-// breaks into logs and reports.
+// A decoded control character (tab, newline, NUL, ...) is allowed too. The
+// specification says a component "may contain any Unicode character", and
+// its grammar lists %00 to %1F. (This function used to refuse them, to keep
+// line breaks out of logs and reports. That was stricter than the
+// specification.) The decoded text is safe to carry: the canonical PURL
+// writes the character percent-encoded again, JSON output escapes it, and
+// the log handler quotes it.
+//
+// The decoded bytes must be valid UTF-8 (clause 5.4). Bytes that are not,
+// such as "%FF", are no Unicode character and fail closed.
 func decodePurlComponent(raw, what string) (string, error) {
 	if raw == "" {
 		return "", nil
@@ -72,8 +79,8 @@ func decodePurlComponent(raw, what string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid purl %s encoding: %w", what, err)
 	}
-	if hasControl(decoded) {
-		return "", fmt.Errorf("invalid purl %s: contains control characters", what)
+	if !utf8.ValidString(decoded) {
+		return "", fmt.Errorf("invalid purl %s: the percent-encoded bytes are not valid UTF-8", what)
 	}
 	return decoded, nil
 }

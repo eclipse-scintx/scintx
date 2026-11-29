@@ -52,9 +52,10 @@ func (c *purlComponents) parsePath(path string) error {
 		if err != nil {
 			return err
 		}
-		if err = checkPathSegment(decoded); err != nil {
-			return err
-		}
+		// A segment that is "." or ".." is kept as it is. The specification
+		// forbids these two only in the subpath (clause 5.6.7). They used to
+		// be refused here too. That was stricter than the specification.
+		// A PURL is not a file path: no code may resolve these segments.
 		segments = append(segments, decoded)
 	}
 	if len(segments) == 0 {
@@ -75,20 +76,6 @@ func (c *purlComponents) parsePath(path string) error {
 		if strings.Contains(seg, "/") {
 			return fmt.Errorf("invalid purl namespace segment %q", seg)
 		}
-	}
-	return nil
-}
-
-// checkPathSegment refuses a namespace or name segment that is "." or "..".
-//
-// This is a gateway input limit, like MaxPurlLength. The specification
-// forbids these two segments only in the subpath. No package has such a
-// name, and adapters put the namespace and name into provider URL paths,
-// where ".." would point at a different resource. This also blocks the
-// encoded form "%2e%2e", because the check runs after decoding.
-func checkPathSegment(seg string) error {
-	if seg == "." || seg == ".." {
-		return fmt.Errorf("invalid purl path segment %q", seg)
 	}
 	return nil
 }
@@ -139,14 +126,29 @@ func parseSubpath(raw string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// A segment shall not be "." or "..", and shall not hold a "/".
-		// This also blocks the encoded forms "%2e%2e" and "%2F".
-		if seg == "." || seg == ".." || strings.Contains(seg, "/") {
+		// A subpath segment shall not be "." or ".." (clause 5.6.7). "How to
+		// parse a PURL" says what a parser does with one: discard it, like
+		// an empty segment. The canonical subpath then has none. This also
+		// covers the encoded form "%2e%2e", because the segment is decoded
+		// first. (These segments used to be an error. Discarding follows
+		// the parsing steps of the specification exactly.)
+		if isDotSegment(seg) {
+			continue
+		}
+		// A decoded "/" would add a segment that the split did not see.
+		// "How to parse a PURL" says to report an error.
+		if strings.Contains(seg, "/") {
 			return nil, fmt.Errorf("invalid purl subpath segment %q", seg)
 		}
 		out = append(out, seg)
 	}
 	return out, nil
+}
+
+// isDotSegment reports whether seg is "." or "..". Only the subpath treats
+// these two specially.
+func isDotSegment(seg string) bool {
+	return seg == "." || seg == ".."
 }
 
 // encode writes the decoded components in canonical, percent-encoded form.
