@@ -49,12 +49,7 @@ func extractSeverity(v Vulnerability, artifactPURL ...string) adapter.Severity {
 		targetPURL = artifactPURL[0]
 	}
 	matchedAffected := filterMatchingAffected(v.Affected, targetPURL)
-
-	// The severity entries of the record: top-level and package-level.
-	entries := append([]SeverityEntry{}, v.Severity...)
-	for _, aff := range matchedAffected {
-		entries = append(entries, aff.Severity...)
-	}
+	entries := collectSeverityEntries(v, matchedAffected)
 
 	if label := providerLabel(v, matchedAffected, entries); label != "" {
 		return label
@@ -91,7 +86,7 @@ func providerLabel(v Vulnerability, matchedAffected []AffectedEntry, entries []S
 		}
 	}
 	for _, entry := range entries {
-		if cvssVersion(entry) != 0 {
+		if cvssVersion(entry) != notCVSS {
 			continue
 		}
 		if sev, ok := adapter.ParseSeverityLabel(entry.Score); ok {
@@ -110,13 +105,13 @@ func providerLabel(v Vulnerability, matchedAffected []AffectedEntry, entries []S
 // older valid vector can still rate the record.
 func newestCVSSSeverity(entries []SeverityEntry) adapter.Severity {
 	var best adapter.Severity
-	bestVersion := 0
+	bestVersion := notCVSS
 	for _, entry := range entries {
 		version := cvssVersion(entry)
-		if version == 0 || version < bestVersion {
+		if version == notCVSS || version < bestVersion {
 			continue
 		}
-		sev, ok := adapter.SeverityFromCVSSScore(entry.Score)
+		sev, ok := adapter.ParseSeverity(entry.Score)
 		if !ok {
 			continue
 		}
@@ -127,26 +122,6 @@ func newestCVSSSeverity(entries []SeverityEntry) adapter.Severity {
 		}
 	}
 	return best
-}
-
-// cvssVersion returns the CVSS version of a severity entry as a number that
-// sorts by age: 40, 31, 30, or 20. It returns 0 for an entry that is not
-// CVSS, such as the "Ubuntu" type. The entry's type names the major version.
-// Only the vector prefix tells v3.0 from v3.1.
-func cvssVersion(entry SeverityEntry) int {
-	switch entry.Type {
-	case "CVSS_V4":
-		return 40
-	case "CVSS_V3":
-		if strings.HasPrefix(strings.TrimSpace(entry.Score), "CVSS:3.0/") {
-			return 30
-		}
-		return 31
-	case "CVSS_V2":
-		return 20
-	default:
-		return 0
-	}
 }
 
 // filterMatchingAffected returns the subset of affected entries whose package

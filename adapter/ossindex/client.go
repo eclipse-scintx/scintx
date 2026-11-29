@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 
@@ -23,10 +22,6 @@ const (
 	// versionEndpoint is the OSS Index v3 status/version path used by
 	// CheckAvailability to verify reachability and credentials without querying a package.
 	versionEndpoint = "/api/v3/version"
-
-	// maxResponseBytes bounds the size of a single upstream OSS Index HTTP response
-	// body (16 MiB) so a misbehaving server cannot exhaust gateway memory.
-	maxResponseBytes = 16 * 1024 * 1024
 )
 
 // queryComponentReport sends a single PURL coordinate to POST /api/v3/component-report
@@ -131,16 +126,10 @@ func (a *Adapter) doJSONRequest(
 	if err != nil {
 		return nil, adapter.ClassifyTransportError("OSS Index", endpoint, err)
 	}
-	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	rawBody, err := adapter.ReadLimitedBody("OSS Index", endpoint, resp.Body)
 	_ = resp.Body.Close()
-	if readErr != nil {
-		return nil, adapter.ClassifyTransportError("OSS Index", endpoint, readErr)
-	}
-	if len(rawBody) > maxResponseBytes {
-		return nil, &adapter.AdapterError{
-			Code:    adapter.ErrMalformedResponse,
-			Message: "OSS Index response exceeded maximum allowed size",
-		}
+	if err != nil {
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, adapter.ClassifyHTTPStatusError("OSS Index", endpoint, resp.StatusCode)

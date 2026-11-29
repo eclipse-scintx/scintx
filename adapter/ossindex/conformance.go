@@ -45,21 +45,13 @@ const goIncompatibleSuffix = "%2Bincompatible"
 // Index and returns the minimized coordinate string expected by
 // POST /api/v3/component-report (#96).
 func adaptPURL(cp adapter.CanonicalPURL) (string, error) {
-	if err := checkOSSIndexQualifiers(cp); err != nil {
+	// OSS Index honours no qualifier at all, so no "honoured" function is
+	// passed to the qualifier rule shared with the OSV adapter (#96).
+	if err := adapter.CheckQualifiers(AdapterSlug, cp, nil); err != nil {
 		return "", err
 	}
 	return formatOSSIndexCoordinate(cp), nil
 }
-
-// checkOSSIndexQualifiers applies adapter.CheckQualifiers, the qualifier rule
-// shared with the OSV adapter (#96). OSS Index honours no qualifier at all,
-// so no "honoured" function is passed.
-func checkOSSIndexQualifiers(cp adapter.CanonicalPURL) error {
-	return adapter.CheckQualifiers(AdapterSlug, cp, nil)
-}
-
-// ErrUnsupportedInputCode aliases adapter.ErrUnsupportedInput for concise error construction.
-const ErrUnsupportedInputCode = adapter.ErrUnsupportedInput
 
 // formatOSSIndexCoordinate returns the coordinate sent to OSS Index. It
 // applies OSSI-1 through OSSI-4, which the file header explains (#96).
@@ -67,20 +59,30 @@ const ErrUnsupportedInputCode = adapter.ErrUnsupportedInput
 // Canonical '%2B' outside Go (such as Cargo '+<lib-version>' build tags) is
 // kept as-is, because OSS Index matches and echoes '%2B' natively.
 func formatOSSIndexCoordinate(cp adapter.CanonicalPURL) string {
-	base := cp.BaseCoordinate()
-	if cp.Ecosystem() == adapter.EcosystemPyPI {
+	switch cp.Ecosystem() {
+	case adapter.EcosystemPyPI:
 		return "pkg:pypi/" + pypiRegistryName(cp) + "@" + cp.Parsed.Version
+	case adapter.EcosystemGolang:
+		return stripGoIncompatibleSuffix(cp.BaseCoordinate())
+	default:
+		return cp.BaseCoordinate()
 	}
-	if cp.Ecosystem() == adapter.EcosystemGolang {
-		if at := strings.LastIndexByte(base, '@'); at >= 0 {
-			ver := base[at+1:]
-			if len(ver) > len(goIncompatibleSuffix) &&
-				strings.EqualFold(ver[len(ver)-len(goIncompatibleSuffix):], goIncompatibleSuffix) {
-				return base[:len(base)-len(goIncompatibleSuffix)]
-			}
-		}
+}
+
+// stripGoIncompatibleSuffix removes goIncompatibleSuffix from the end of the
+// version of coordinate (OSSI-3). The suffix is matched without regard to
+// case. A version that is only the suffix is left alone.
+func stripGoIncompatibleSuffix(coordinate string) string {
+	at := strings.LastIndexByte(coordinate, '@')
+	if at < 0 {
+		return coordinate
 	}
-	return base
+	version := coordinate[at+1:]
+	if len(version) > len(goIncompatibleSuffix) &&
+		strings.EqualFold(version[len(version)-len(goIncompatibleSuffix):], goIncompatibleSuffix) {
+		return coordinate[:len(coordinate)-len(goIncompatibleSuffix)]
+	}
+	return coordinate
 }
 
 // pypiPlainNameRe matches a PyPI name that needs no percent-encoding.
@@ -109,7 +111,7 @@ var pypiDashRunRe = regexp.MustCompile(`[-_]+`)
 // run showed "jupyter_server" coming back as "jupyter-server", which that
 // check refused.
 func pypiRegistryName(cp adapter.CanonicalPURL) string {
-	_, submitted := cp.SubmittedFullName()
+	_, submitted := cp.SubmittedNamespaceAndName()
 	if name := strings.ToLower(submitted); pypiPlainNameRe.MatchString(name) {
 		return pypiDashRunRe.ReplaceAllString(name, "-")
 	}

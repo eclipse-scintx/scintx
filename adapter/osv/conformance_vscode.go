@@ -53,7 +53,7 @@ func buildVSCodeFallbacks(cp adapter.CanonicalPURL) []QueryRequest {
 	lower := pub + "." + name
 	ver := cp.Version()
 	var out []QueryRequest
-	if subPub, subName := cp.SubmittedFullName(); subPub != "" && subName != "" {
+	if subPub, subName := cp.SubmittedNamespaceAndName(); subPub != "" && subName != "" {
 		if submitted := subPub + "." + subName; submitted != lower {
 			out = append(out, QueryRequest{Package: &PackageQuery{Ecosystem: eco, Name: submitted}, Version: ver})
 		}

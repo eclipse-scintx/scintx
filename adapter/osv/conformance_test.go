@@ -111,46 +111,50 @@ func TestOSVPURLConformanceMatrix(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			res, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+				ProviderRunID:         "run-conformance",
+				Artifact:              adapter.ArtifactInput{PURL: tc.purl},
+				RequestedCapabilities: []adapter.Capability{tc.cap},
+			})
+			if err != nil {
+				t.Fatalf("Evaluate failed: %v", err)
+			}
+			findings := res.Report.Capabilities[tc.cap].Checks[tc.chk].Findings
+			if len(findings) != 1 || findings[0].ID != tc.wantFinding {
+				t.Fatalf("findings = %+v, want [%s]", findings, tc.wantFinding)
+			}
+			meta := res.Report.ResponseMetadata
+			if meta[adapter.RespMetaKeyFallbackEcosystem] != tc.wantEco || meta[adapter.RespMetaKeyFallbackPackageName] != tc.wantPkg {
+				t.Fatalf("fallback provenance = (%v, %v), want (%s, %s)", meta[adapter.RespMetaKeyFallbackEcosystem], meta[adapter.RespMetaKeyFallbackPackageName], tc.wantEco, tc.wantPkg)
+			}
+			if tried, _ := meta[adapter.RespMetaKeyFallbackQueries].([]string); !slices.Equal(tried, tc.wantTried) {
+				t.Fatalf("fallbackQueries = %v, want %v", tried, tc.wantTried)
+			}
+		})
+	}
+
+	t.Run("OSV-4 (Alpine PURL without ?distro= fails closed)", func(t *testing.T) {
+		var ae *adapter.AdapterError
+		if _, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+			Artifact:              adapter.ArtifactInput{PURL: "pkg:apk/alpine/openssl@1.1.1k-r0"},
+			RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
+		}); !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
+			t.Fatalf("expected non-retryable ErrUnsupportedInput, got %v", err)
+		}
+	})
+
+	t.Run("fallback queries of both spellings are joined, each record once (#96)", func(t *testing.T) {
 		res, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
-			ProviderRunID:         "run-conformance",
-			Artifact:              adapter.ArtifactInput{PURL: tc.purl},
-			RequestedCapabilities: []adapter.Capability{tc.cap},
+			Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/DualCase/Ext@1.0.0"},
+			RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
 		})
 		if err != nil {
-			t.Fatalf("%s: Evaluate failed: %v", tc.id, err)
+			t.Fatalf("Evaluate failed: %v", err)
 		}
-		findings := res.Report.Capabilities[tc.cap].Checks[tc.chk].Findings
-		if len(findings) != 1 || findings[0].ID != tc.wantFinding {
-			t.Fatalf("%s: findings = %+v, want [%s]", tc.id, findings, tc.wantFinding)
+		findings := res.Report.Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Findings
+		if len(findings) != 2 || findings[0].ID != "MAL-2026-0001" || findings[1].ID != "MAL-2026-0002" {
+			t.Fatalf("expected 2 deduplicated findings across fallback queries, got %+v", findings)
 		}
-		meta := res.Report.ResponseMetadata
-		if meta[adapter.RespMetaKeyFallbackEcosystem] != tc.wantEco || meta[adapter.RespMetaKeyFallbackPackageName] != tc.wantPkg {
-			t.Fatalf("%s: fallback provenance = (%v, %v), want (%s, %s)", tc.id, meta[adapter.RespMetaKeyFallbackEcosystem], meta[adapter.RespMetaKeyFallbackPackageName], tc.wantEco, tc.wantPkg)
-		}
-		if tried, _ := meta[adapter.RespMetaKeyFallbackQueries].([]string); !slices.Equal(tried, tc.wantTried) {
-			t.Fatalf("%s: fallbackQueries = %v, want %v", tc.id, tried, tc.wantTried)
-		}
-	}
-
-	// Verify OSV-4 fail-closed behavior when an Alpine PURL omits ?distro= (#96).
-	var ae *adapter.AdapterError
-	if _, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
-		Artifact:              adapter.ArtifactInput{PURL: "pkg:apk/alpine/openssl@1.1.1k-r0"},
-		RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
-	}); !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
-		t.Fatalf("expected non-retryable ErrUnsupportedInput on Alpine PURL without ?distro=, got %v", err)
-	}
-
-	// Verify fallback query completeness: advisories across both casing variants are unioned and deduplicated (#96).
-	dualRes, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
-		Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/DualCase/Ext@1.0.0"},
-		RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
 	})
-	if err != nil {
-		t.Fatalf("DualCase Evaluate failed: %v", err)
-	}
-	dualFindings := dualRes.Report.Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Findings
-	if len(dualFindings) != 2 || dualFindings[0].ID != "MAL-2026-0001" || dualFindings[1].ID != "MAL-2026-0002" {
-		t.Fatalf("expected 2 deduplicated findings across fallback queries, got %+v", dualFindings)
-	}
 }

@@ -10,17 +10,18 @@ package adapter
 // of each Equivalence Class, and the metric level rankings.
 
 // cvssV4Grammar is the vector string of CVSS v4.0 (section 7, Table 23). The
-// first eleven metrics are the Base metrics. The order is fixed: the
-// specification calls every other order invalid. The last six metrics are the
-// Supplemental metrics. They are checked but do not change the score.
+// order is fixed: the specification calls every other order invalid. The last
+// six metrics are the Supplemental metrics. They are checked but do not
+// change the score.
 var cvssV4Grammar = cvssGrammar{
 	prefixes:   []string{"CVSS:4.0"},
-	mandatory:  11,
 	fixedOrder: true,
-	metrics: []cvssMetric{
+	base: []cvssMetric{
 		metric("AV", "N A L P"), metric("AC", "L H"), metric("AT", "N P"), metric("PR", "N L H"), metric("UI", "N P A"),
 		metric("VC", "H L N"), metric("VI", "H L N"), metric("VA", "H L N"),
 		metric("SC", "H L N"), metric("SI", "H L N"), metric("SA", "H L N"),
+	},
+	optional: []cvssMetric{
 		metric("E", "X A P U"),
 		metric("CR", "X H M L"), metric("IR", "X H M L"), metric("AR", "X H M L"),
 		metric("MAV", "X N A L P"), metric("MAC", "X L H"), metric("MAT", "X N P"), metric("MPR", "X N L H"), metric("MUI", "X N P A"),

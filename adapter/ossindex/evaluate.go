@@ -38,11 +38,8 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 	}
 
-	if a.httpClient != nil && a.httpClient.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, a.httpClient.Timeout)
-		defer cancel()
-	}
+	ctx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
+	defer cancel()
 
 	reports, rawBody, err := a.queryComponentReport(ctx, queryCoord)
 	if err != nil {
@@ -92,18 +89,4 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		},
 		RawProviderResponse: rawEvidence,
 	}, nil
-}
-
-// validateAndMapPURL returns the canonical PURL and the OSS Index coordinate
-// for rawPURL. Only tests call it.
-func validateAndMapPURL(rawPURL string) (canonicalPURL, queryCoord string, err error) {
-	cp, err := adapter.ParseVersionedPURL(AdapterSlug, rawPURL, supportedPURLTypes)
-	if err != nil {
-		return "", "", err
-	}
-	coord, err := adaptPURL(cp)
-	if err != nil {
-		return "", "", err
-	}
-	return cp.String, coord, nil
 }

@@ -43,7 +43,7 @@ func TestAdapterErrorFormattingAndUnwrap(t *testing.T) {
 	}
 }
 
-func TestAvailabilityAndErrorClassifiers(t *testing.T) {
+func TestValidateBaseURL(t *testing.T) {
 	if _, ok := ValidateBaseURL("OSV", "https://api.osv.dev"); !ok {
 		t.Fatal("expected valid https base URL")
 	}
@@ -52,7 +52,9 @@ func TestAvailabilityAndErrorClassifiers(t *testing.T) {
 			t.Fatalf("ValidateBaseURL(%q) = (%+v, %v), want unconfigured", bad, st, ok)
 		}
 	}
+}
 
+func TestAvailabilityFromHTTPStatus(t *testing.T) {
 	if st := AvailabilityFromHTTPStatus("OSV", http.StatusOK); st.State != StateReady || !st.Available {
 		t.Fatalf("expected StateReady on 200, got %+v", st)
 	}
@@ -67,8 +69,11 @@ func TestAvailabilityAndErrorClassifiers(t *testing.T) {
 	if st := AvailabilityFromHTTPStatus("OSV", http.StatusBadGateway); st.State != StateUnreachable || st.Reasons[0] != ReasonUpstreamUnreachable {
 		t.Fatalf("expected ReasonUpstreamUnreachable on 502, got %+v", st)
 	}
+}
 
-	// Verify ClassifyHTTPStatusError retryability across 401/402/403, 429, 400/404, and 5xx (#97).
+// TestClassifyHTTPStatusError checks the error code and the retry flag of
+// each class of upstream HTTP status (#97).
+func TestClassifyHTTPStatusError(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		code   ErrorCode
@@ -89,8 +94,11 @@ func TestAvailabilityAndErrorClassifiers(t *testing.T) {
 			t.Fatalf("HTTP %d: got (%s, retry=%v), want (%s, retry=%v)", tc.status, ae.Code, ae.Retryable, tc.code, tc.retry)
 		}
 	}
+}
 
-	// Verify ClassifyTransportError distinguishes timeouts from connection errors (#97).
+// TestClassifyTransportError checks that a timeout and a connection error
+// get different error codes (#97).
+func TestClassifyTransportError(t *testing.T) {
 	if ae := ClassifyTransportError("OSV", "/v1/query", context.DeadlineExceeded); ae.Code != ErrTimeout || !ae.Retryable {
 		t.Fatalf("expected retryable ErrTimeout on DeadlineExceeded, got %+v", ae)
 	}
@@ -100,7 +108,9 @@ func TestAvailabilityAndErrorClassifiers(t *testing.T) {
 	if ae := ClassifyTransportError("OSV", "/v1/query", errors.New("connection refused")); ae.Code != ErrUpstreamUnavailable || !ae.Retryable {
 		t.Fatalf("expected retryable ErrUpstreamUnavailable on connection error, got %+v", ae)
 	}
+}
 
+func TestReportConstructors(t *testing.T) {
 	capRep := NewCompletedCapabilityReport(CheckKnownVulnerabilities, nil)
 	if capRep.Status != CapabilityStatusCompleted || capRep.Checks[CheckKnownVulnerabilities].Findings == nil {
 		t.Fatalf("expected completed capability report with non-nil findings slice, got %+v", capRep)

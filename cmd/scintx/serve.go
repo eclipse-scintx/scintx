@@ -75,15 +75,9 @@ func runServe() error {
 			BearerToken: os.Getenv("SCINTX_OSV_BEARER_TOKEN"),
 		}, nil),
 	}
-	// Register the Sonatype Guide OSS Index Compatibility API adapter (#95) when
-	// OSS Index credentials or an explicit endpoint override are configured.
-	ossCfg := ossindex.Config{
-		BaseURL:  os.Getenv("SCINTX_OSSINDEX_BASE_URL"),
-		Username: os.Getenv("SCINTX_OSSINDEX_USERNAME"),
-		Token:    os.Getenv("SCINTX_OSSINDEX_TOKEN"),
-	}
-	if ossCfg.HasCredentials() || ossCfg.BaseURL != "" {
-		ossCfg.AllowAnonymous = !ossCfg.HasCredentials() && ossCfg.BaseURL != ""
+	// The Sonatype Guide OSS Index Compatibility API adapter (#95) is
+	// registered only when its environment configures it.
+	if ossCfg, ok := ossindex.ConfigFromEnv(); ok {
 		adapters = append(adapters, ossindex.NewAdapter(ossCfg, nil))
 	}
 	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)

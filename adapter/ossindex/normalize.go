@@ -63,7 +63,7 @@ func extractSeverity(v Vulnerability) adapter.Severity {
 		}
 	}
 	if v.CVSSVector != "" {
-		if sev, ok := adapter.SeverityFromCVSSScore(v.CVSSVector); ok {
+		if sev, ok := adapter.ParseSeverity(v.CVSSVector); ok {
 			return sev
 		}
 	}

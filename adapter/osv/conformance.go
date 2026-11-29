@@ -20,8 +20,8 @@ import (
 //     OSV.dev's /v1/query endpoint deviates from the canonical PURL
 //     specification (OSV-1 through OSV-7 in docs/CONFORMANCE.md).
 //     OSV-6 and OSV-7 are in conformance_qualifiers.go.
-//   - evaluate.go calls adaptPURL and executes the returned osvQueryPlan
-//     without embedding provider-specific PURL workarounds.
+//   - evaluate.go calls adaptPURL, and query_plan.go executes the returned
+//     osvQueryPlan. Neither holds a provider-specific PURL workaround.
 
 const (
 	goOSVEcosystem           = "Go"
@@ -164,22 +164,4 @@ func mapOSVQueryPURL(canonicalPURL string) string {
 		return canonicalPURL
 	}
 	return normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}).String
-}
-
-// validateOSVQueryPURL runs validateOSVConformance on a PURL string. Only tests call it.
-func validateOSVQueryPURL(queryPURL string) error {
-	p, err := api.ParsePurl(queryPURL)
-	if err != nil {
-		return err
-	}
-	return validateOSVConformance(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
-}
-
-// buildFallbackQueries runs buildConformanceFallbacks on a PURL string. Only tests call it.
-func buildFallbackQueries(queryPURL string) []QueryRequest {
-	p, err := api.ParsePurl(queryPURL)
-	if err != nil {
-		return nil
-	}
-	return buildConformanceFallbacks(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
 }

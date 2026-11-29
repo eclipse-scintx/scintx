@@ -71,7 +71,7 @@ func (c CanonicalPURL) Namespace() string { return c.Parsed.DecodedNamespace() }
 // Name returns the percent-decoded PURL package name.
 func (c CanonicalPURL) Name() string { return c.Parsed.DecodedName() }
 
-// SubmittedFullName returns the namespace and the name as two values, in the
+// SubmittedNamespaceAndName returns the namespace and the name in the
 // spelling of the string that was parsed, before type rules such as
 // lowercasing are applied.
 //
@@ -79,7 +79,7 @@ func (c CanonicalPURL) Name() string { return c.Parsed.DecodedName() }
 // provider that compares names case sensitively where the PURL type is not
 // case sensitive (OSV-2). Parse SubmittedPURLOf(artifact) to get the
 // client's spelling here.
-func (c CanonicalPURL) SubmittedFullName() (namespace, name string) {
+func (c CanonicalPURL) SubmittedNamespaceAndName() (namespace, name string) {
 	return c.Parsed.SubmittedNamespace, c.Parsed.SubmittedName
 }
 

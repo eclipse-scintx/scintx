@@ -4,7 +4,10 @@
 
 package adapter
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // TestCVSSV2Scores checks the three worked examples of the CVSS v2.0
 // specification (section 3.3). Each example gives a Base, a Temporal, and an
@@ -95,8 +98,8 @@ func TestSeverityUsesTheMostRefinedScore(t *testing.T) {
 		{"Moderate", SeverityMedium},
 	}
 	for _, tc := range cases {
-		if got, ok := SeverityFromCVSSScore(tc.vector); !ok || got != tc.want {
-			t.Errorf("SeverityFromCVSSScore(%q) = (%q, %v), want (%q, true)", tc.vector, got, ok, tc.want)
+		if got, ok := ParseSeverity(tc.vector); !ok || got != tc.want {
+			t.Errorf("ParseSeverity(%q) = (%q, %v), want (%q, true)", tc.vector, got, ok, tc.want)
 		}
 	}
 }
@@ -136,18 +139,11 @@ func TestInvalidCVSSInputIsRefused(t *testing.T) {
 		"v4 S only fits MSI/MSA":   v4 + "/MSC:S",
 		"v4 segment with no colon": v4 + "/garbage",
 	} {
-		if sev, ok := SeverityFromCVSSScore(in); ok {
-			t.Errorf("%s: SeverityFromCVSSScore(%q) = %q, want it refused", name, in, sev)
+		if sev, ok := ParseSeverity(in); ok {
+			t.Errorf("%s: ParseSeverity(%q) = %q, want it refused", name, in, sev)
 		}
 	}
-	if sev, ok := SeverityFromCVSSFloat(nan()); ok {
+	if sev, ok := SeverityFromCVSSFloat(math.NaN()); ok {
 		t.Errorf("SeverityFromCVSSFloat(NaN) = %q, want it refused", sev)
 	}
-}
-
-// nan returns a NaN without a constant division by zero, which Go refuses to
-// compile.
-func nan() float64 {
-	zero := 0.0
-	return zero / zero
 }

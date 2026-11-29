@@ -4,7 +4,10 @@
 
 package adapter
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // This file reads CVSS vector strings strictly. One reader serves CVSS v2.0,
 // v3.0, v3.1, and v4.0. Each version describes its vector string in a
@@ -29,11 +32,12 @@ type cvssGrammar struct {
 	// bare allows a vector with no prefix segment. Only CVSS v2.0 has this:
 	// its specification defines no prefix at all.
 	bare bool
-	// metrics lists every metric in the order of the specification.
-	metrics []cvssMetric
-	// mandatory is the number of leading metrics that must be present. These
-	// are the Base metrics.
-	mandatory int
+	// base lists the Base metrics in the order of the specification. A
+	// vector must hold every one of them.
+	base []cvssMetric
+	// optional lists every other metric in the order of the specification.
+	// They come after the Base metrics, and a vector may leave them out.
+	optional []cvssMetric
 	// fixedOrder requires the metrics to appear in the order of the
 	// specification. CVSS v2.0 and v4.0 require it. CVSS v3.x accepts any
 	// order.
@@ -55,15 +59,16 @@ func metric(key, values string) cvssMetric {
 //   - a metric name or a value is unknown (both are case sensitive),
 //   - a metric appears twice,
 //   - the metrics are out of order and the version fixes the order,
-//   - a mandatory (Base) metric is missing.
+//   - a Base metric is missing.
 func (g cvssGrammar) parse(vector string) (map[string]string, bool) {
 	parts := strings.Split(vector, "/")
-	if g.hasPrefix(parts[0]) {
+	if slices.Contains(g.prefixes, parts[0]) {
 		parts = parts[1:]
 	} else if !g.bare {
 		return nil, false
 	}
 
+	metrics := slices.Concat(g.base, g.optional)
 	out := make(map[string]string, len(parts))
 	last := -1
 	for _, part := range parts {
@@ -71,8 +76,8 @@ func (g cvssGrammar) parse(vector string) (map[string]string, bool) {
 		if !ok {
 			return nil, false
 		}
-		index := g.indexOf(key)
-		if index < 0 || !contains(g.metrics[index].values, value) {
+		index := slices.IndexFunc(metrics, func(m cvssMetric) bool { return m.key == key })
+		if index < 0 || !slices.Contains(metrics[index].values, value) {
 			return nil, false
 		}
 		if _, repeated := out[key]; repeated {
@@ -84,35 +89,12 @@ func (g cvssGrammar) parse(vector string) (map[string]string, bool) {
 		out[key], last = value, index
 	}
 
-	for _, m := range g.metrics[:g.mandatory] {
+	for _, m := range g.base {
 		if _, present := out[m.key]; !present {
 			return nil, false
 		}
 	}
 	return out, true
-}
-
-func (g cvssGrammar) hasPrefix(segment string) bool {
-	return contains(g.prefixes, segment)
-}
-
-// indexOf returns the position of the metric named key, or -1.
-func (g cvssGrammar) indexOf(key string) int {
-	for i, m := range g.metrics {
-		if m.key == key {
-			return i
-		}
-	}
-	return -1
-}
-
-func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
 }
 
 // anyDefined reports whether the vector sets one of keys to a real value.
@@ -127,11 +109,30 @@ func anyDefined(m map[string]string, keys ...string) bool {
 	return false
 }
 
-// parseCVSSVector splits a vector string into its metrics without checking
-// them. It is only for vectors written in this package, such as the maximal
-// vectors of the CVSS v4.0 tables. Provider data goes through
+// mostRefinedScore picks the score that rates a CVSS v2.0 or v3.x vector m.
+// A vector has up to three scores, and each one refines the one before it.
+// So the result is the Environmental score when the vector defines one of
+// environmentalMetrics, else the Temporal score when it defines one of
+// temporalMetrics, else the Base score.
+func mostRefinedScore(
+	m map[string]string, temporalMetrics, environmentalMetrics []string,
+	base, temporal, environmental float64,
+) float64 {
+	switch {
+	case anyDefined(m, environmentalMetrics...):
+		return environmental
+	case anyDefined(m, temporalMetrics...):
+		return temporal
+	default:
+		return base
+	}
+}
+
+// parseTrustedCVSSVector splits a vector string into its metrics without
+// checking them. It is only for vectors written in this package, such as the
+// maximal vectors of the CVSS v4.0 tables. Provider data goes through
 // cvssGrammar.parse.
-func parseCVSSVector(vector string) map[string]string {
+func parseTrustedCVSSVector(vector string) map[string]string {
 	parts := strings.Split(vector, "/")
 	out := make(map[string]string, len(parts))
 	for _, p := range parts[1:] {
