@@ -115,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The level word in a log line is colored when stderr is a terminal: green
+  for info, yellow for a warning, red for an error. `NO_COLOR`, `TERM=dumb`,
+  a pipe, or a file leaves the line plain.
 - Startup logs now say the gateway is starting, the configuration it
   resolved (config file or defaults, listen address, workers, upload limit,
   storage, auth), each provider adapter, and the address it is listening
