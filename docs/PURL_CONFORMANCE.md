@@ -9,43 +9,14 @@ Each entry has a stable ID (`OSV-1`, `OSSI-1`, and so on). The conformance tests
 SCINTX aims to follow the PURL specification. A client should be able to send any valid PURL and get a correct answer. Many providers do not follow the specification fully, so a valid PURL can match nothing, or match the wrong package. Each adapter therefore translates the PURL into the form its provider understands.
 
 ```mermaid
-flowchart TB
-    subgraph L1["1. Shared Canonical Specification Reference (api/ & adapter/)"]
-        direction LR
-        A["api.ParsePurl\n(api/purl.go)"] --> B["adapter.ParseVersionedPURL\n(adapter/ecosystems.go)"]
-        B --> C["adapter.CanonicalPURL\n+ Qualifier & Registry Rules\n(adapter/purl.go)"]
-        S["FIRST CVSS v3.1 / v4.0\n& Package Matching\n(adapter/severity.go, cvss_v4.go)"]
-    end
-
-    subgraph L2["2. Provider Conformance Boundary (conformance.go — shrink to zero as providers conform)"]
-        direction LR
-        subgraph OSV_BOUNDARY["OSV Conformance Boundary (adapter/osv/conformance.go)"]
-            O1["adaptPURL(CanonicalPURL)"]
-            O2["OSV-1/2: Convert pkg:vscode-extension\nto VSCode / VSCode:open-vsx.org + pub.name\nOSV-3: Fallback Go mixed-case module path\nOSV-4: Require & map Alpine ?distro= to Alpine:vX.Y\nOSV-5: Percent-decode '+' in fallback names"]
-            O1 --> O2
-        end
-        subgraph OSSI_BOUNDARY["OSS Index Conformance Boundary (adapter/ossindex/conformance.go)"]
-            I1["adaptPURL(CanonicalPURL)"]
-            I2["OSSI-1: Strip safe artifact qualifiers & #subpath;\nfail closed on identifying qualifiers\nOSSI-2: Preserve registry-exact Composer 'v' prefix\nOSSI-3: Decode '%2B' to literal '+' in @version"]
-            I1 --> I2
-        end
-    end
-
-    subgraph L3["3. Canonical Provider Evaluation & Provenance (evaluate.go / normalize.go)"]
-        direction LR
-        OE["OSV Evaluate\nPOST /v1/query & GET /v1/vulns/{id}\nRecords queryPurl & fallbackQueries"]
-        IE["OSS Index Evaluate\nPOST /api/v3/component-report\nRecords queriedCoordinate"]
-        REP["Normalized adapter.ProviderReport\n(Findings + Provenance)"]
-        OE --> REP
-        IE --> REP
-    end
-
-    C --> O1
-    C --> I1
-    O2 --> OE
-    I2 --> IE
-    S -.-> OE
-    S -.-> IE
+flowchart TD
+    A["Submitted PURL"] --> B["Shared Canonical Specification\nValidates & parses standard PURL once"]
+    B --> C{"Provider Conformance Boundary\nDoes the provider conform to the spec?"}
+    C -- "Yes (Conformant)" --> D["Query Provider Directly"]
+    C -- "No (Translate)" --> E["Translate to Provider Format\nRecord translation in report"]
+    C -- "No (Unsafe to guess)" --> F["Fail Closed\nReport exact conformance gap"]
+    D --> G["Normalized Provider Report"]
+    E --> G
 ```
 
 These are the general cases and how SCINTX handles them. The numbered sections below give the details for each provider.
