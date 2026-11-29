@@ -164,23 +164,28 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 	return out, nil
 }
 
+// digestSHA256 is the algorithm of the digest the server computes for an
+// uploaded file.
+const digestSHA256 = "sha256"
+
+// digestHexLen maps each supported digest algorithm to the length of its
+// value in hexadecimal characters.
+var digestHexLen = map[string]int{
+	digestSHA256: 64,
+	"sha384":     96,
+	"sha512":     128,
+}
+
 // ValidateDigest verifies that a Digest struct uses a supported algorithm
-// (sha256, sha384, sha512) and valid hexadecimal characters of the right length.
+// (a key of digestHexLen) and valid hexadecimal characters of the right length.
 func ValidateDigest(d Digest) error {
 	alg := strings.ToLower(strings.TrimSpace(d.Algorithm))
 	val := strings.ToLower(strings.TrimSpace(d.Value))
 	if alg == "" || val == "" {
 		return fmt.Errorf("%w: invalid digest: both algorithm and value are required", ErrValidation)
 	}
-	var expectedLen int
-	switch alg {
-	case "sha256":
-		expectedLen = 64
-	case "sha384":
-		expectedLen = 96
-	case "sha512":
-		expectedLen = 128
-	default:
+	expectedLen, supported := digestHexLen[alg]
+	if !supported {
 		return fmt.Errorf("%w: unsupported digest algorithm %q", ErrValidation, alg)
 	}
 	if len(val) != expectedLen {

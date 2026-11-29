@@ -9,7 +9,7 @@ package api_test
 // the type definition, or another official vector for the same input. None
 // of them is a place where SCINTX chose to differ.
 //
-// The key is "<file> <test_type> <input>". The test fails when an entry no
+// The key is specVector.key(). The test fails when an entry no
 // longer matches a vector, so this list cannot go stale without notice.
 //
 // It is in its own file so that purl_spec_conformance_test.go stays short.

@@ -6,14 +6,22 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"regexp"
 )
 
+// idEntropyBytes is the amount of cryptographic randomness in an identifier.
+// 128 bits keep the birthday-bound collision risk negligible, also across
+// high-volume submission streams.
+const idEntropyBytes = 16
+
+// idHexLen is the length of that randomness in hexadecimal: two characters
+// for each byte.
+const idHexLen = 2 * idEntropyBytes
+
 // submissionIDRe matches the canonical submission identifier format:
-// "submission-" followed by 32 lowercase hexadecimal characters (128 bits of
-// cryptographic entropy). Using 128 bits instead of 48 bits eliminates the
-// birthday-bound collision risk across high-volume submission streams.
-var submissionIDRe = regexp.MustCompile(`^submission-[0-9a-f]{32}$`)
+// "submission-" followed by idHexLen lowercase hexadecimal characters.
+var submissionIDRe = regexp.MustCompile(fmt.Sprintf(`^submission-[0-9a-f]{%d}$`, idHexLen))
 
 // NewID generates a readable, unique identifier with the given prefix.
 // For example, NewID("submission") produces "submission-<32 hex chars>".
@@ -25,7 +33,7 @@ func NewID(prefix string) string {
 // It panics if the OS cryptographic random source fails rather than falling
 // back to a predictable timestamp (fail-closed).
 func RandHex() string {
-	b := make([]byte, 16)
+	b := make([]byte, idEntropyBytes)
 	if _, err := rand.Read(b); err != nil {
 		panic("crypto/rand.Read failed: " + err.Error())
 	}

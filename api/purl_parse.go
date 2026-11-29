@@ -16,7 +16,7 @@ import (
 type purlComponents struct {
 	typ string
 	// namespace and name are lists of path segments. A name has one segment
-	// for every type except git (see parsePath).
+	// unless hasMultiSegmentName says otherwise.
 	namespace  []string
 	name       []string
 	version    string
@@ -40,40 +40,51 @@ func (c *purlComponents) parsePath(path string) error {
 		path = path[:at]
 	}
 
-	// Leading, trailing, and doubled slashes are not significant. Empty
-	// segments are dropped.
+	// A segment that is "." or ".." is kept as it is. The specification
+	// forbids these two only in the subpath (clause 5.6.7). A PURL is not a
+	// file path: no code may resolve these segments.
 	var segments []string
-	for _, raw := range strings.Split(path, "/") {
-		if raw == "" {
-			continue
-		}
+	for _, raw := range splitSegments(path) {
 		decoded, err := decodePurlComponent(raw, "path")
 		if err != nil {
 			return err
 		}
-		// A segment that is "." or ".." is kept as it is. The specification
-		// forbids these two only in the subpath (clause 5.6.7). A PURL is
-		// not a file path: no code may resolve these segments.
 		segments = append(segments, decoded)
 	}
 	if len(segments) == 0 {
 		return fmt.Errorf("invalid purl: a name is required")
 	}
 
-	// The name is the last segment. git is the one exception: its namespace
-	// is the host, and its name is the whole repository path on that host
-	// ("pkg:git/codeberg.org/forgejo/forgejo").
+	// The name is the last segment. A multi-segment name is everything
+	// after the first segment, which is the namespace.
 	nameStart := len(segments) - 1
-	if c.typ == "git" && len(segments) > 2 {
+	if hasMultiSegmentName(c.typ) && len(segments) > 2 {
 		nameStart = 1
 	}
 	c.namespace, c.name = segments[:nameStart], segments[nameStart:]
-	// A decoded "/" inside a namespace segment would add a segment that the
-	// split above did not see (clause 5.6.3).
+	// A namespace segment holds no "/" (clause 5.6.3).
 	for _, seg := range c.namespace {
-		if strings.Contains(seg, "/") {
-			return fmt.Errorf("invalid purl namespace segment %q", seg)
+		if err := rejectDecodedSlash(seg, "namespace"); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// hasMultiSegmentName reports whether the name of a type may have more than
+// one segment. git is the only such type: its namespace is the host, and its
+// name is the whole repository path on that host
+// ("pkg:git/codeberg.org/forgejo/forgejo").
+func hasMultiSegmentName(typ string) bool {
+	return typ == "git"
+}
+
+// rejectDecodedSlash refuses a segment that holds a "/" after decoding. That
+// "/" would add a segment that the split on "/" did not see. "How to parse a
+// PURL" says to report an error. what names the component in the error.
+func rejectDecodedSlash(seg, what string) error {
+	if strings.Contains(seg, "/") {
+		return fmt.Errorf("invalid purl %s segment %q", what, seg)
 	}
 	return nil
 }
@@ -112,11 +123,7 @@ func parseQualifiers(raw string) (map[string]string, error) {
 // parseSubpath parses "seg/seg" (clause 5.6.7).
 func parseSubpath(raw string) ([]string, error) {
 	var out []string
-	for _, rawSeg := range strings.Split(raw, "/") {
-		// Leading, trailing, and doubled slashes are not significant.
-		if rawSeg == "" {
-			continue
-		}
+	for _, rawSeg := range splitSegments(raw) {
 		seg, err := decodePurlComponent(rawSeg, "subpath")
 		if err != nil {
 			return nil, err
@@ -129,10 +136,8 @@ func parseSubpath(raw string) ([]string, error) {
 		if isDotSegment(seg) {
 			continue
 		}
-		// A decoded "/" would add a segment that the split did not see.
-		// "How to parse a PURL" says to report an error.
-		if strings.Contains(seg, "/") {
-			return nil, fmt.Errorf("invalid purl subpath segment %q", seg)
+		if err := rejectDecodedSlash(seg, "subpath"); err != nil {
+			return nil, err
 		}
 		out = append(out, seg)
 	}

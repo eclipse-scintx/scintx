@@ -31,6 +31,15 @@ type specVector struct {
 	File            string          `json:"file"`
 }
 
+// key identifies the vector in upstreamVectorErrors.
+func (v specVector) key() string {
+	return v.File + " " + v.TestType + " " + string(v.Input)
+}
+
+// minOfficialVectors guards against a truncated or emptied data file. The
+// official set is at least this large.
+const minOfficialVectors = 590
+
 // specComponents is the component object of a vector. Values are plain text
 // (not percent-encoded). A missing component is JSON null.
 type specComponents struct {
@@ -130,8 +139,7 @@ func TestPurlSpecOfficialVectors(t *testing.T) {
 	if err := json.Unmarshal(data, &vectors); err != nil {
 		t.Fatal(err)
 	}
-	// Guard against a truncated or emptied data file.
-	if len(vectors) < 590 {
+	if len(vectors) < minOfficialVectors {
 		t.Fatalf("only %d vectors loaded, want the full official set", len(vectors))
 	}
 
@@ -145,7 +153,7 @@ func TestPurlSpecOfficialVectors(t *testing.T) {
 	}()
 
 	for _, v := range vectors {
-		if key := v.File + " " + v.TestType + " " + string(v.Input); upstreamVectorErrors[key] != "" {
+		if key := v.key(); upstreamVectorErrors[key] != "" {
 			skipped[key] = true
 			continue
 		}

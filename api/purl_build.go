@@ -48,13 +48,13 @@ func BuildPurl(in PurlComponents) (*ParsedPurl, error) {
 		subpath:    splitSegments(in.Subpath),
 	}
 	// The name is one segment, even when it holds a "/". The "/" is then
-	// percent-encoded. git is the exception, as in parsePath.
+	// percent-encoded. A multi-segment name is split instead.
 	name := strings.Trim(in.Name, "/")
 	if name == "" {
 		return nil, fmt.Errorf("invalid purl: a name is required")
 	}
 	c.name = []string{name}
-	if c.typ == "git" {
+	if hasMultiSegmentName(c.typ) {
 		c.name = splitSegments(name)
 	}
 	for rawKey, value := range in.Qualifiers {
@@ -97,7 +97,8 @@ func dropDotSegments(segments []string) []string {
 	return out
 }
 
-// splitSegments splits on "/" and drops empty segments.
+// splitSegments splits on "/" and drops empty segments. Leading, trailing,
+// and doubled slashes are not significant in a PURL.
 func splitSegments(s string) []string {
 	var out []string
 	for _, seg := range strings.Split(s, "/") {
