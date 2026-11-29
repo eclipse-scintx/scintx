@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `make formal` model-checks how gateway workers claim, lease, fence, retry,
+  and finish a submission, with TLA+ (`formal/tla/leases`, TLC 1.7.4, needs
+  Java 11 or later). Each mutant config switches off one guard of the code.
+  The check fails if a mutant passes, so every rule is shown to break
+  without the guard it depends on.
 - Package URLs are parsed and canonicalized exactly as the specification
   (ECMA-427 and the registered type definitions) says. The official
   `package-url/purl-spec` test vectors now run in the test suite. Earlier

@@ -1,7 +1,7 @@
 # Eclipse SCINTX developer entrypoints. Prefer `make <target>` or `./scripts/<name>.sh`.
 # Run `make help` for the list.
 
-.PHONY: help fmt vet lint test test-race build run demo schemas check image-check tidy clean hooks
+.PHONY: help fmt vet lint test test-race build run demo schemas check formal image-check tidy clean hooks
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} \
@@ -36,6 +36,10 @@ schemas: ## Validate JSON Schema fixtures
 
 check: ## Local CI: fmt, headers, vet, lint, tests, schemas
 	./scripts/check.sh
+
+# Not part of "check": it needs Java.
+formal: ## Model-check the TLA+ models in formal/tla (needs Java 11+)
+	./scripts/formal.sh
 
 # Not part of "check": it needs Docker (or Podman) and an image build is slow.
 # CI runs it as its own job (see the "image" job in .github/workflows/ci.yml).

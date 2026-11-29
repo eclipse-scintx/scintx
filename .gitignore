@@ -9,3 +9,4 @@ data/
 *.db
 .tmp/
 .tmp-demo/
+formal/tla/.tools/
