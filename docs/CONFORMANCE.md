@@ -5,7 +5,7 @@ Eclipse SCINTX follows a strict architectural principle for specification confor
 1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
 2. **Adapter conformance logic is explicitly delineated.** Upstream providers frequently deviate from industry specifications in the inputs they accept or the responses they return. Rather than mixing provider quirks into shared packages or scattering workarounds across HTTP client code, each adapter isolates provider-specific logic in a dedicated conformance layer (`adapter/<provider>/conformance.go` and response normalizers) whose sole job is to **conform the adapter to the shared specification**.
 
-**What this document covers.** Only the Package URL rules have numbered entries here (`OSV-1`, `OSSI-1`, and so on). The CVSS and severity mapping follows the same split in the code, and its tests are listed in the table below, but it has no numbered entries yet. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
+**What this document covers.** Only the Package URL rules have numbered entries here (`OSV-1`, `OSSI-1`, and so on). The CVSS and severity mapping follows the same split in the code, and its tests are listed in the table below, but it has no numbered entries. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
 
 We structure the codebase and this document this way so it is immediately clear where each provider deviates from the canonical specification. Isolating every deviation in one place—with a stable ID, a live reproducer, and a suggested upstream fix—helps providers identify where they are non-conformant and encourages them to support the canonical specification natively. As a provider adopts the specification natively, the corresponding rule in `conformance.go` can simply be removed without touching the shared specification logic.
 
@@ -106,8 +106,7 @@ Endpoint: `POST /v1/query` on `https://api.osv.dev`. Adapter: `adapter/osv`.
 
 - **What the specification says.** The publisher and the name are not case sensitive.
 - **What OSV does.** It compares `package.name` exactly. It stores some names in mixed case (`CodeInKlingon.git-worktree-menu`) and others in lowercase (`ms-python.python`).
-- **What SCINTX does** (`adapter/osv/conformance_vscode.go`). The canonical PURL is lowercase, as the specification says. The adapter reads the spelling the client submitted (`artifact.submittedPurl`), queries that exact name first, and then queries the lowercase name. An earlier version kept the client's case in the canonical PURL itself. That was a deviation from the specification and is gone.
-- **Limit.** If the caller sends a lowercase PURL for an extension that OSV stores in mixed case, no query can match that record. The original case cannot be recovered from the PURL. Callers should send the publisher and name exactly as the registry shows them.
+- **What SCINTX does** (`adapter/osv/conformance_vscode.go`). The canonical PURL is lowercase, as the specification says. The adapter reads the spelling the client submitted (`artifact.submittedPurl`), queries that exact name first, and then queries the lowercase name.- **Limit.** If the caller sends a lowercase PURL for an extension that OSV stores in mixed case, no query can match that record. The original case cannot be recovered from the PURL. Callers should send the publisher and name exactly as the registry shows them.
 
 Reproducer against `api.osv.dev` (covers OSV-1 and OSV-2):
 
@@ -132,7 +131,7 @@ Suggested fix for OSV.dev:
 
 ### OSV-3: `pkg:golang` lookup lowercases the module path
 
-- **What the specification says.** `types/golang-definition.json` marks the namespace and name as case sensitive (`case_sensitive: true`). SCINTX applies that machine-readable field, as it does for every other type. A free-text note in the same file still says they "shall be lowercased". No official test vector asks for lowercasing. Go module paths themselves are case sensitive.
+- **What the specification says.** `types/golang-definition.json` marks the namespace and name as case sensitive (`case_sensitive: true`). SCINTX applies that machine-readable field, as it does for every other type. A free-text note in the same file says they "shall be lowercased". No official test vector asks for lowercasing. Go module paths themselves are case sensitive.
 - **What OSV does.** The PURL lookup lowercases the module path. The stored `Go` records keep the original case (`github.com/Masterminds/vcs`). A PURL query for a module with uppercase letters therefore matches no record. The stored versions also have no leading `v`.
 - **What SCINTX does** (`api/purl_types.go`, `adapter/osv/conformance.go`). It keeps the case of Go module paths, as the type definition says. When the PURL query finds nothing and the path has uppercase letters, it queries `ecosystem: "Go"` with the exact path and the version without its leading `v`.
 - **Limit.** A Go PURL that the caller already lowercased cannot match a mixed-case record.
@@ -221,6 +220,7 @@ Endpoint: `POST /api/v3/component-report` on `https://api.guide.sonatype.com`. A
 | **OSSI-1** | Qualifiers and subpath | A coordinate that carries `?qualifiers` or `#subpath` does not match its component. |
 | **OSSI-2** | `pkg:composer` versions | A version matches only in the exact form Packagist lists it, with or without a leading `v`. |
 | **OSSI-3** | `pkg:golang` `+incompatible` versions | Go module versions carrying `+incompatible` (`%2Bincompatible`) do not match because OSS Index indexes Go versions by their raw Git tag without `+incompatible`. |
+| **OSSI-4** | `pkg:pypi` names with a dot | The canonical name folds `.` into `-` (`ruamel-yaml`). OSS Index folds case, `-`, and `_`, but not `.`, so the canonical name does not match. |
 
 The entries below were checked against the live Sonatype Guide API on 2026-11-28. The legacy endpoint (`https://ossindex.sonatype.org`) was not checked and may behave differently.
 
@@ -255,7 +255,7 @@ curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
 - **What OSS Index does.** It compares a Composer version exactly. Some packages are listed with a leading `v` and some without, and only the listed form matches:
   - `pkg:composer/laravel/framework@v8.0.0` returns 10 advisories. `@8.0.0` returns none.
   - `pkg:composer/guzzlehttp/guzzle@7.4.0` returns 9 advisories. `@v7.4.0` returns none.
-- **What SCINTX does** (`adapter/ossindex/conformance.go`, `formatOSSIndexCoordinate`). It sends the version exactly as submitted. An earlier version of the adapter removed the leading `v`, which made `laravel/framework@v8.0.0` look clean.
+- **What SCINTX does** (`adapter/ossindex/conformance.go`, `formatOSSIndexCoordinate`). It sends the version exactly as submitted. Removing the leading `v` would make `laravel/framework@v8.0.0` look clean.
 - **Limit.** The caller must send the version as Packagist lists it. `composer.lock` records that form.
 - **Go is not affected.** For `pkg:golang` the API accepts a version with or without `v`. `golang.org/x/text@v0.3.7` and `@0.3.7` return the same advisories.
 
@@ -293,21 +293,50 @@ curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
   -d '{"coordinates":["pkg:golang/github.com/syncthing/syncthing@v1.6.1"]}'
 ```
 
+### OSSI-4: `pkg:pypi` names with a dot do not match in canonical form
+
+- **What the specification says.** `pypi-definition.json`: the name is lowercase, and every run of `-`, `_`, or `.` becomes one `-`. The canonical name of `ruamel.yaml` is `ruamel-yaml`.
+- **What OSS Index does.** It lowercases the name and folds `_` into `-`. It does not fold `.`. `pkg:pypi/ruamel.yaml@0.16.0` and `pkg:pypi/Ruamel.Yaml@0.16.0` return one advisory. `pkg:pypi/ruamel-yaml@0.16.0` and `pkg:pypi/ruamel_yaml@0.16.0` return none.
+- **What SCINTX does** (`adapter/ossindex/conformance.go`, `pypiRegistryName`). The dots cannot be recovered from the canonical name. The adapter takes the name from the spelling the client submitted (`artifact.submittedPurl`), lowercases it, and folds `-` and `_` as OSS Index does. The dots stay. The coordinate that was sent is recorded as `queriedCoordinate`.
+- **Limit.** If the caller sends the dash form (`ruamel-yaml`) for a package that PyPI lists with a dot, OSS Index matches nothing. Callers should send the name as PyPI lists it.
+
+Reproducer against `api.guide.sonatype.com`:
+
+```bash
+# 1. Name with its dot: returns 1 advisory.
+curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
+  https://api.guide.sonatype.com/api/v3/component-report \
+  -d '{"coordinates":["pkg:pypi/ruamel.yaml@0.16.0"]}'
+
+# 2. Canonical PURL name: the report lists no vulnerabilities.
+curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
+  https://api.guide.sonatype.com/api/v3/component-report \
+  -d '{"coordinates":["pkg:pypi/ruamel-yaml@0.16.0"]}'
+```
+
 Suggested fixes for Sonatype OSS Index:
 
 1. Ignore qualifiers that do not identify the package, and the subpath, when looking up a component.
 2. Match Composer versions with or without a leading `v`, as it already does for Go.
 3. Strip or normalize the Go module `+incompatible` (`%2Bincompatible`) suffix when matching `pkg:golang` coordinates against Git-tag-indexed versions.
+4. Fold `.` in PyPI names the same way as `-` and `_`, as the PyPI name normalization rule says.
 
 ---
 
 ## 3. Known limits
 
-This section used to list three places where SCINTX itself differed from the specification (`golang`, `vscode-extension`, `pypi`). Those are gone: see "Package URL Conformance of SCINTX" above.
+The points below are open. None of them is a deviation of SCINTX from the specification. They are limits of a provider that SCINTX does not work around.
 
-The points below are still open. None of them is a deviation of SCINTX from the specification. They are limits of a provider that SCINTX does not work around yet.
-
-- **OSV reports for every release on Ubuntu and RPM distributions.** OSV does not read `distro` or `epoch` on `pkg:deb/ubuntu` and `pkg:rpm/...`. Checked on 2026-11-28: `pkg:rpm/almalinux/bind@9.11.36-3.el8` returns the same 41 advisories with `?distro=almalinux-8`, `?epoch=32`, `?epoch=99`, or no qualifier. A query by ecosystem `AlmaLinux:8` and version `32:9.11.36-3.el8` returns 16. SCINTX sends the PURL as is. The answer lists more findings than apply to the one release. A precise answer needs a query by release ecosystem, as for Alpine (OSV-4). That is not built yet.
+- **OSV reports for every release on Ubuntu and RPM distributions.** OSV does not read `distro` or `epoch` on `pkg:deb/ubuntu` and `pkg:rpm/...`. Checked on 2026-11-28: `pkg:rpm/almalinux/bind@9.11.36-3.el8` returns the same 41 advisories with `?distro=almalinux-8`, `?epoch=32`, `?epoch=99`, or no qualifier. A query by ecosystem `AlmaLinux:8` and version `32:9.11.36-3.el8` returns 16. SCINTX sends the PURL as is. The answer lists more findings than apply to the one release, and it misses none: every advisory of the per-release query is in the PURL answer. This holds for AlmaLinux (16 of 41), Ubuntu (`Ubuntu:20.04:LTS`, 59 of 96 for `curl@7.68.0-1ubuntu2`), and Debian (8 of 144). A precise answer needs a query by release ecosystem, as for Alpine (OSV-4). SCINTX does not send that query.
 - **A Debian PURL without `distro` gets the findings of all Debian releases.** `pkg:deb/debian/curl@7.74.0-1.3` returns 144 advisories, and 8 with `?distro=bullseye`. Send `distro` for a precise answer.
 - **A `distro` value OSV does not know matches nothing.** `?distro=nonsense` on a Debian PURL returns no advisories and no error. SCINTX cannot tell a wrong value from a clean package. Only the `debian-<n>` form is rewritten (OSV-7).
-- **OSS Index was not checked again after the canonical form changed.** The canonical PURL now keeps `:` unencoded (`1:2.4.47-2`), folds `.` in PyPI names (`zope-interface`), and keeps the letter case of npm names. All three follow the specification, and all three were checked live against OSV.dev. They were not checked against the Sonatype Guide API, because that needs a token.
+- **OSS Index compares npm, NuGet, and conda names case sensitively.** `pkg:npm/lodash@4.17.20` returns 5 advisories and `pkg:npm/Lodash@4.17.20` none. `pkg:nuget/Newtonsoft.Json@12.0.1` returns 1 and `pkg:nuget/newtonsoft.json@12.0.1` none. The specification keeps the case of these names, so SCINTX sends them as submitted. Send the name as the registry lists it.
+
+How the canonical forms behave at each provider (checked on 2026-11-28):
+
+| Canonical form | OSV.dev | OSS Index |
+|---|---|---|
+| `:` unencoded in a version (`1:2.4.47-2`) | Same answer as `%3A`. | Accepted. It writes the colon as `%3A` itself. |
+| PyPI name with `.` folded (`oslo-messaging`) | Same answer as the dotted name. | No match. Handled by OSSI-4. |
+| npm name with its case kept | Case sensitive (`Lodash` matches nothing). | Case sensitive (`Lodash` matches nothing). |
+| `+` written as `%2B` | Decoded for name queries (OSV-5). | Accepted. It echoes `%2B`. |

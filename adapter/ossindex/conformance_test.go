@@ -15,7 +15,7 @@ import (
 )
 
 // TestOSSIndexPURLConformanceMatrix verifies how the OSS Index adapter handles
-// each entry documented in docs/CONFORMANCE.md (OSSI-1 through OSSI-3)
+// each entry documented in docs/CONFORMANCE.md (OSSI-1 through OSSI-4)
 // (#96, #98).
 //
 // The stub server below copies what the live Sonatype Guide API did when it
@@ -44,6 +44,10 @@ func TestOSSIndexPURLConformanceMatrix(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:golang/github.com/syncthing/syncthing@v1.6.1","vulnerabilities":[{"id":"CVE-2021-21404","cvssScore":7.5}]}]`))
 		case "pkg:cargo/openssl-src@111.15.0%2B1.1.1k":
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:cargo/openssl-src@111.15.0%2B1.1.1k","vulnerabilities":[{"id":"CVE-2021-3711","cvssScore":9.8}]}]`))
+		case "pkg:pypi/ruamel.yaml@0.16.0":
+			// OSSI-4: only the name with its dot matches. "ruamel-yaml",
+			// the canonical PURL name, falls to the default case below.
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:pypi/ruamel.yaml@0.16.0","vulnerabilities":[{"id":"CVE-2026-0001","cvssScore":5.0}]}]`))
 		case "pkg:cargo/v8@v8":
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:cargo/v8@v8","vulnerabilities":[{"id":"SONATYPE-V8","cvssScore":5.0}]}]`))
 		default:
@@ -93,6 +97,22 @@ func TestOSSIndexPURLConformanceMatrix(t *testing.T) {
 			purl:        "pkg:cargo/openssl-src@111.15.0+1.1.1k",
 			wantCoord:   "pkg:cargo/openssl-src@111.15.0%2B1.1.1k",
 			wantFinding: "CVE-2021-3711",
+		},
+		{
+			id:          "OSSI-4 (PyPI name keeps the dot the client sent, lowercased)",
+			purl:        "pkg:pypi/Ruamel.YAML@0.16.0",
+			wantCoord:   "pkg:pypi/ruamel.yaml@0.16.0",
+			wantFinding: "CVE-2026-0001",
+		},
+		{
+			id:        "OSSI-4 (underscore is folded to a dash, as OSS Index echoes it)",
+			purl:      "pkg:pypi/Jupyter_Server@1.0.0",
+			wantCoord: "pkg:pypi/jupyter-server@1.0.0",
+		},
+		{
+			id:        "OSSI-4 limit (a client that sends the dash form cannot match the dotted name)",
+			purl:      "pkg:pypi/ruamel-yaml@0.16.0",
+			wantCoord: "pkg:pypi/ruamel-yaml@0.16.0",
 		},
 		{
 			id:          "Cargo @v8 version is sent unchanged",

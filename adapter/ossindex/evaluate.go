@@ -22,7 +22,10 @@ import (
 // boundary, queries POST /api/v3/component-report, and normalizes any returned
 // component vulnerabilities into a SCINTX ProviderReport.
 func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
-	canonical, err := adapter.ParseVersionedPURL(AdapterSlug, req.Artifact.PURL, supportedPURLTypes)
+	// Parse the purl as the client wrote it. The canonical result is the same
+	// as for req.Artifact.PURL. The client's spelling is kept next to it,
+	// which the PyPI name rule in conformance.go needs (OSSI-4).
+	canonical, err := adapter.ParseVersionedPURL(AdapterSlug, adapter.SubmittedPURLOf(req.Artifact), supportedPURLTypes)
 	if err != nil {
 		return nil, err
 	}
