@@ -48,13 +48,13 @@ Endpoint: `POST /v1/query` on `https://api.osv.dev`. Adapter: `adapter/osv`.
 
 - **What the specification says.** A VS Code extension is `pkg:vscode-extension/<publisher>/<name>@<version>`. The registry is given by the optional `repository_url` qualifier.
 - **What OSV does.** Advisories in the `VSCode` and `VSCode:<registry-url>` ecosystems have no `package.purl`. The extension is stored as `<publisher>.<name>` in `package.name`. A PURL query for a VS Code extension therefore matches no record.
-- **What SCINTX does** (`adapter/osv/purl_vscode.go`). It skips the PURL query and queries by ecosystem and name. It joins publisher and name with a dot. It maps `repository_url` to `VSCode:<url>`, and uses `VSCode` (the Visual Studio Marketplace) when the qualifier is absent. Every query sent is recorded under `fallbackQueries` in the report's `responseMetadata`.
+- **What SCINTX does** (`adapter/osv/conformance_vscode.go`). It skips the PURL query and queries by ecosystem and name. It joins publisher and name with a dot. It maps `repository_url` to `VSCode:<url>`, and uses `VSCode` (the Visual Studio Marketplace) when the qualifier is absent. Every query sent is recorded under `fallbackQueries` in the report's `responseMetadata`.
 
 ### OSV-2: `pkg:vscode-extension` names are matched case-sensitively
 
 - **What the specification says.** The publisher and the name are not case sensitive.
 - **What OSV does.** It compares `package.name` exactly. It stores some names in mixed case (`CodeInKlingon.git-worktree-menu`) and others in lowercase (`ms-python.python`).
-- **What SCINTX does** (`api/purl.go`, `adapter/osv/purl_vscode.go`). It keeps the case the caller sent, queries that exact name first, and then queries the lowercase name.
+- **What SCINTX does** (`api/purl.go`, `adapter/osv/conformance_vscode.go`). It keeps the case the caller sent, queries that exact name first, and then queries the lowercase name.
 - **Limit.** If the caller sends a lowercase PURL for an extension that OSV stores in mixed case, no query can match that record. The original case cannot be recovered from the PURL. Callers should send the publisher and name exactly as the registry shows them.
 
 Reproducer against `api.osv.dev` (covers OSV-1 and OSV-2):
@@ -82,7 +82,7 @@ Suggested fix for OSV.dev:
 
 - **What the specification says.** `types/golang-definition.json` marks the namespace and name as case sensitive, and also notes that they shall be lowercased. Go module paths themselves are case sensitive.
 - **What OSV does.** The PURL lookup lowercases the module path. The stored `Go` records keep the original case (`github.com/Masterminds/vcs`). A PURL query for a module with uppercase letters therefore matches no record. The stored versions also have no leading `v`.
-- **What SCINTX does** (`api/purl.go`, `adapter/osv/purl.go`). It keeps the case of Go module paths. When the PURL query finds nothing and the path has uppercase letters, it queries `ecosystem: "Go"` with the exact path and the version without its leading `v`.
+- **What SCINTX does** (`api/purl.go`, `adapter/osv/conformance.go`). It keeps the case of Go module paths. When the PURL query finds nothing and the path has uppercase letters, it queries `ecosystem: "Go"` with the exact path and the version without its leading `v`.
 - **Limit.** A Go PURL that the caller already lowercased cannot match a mixed-case record.
 
 Reproducer against `api.osv.dev`:
@@ -106,7 +106,7 @@ Suggested fixes:
 
 - **What the specification says.** An Alpine package names its release with the `distro` qualifier, for example `pkg:apk/alpine/openssl@1.1.1k-r0?distro=v3.14`.
 - **What OSV does.** Its Alpine records store `pkg:apk/alpine/<name>?arch=source` with no `distro` qualifier. The release is stored only in `package.ecosystem` (`Alpine:v3.14`). A PURL query for an Alpine package matches no record, with or without the qualifier.
-- **What SCINTX does** (`adapter/osv/purl.go`). When `distro` is present, it queries `ecosystem: "Alpine:vX.Y"` by name. When `distro` is missing, it rejects the PURL with `unsupported_artifact_input`, because OSV has no release-free Alpine records to query.
+- **What SCINTX does** (`adapter/osv/conformance.go`). When `distro` is present, it queries `ecosystem: "Alpine:vX.Y"` by name. When `distro` is missing, it rejects the PURL with `unsupported_artifact_input`, because OSV has no release-free Alpine records to query.
 
 Reproducer against `api.osv.dev`:
 
@@ -126,7 +126,7 @@ Suggested fix for OSV.dev: Map the `distro` qualifier on `pkg:apk/alpine` PURL q
 
 - **What the specification says.** Inside a PURL, characters such as `+` are percent-encoded. `libstdc++6` is written `libstdc%2B%2B6`.
 - **What OSV does.** `package.name` in an ecosystem and name query is a plain string. It must be `libstdc++6`. This is not a PURL field, so it is a difference in form to handle, not a break of the specification. It matters because OSV-1, OSV-3, and OSV-4 all force SCINTX onto name queries.
-- **What SCINTX does** (`adapter/osv/purl.go`). It percent-decodes the name and the version before it sends an ecosystem and name query.
+- **What SCINTX does** (`adapter/osv/conformance.go`). It percent-decodes the name and the version before it sends an ecosystem and name query.
 
 ---
 
@@ -146,7 +146,7 @@ The entries below were checked against the live Sonatype Guide API on 2026-11-28
 
 - **What the specification says.** Qualifiers and the subpath are optional parts of a PURL. A service that accepts PURLs should accept them. Some qualifiers only add detail (`type=jar`). Others help identify the package: `repository_url` names a non-default registry (see OSV-1), and `distro` names a release (see OSV-4).
 - **What OSS Index does.** A coordinate that carries any qualifier or a subpath matches nothing. `pkg:maven/org.apache.commons/commons-text@1.9` returns CVE-2022-42889. The same coordinate with `?type=jar`, with `?repository_url=https://repo.maven.apache.org/maven2`, or with `#sub` returns no vulnerabilities.
-- **What SCINTX does** (`adapter/ossindex/qualifiers.go`, `adapter/ossindex/evaluate.go`). It looks at each qualifier before it removes any:
+- **What SCINTX does** (`adapter/ossindex/conformance.go`, `adapter/ossindex/evaluate.go`). It looks at each qualifier before it removes any:
   - A qualifier that only picks a file or build of the same release is removed. Examples are `type`, `classifier`, `arch`, `platform`, and `file_name`.
   - `repository_url` is removed only when it names the default registry of the PURL type, which OSS Index covers. Examples are `registry.npmjs.org` for npm and `pypi.org` for PyPI.
   - Any other qualifier is refused with `unsupported_artifact_input`. That includes a `repository_url` for another registry, `epoch`, `channel`, and unknown qualifiers. Removing one of those would make OSS Index answer for a different package.

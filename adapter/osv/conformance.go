@@ -16,10 +16,10 @@ import (
 // Architectural boundary:
 //   - Canonical PURL parsing, validation, and qualifier semantics live in the
 //     shared adapter package (adapter/ecosystems.go and adapter/purl.go).
-//   - This file (together with purl_vscode.go) isolates every place where
+//   - This file (together with conformance_vscode.go) isolates every place where
 //     OSV.dev's /v1/query endpoint deviates from the canonical PURL
 //     specification (OSV-1 through OSV-5 in docs/PURL_CONFORMANCE.md).
-//   - evaluate.go calls adaptPURLForOSV and executes the returned osvQueryPlan
+//   - evaluate.go calls adaptPURL and executes the returned osvQueryPlan
 //     without embedding provider-specific PURL workarounds.
 
 const (
@@ -55,9 +55,9 @@ var distroTypeToStandardPURL = map[adapter.Ecosystem]standardDistroPURL{
 	adapter.EcosystemAlmaLinux: {"rpm", "almalinux"},
 }
 
-// adaptPURLForOSV translates a validated CanonicalPURL into an osvQueryPlan
+// adaptPURL translates a validated CanonicalPURL into an osvQueryPlan
 // that bridges OSV.dev's PURL conformance gaps (#96).
-func adaptPURLForOSV(cp adapter.CanonicalPURL) (osvQueryPlan, error) {
+func adaptPURL(cp adapter.CanonicalPURL) (osvQueryPlan, error) {
 	mapped := normalizeOSVDistroPURL(cp)
 	if err := validateOSVConformance(mapped); err != nil {
 		return osvQueryPlan{}, err

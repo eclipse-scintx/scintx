@@ -26,7 +26,7 @@ const MaxPurlLength = 2048
 //   - vscode-extension: the spec says the publisher and name are not case
 //     sensitive. We keep the case. OSV matches these names case-sensitively
 //     and stores some in mixed case, so lowercasing here would make those
-//     advisories unreachable. See adapter/osv/purl_vscode.go.
+//     advisories unreachable. See adapter/osv/conformance_vscode.go.
 //   - pypi: the spec also folds "." and runs of "-", "_", "." into one "-".
 //     We only replace "_" with "-", so "zope.interface" keeps its dot.
 //

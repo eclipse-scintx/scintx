@@ -30,10 +30,10 @@ import (
 //          and expects literal '+' rather than '%2B' in version build metadata
 //          (OSSI-3).
 
-// adaptPURLForOSSIndex validates that cp's qualifiers can be safely represented
-// on OSS Index and returns the minimized coordinate string expected by
+// adaptPURL validates that cp's qualifiers can be safely represented on OSS
+// Index and returns the minimized coordinate string expected by
 // POST /api/v3/component-report (#96).
-func adaptPURLForOSSIndex(cp adapter.CanonicalPURL) (string, error) {
+func adaptPURL(cp adapter.CanonicalPURL) (string, error) {
 	if err := checkOSSIndexQualifiers(cp); err != nil {
 		return "", err
 	}

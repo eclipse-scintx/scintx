@@ -14,7 +14,7 @@ import (
 
 // This file implements the canonical OSV v1 evaluation flow (#94, #96, #98).
 // All OSV.dev deviations from the canonical PURL specification are isolated
-// behind adaptPURLForOSV in purl.go and purl_vscode.go.
+// behind adaptPURL in conformance.go and conformance_vscode.go.
 
 // malwareIDPrefix identifies OSV malicious-package advisories (MAL-*).
 const malwareIDPrefix = "MAL-"
@@ -46,7 +46,7 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 	}
 
-	plan, err := adaptPURLForOSV(canonical)
+	plan, err := adaptPURL(canonical)
 	if err != nil {
 		return nil, err
 	}

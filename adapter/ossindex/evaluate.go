@@ -15,7 +15,7 @@ import (
 // This file implements the canonical OSS Index v3 evaluation flow against
 // Sonatype Guide's Compatibility API (#95, #96, #98).
 // All Sonatype OSS Index deviations from the canonical PURL specification are
-// isolated behind adaptPURLForOSSIndex in qualifiers.go.
+// isolated behind adaptPURL in conformance.go.
 
 // Evaluate validates the submitted PURL against the canonical PURL
 // specification, adapts the coordinate across OSS Index's PURL conformance
@@ -27,7 +27,7 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		return nil, err
 	}
 
-	queryCoord, err := adaptPURLForOSSIndex(canonical)
+	queryCoord, err := adaptPURL(canonical)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func validateAndMapPURL(rawPURL string) (canonicalPURL, queryCoord string, err e
 	if err != nil {
 		return "", "", err
 	}
-	coord, err := adaptPURLForOSSIndex(cp)
+	coord, err := adaptPURL(cp)
 	if err != nil {
 		return "", "", err
 	}
