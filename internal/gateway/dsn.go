@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,6 +34,68 @@ func isPostgresDSN(dsn string) bool {
 		return false
 	}
 	return postgresKeywordDSN.MatchString(lower)
+}
+
+// DescribeStorage reports the storage driver and a location that is safe to
+// log. The location has no username, password, or query string: a DSN can
+// hold a database password, and a startup log is often collected and shared.
+func DescribeStorage(dsn string) (driver, location string) {
+	trimmed := strings.TrimSpace(dsn)
+	switch {
+	case strings.EqualFold(trimmed, "memory") || trimmed == ":memory:":
+		return "memory", ""
+	case isPostgresDSN(trimmed):
+		return "postgres", postgresLocation(trimmed)
+	default:
+		return "sqlite", sqliteLocation(trimmed)
+	}
+}
+
+func postgresLocation(dsn string) string {
+	u, err := url.Parse(dsn)
+	if err == nil && u.Host != "" {
+		db := strings.Trim(u.Path, "/")
+		if db == "" {
+			return u.Host
+		}
+		return u.Host + "/" + db
+	}
+	host, port, dbname := "", "", ""
+	for _, field := range strings.Fields(dsn) {
+		key, val, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "host", "hostaddr":
+			if host == "" {
+				host = val
+			}
+		case "port":
+			port = val
+		case "dbname":
+			dbname = val
+		}
+	}
+	if host == "" {
+		return dbname
+	}
+	loc := host
+	if port != "" {
+		loc += ":" + port
+	}
+	if dbname != "" {
+		loc += "/" + dbname
+	}
+	return loc
+}
+
+func sqliteLocation(dsn string) string {
+	dsn = strings.TrimSpace(dsn)
+	if i := strings.IndexByte(dsn, '?'); i >= 0 {
+		dsn = dsn[:i]
+	}
+	return dsn
 }
 
 const (

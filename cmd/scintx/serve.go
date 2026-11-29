@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -120,6 +122,7 @@ func runServe() error {
 	}
 	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
 	srv := server.New(cfg, store, orch)
+	logStartup(cfg, cfgPath, adapters)
 	warnAboutRiskyDefaults(cfg, orch, adapters)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -127,17 +130,6 @@ func runServe() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("starting Eclipse SCINTX gateway",
-			"instanceId", cfg.Gateway.InstanceID,
-			"version", cfg.Gateway.Version,
-			"listenAddr", cfg.Gateway.ListenAddr,
-			"maxContentBytes", cfg.Gateway.MaxContentBytes,
-			"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
-			// The revision is a short hash of the resolved configuration.
-			// Logging it lets an operator see at a glance whether two
-			// instances run the same configuration.
-			"configRevision", cfg.Revision,
-		)
 		if serveErr := srv.Start(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
@@ -153,4 +145,115 @@ func runServe() error {
 		defer cancel()
 		return srv.Shutdown(shutCtx)
 	}
+}
+
+// logStartup reports what this process is, the configuration it resolved,
+// and each provider adapter it will call. It runs before the listener opens,
+// so a failure to bind still leaves a record of what was about to start.
+// Secrets stay out of these lines: the bearer token is only "bearer" or
+// "disabled", and the database location comes from gateway.DescribeStorage.
+func logStartup(cfg *config.Config, cfgPath string, adapters []adapter.ProviderAdapter) {
+	slog.Info("starting Eclipse SCINTX gateway",
+		"version", cfg.Gateway.Version,
+		"instanceId", cfg.Gateway.InstanceID,
+		"go", runtime.Version(),
+	)
+	slog.Info("configuration", configLogAttrs(cfg, cfgPath)...)
+	for _, prov := range adapters {
+		if prov == nil {
+			continue
+		}
+		slog.Info("using provider adapter", providerLogAttrs(prov.Descriptor())...)
+	}
+}
+
+func configLogAttrs(cfg *config.Config, cfgPath string) []any {
+	source := "defaults"
+	if cfgPath != "" {
+		source = cfgPath
+	}
+	authMode := "disabled"
+	if cfg.Auth.BearerToken != "" {
+		authMode = "bearer"
+	}
+	driver, database := gateway.DescribeStorage(cfg.Storage.DSN)
+	attrs := []any{
+		"config", source,
+		// The revision is a short hash of the resolved configuration.
+		// Logging it lets an operator see at a glance whether two
+		// instances run the same configuration.
+		"revision", cfg.Revision,
+		"listenAddr", cfg.Gateway.ListenAddr,
+		"workers", cfg.Gateway.Workers,
+		"maxContentBytes", cfg.Gateway.MaxContentBytes,
+		"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
+		"storage", driver,
+	}
+	if database != "" {
+		attrs = append(attrs, "database", database)
+	}
+	return append(attrs,
+		"blobDir", cfg.Storage.BlobDir,
+		"auth", authMode,
+	)
+}
+
+func providerLogAttrs(desc adapter.AdapterDescriptor) []any {
+	attrs := []any{
+		"provider", desc.Slug,
+		"version", desc.AdapterVersion,
+		"inputs", joinInputTypes(desc.SupportedInputs.Types),
+	}
+	if len(desc.SupportedInputs.Ecosystems) > 0 {
+		attrs = append(attrs, "ecosystems", joinEcosystems(desc.SupportedInputs.Ecosystems))
+	}
+	if desc.SupportedInputs.MaxContentBytes > 0 {
+		attrs = append(attrs, "maxContentBytes", desc.SupportedInputs.MaxContentBytes)
+	}
+	if caps := formatCapabilities(desc.Capabilities); caps != "" {
+		attrs = append(attrs, "capabilities", caps)
+	}
+	return attrs
+}
+
+func joinInputTypes(types []adapter.ArtifactInputType) string {
+	names := make([]string, len(types))
+	for i, typ := range types {
+		names[i] = string(typ)
+	}
+	return strings.Join(names, ",")
+}
+
+func joinEcosystems(ecosystems []adapter.Ecosystem) string {
+	names := make([]string, len(ecosystems))
+	for i, eco := range ecosystems {
+		names[i] = string(eco)
+	}
+	return strings.Join(names, ",")
+}
+
+// formatCapabilities lists capabilities in sorted order. Map iteration order
+// is random, and this line is compared across restarts.
+func formatCapabilities(caps map[adapter.Capability]adapter.CapabilityDescriptor) string {
+	if len(caps) == 0 {
+		return ""
+	}
+	names := make([]adapter.Capability, 0, len(caps))
+	for name := range caps {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		checks := make([]string, len(caps[name].Checks))
+		for i, check := range caps[name].Checks {
+			checks[i] = string(check)
+		}
+		if len(checks) == 0 {
+			parts = append(parts, string(name))
+			continue
+		}
+		parts = append(parts, string(name)+":"+strings.Join(checks, "+"))
+	}
+	return strings.Join(parts, ",")
 }

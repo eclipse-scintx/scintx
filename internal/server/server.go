@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -109,9 +110,15 @@ func (s *Server) Routes() http.Handler {
 	return auth.Middleware(s.cfg.Auth.BearerToken, mux)
 }
 
-// Start begins listening and serving HTTP requests.
+// Start begins listening and serving HTTP requests. The listening log uses
+// the bound address, so a port of 0 shows the port the kernel chose.
 func (s *Server) Start() error {
-	return s.httpServer.ListenAndServe()
+	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	if err != nil {
+		return err
+	}
+	slog.Info("listening", "address", ln.Addr().String(), "scheme", "http")
+	return s.httpServer.Serve(ln)
 }
 
 // Shutdown transitions the server from StateReady to StateDraining, drains

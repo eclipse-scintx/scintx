@@ -106,6 +106,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Startup logs now say the gateway is starting, the configuration it
+  resolved (config file or defaults, listen address, workers, upload limit,
+  storage, auth), each provider adapter, and the address it is listening
+  on. A database password and the bearer token are not written to the log.
 - A scan that finished is no longer marked `failed` because one save of its
   result went wrong on the last try. Before, the row stayed `running`, and
   the next claim found no try left and failed it with `submission exceeded
