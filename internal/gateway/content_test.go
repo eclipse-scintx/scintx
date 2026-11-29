@@ -139,6 +139,70 @@ func (failingPutStore) PutSubmission(context.Context, api.Submission) error {
 	return errors.New("database is down")
 }
 
+// landsThenErrsStore writes a new submission row and then reports an error,
+// like a database whose reply is lost after the commit.
+type landsThenErrsStore struct {
+	Store
+	landedID atomic.Value
+}
+
+func (s *landsThenErrsStore) PutSubmission(ctx context.Context, sub api.Submission) error {
+	if err := s.Store.PutSubmission(ctx, sub); err != nil || sub.Attempts > 0 {
+		return err
+	}
+	s.landedID.Store(sub.ID)
+	return errors.New("connection reset after commit")
+}
+
+func TestRowThatLandsDespiteAWriteErrorKeepsItsContent(t *testing.T) {
+	data := []byte("the reply was lost")
+	blobs, store := newTestBlobs(t), &landsThenErrsStore{Store: NewMemoryStore()}
+	var goodReads atomic.Int32
+	hook := readingHook(blobs, data, &goodReads, func(int) error { return nil })
+	orch := newOrchestrator(config.Default(), store, withTestSettings(0, 0, hook), withBlobs(blobs),
+		withPollInterval(5*time.Millisecond))
+	defer orch.Shutdown()
+
+	if _, err := orch.SubmitWithContent(context.Background(), api.ArtifactInput{Upload: contentMeta(data)}, stageUpload(t, orch, data)); err == nil {
+		t.Fatal("expected the write error to reach the caller")
+	}
+	waitForStatus(t, store, store.landedID.Load().(string), api.SubmissionCompleted)
+	if goodReads.Load() != 1 {
+		t.Fatalf("expected the scan to read the uploaded bytes once, got %d good reads", goodReads.Load())
+	}
+	expectNoLeftovers(t, blobs)
+}
+
+// deadlineStore records how long the first row write was given.
+type deadlineStore struct {
+	Store
+	budget    time.Duration
+	hasBudget bool
+}
+
+func (s *deadlineStore) PutSubmission(ctx context.Context, sub api.Submission) error {
+	if sub.Attempts == 0 {
+		var deadline time.Time
+		deadline, s.hasBudget = ctx.Deadline()
+		s.budget = time.Until(deadline)
+	}
+	return s.Store.PutSubmission(ctx, sub)
+}
+
+// TestNewRowWriteEndsInsideTheOrphanGrace checks that a sweep which finds no
+// row for a blob older than the grace can trust that no row will land.
+func TestNewRowWriteEndsInsideTheOrphanGrace(t *testing.T) {
+	data := []byte("slow database")
+	store := &deadlineStore{Store: NewMemoryStore()}
+	orch := newOrchestrator(config.Default(), store, withBlobs(newTestBlobs(t)))
+	defer orch.Shutdown()
+
+	submitContent(t, orch, data)
+	if !store.hasBudget || store.budget >= orch.orphanGrace {
+		t.Fatalf("the row write must end before the %s orphan grace; deadline set=%v, budget=%s", orch.orphanGrace, store.hasBudget, store.budget)
+	}
+}
+
 // TestRefusedSubmissionLeavesNoContentBehind checks every way a submission
 // with content can be refused. None of them may leave bytes on disk.
 func TestRefusedSubmissionLeavesNoContentBehind(t *testing.T) {
@@ -168,7 +232,8 @@ func TestRefusedSubmissionLeavesNoContentBehind(t *testing.T) {
 		expectNoLeftovers(t, blobs)
 	})
 	t.Run("the database refuses the submission after the blob was committed", func(t *testing.T) {
-		broken := newOrchestrator(config.Default(), failingPutStore{NewMemoryStore()}, withBlobs(blobs))
+		broken := newOrchestrator(config.Default(), failingPutStore{NewMemoryStore()}, withBlobs(blobs),
+			withSweepSettings(5*time.Millisecond, 0, time.Hour))
 		defer broken.Shutdown()
 		if _, err := broken.SubmitWithContent(ctx, api.ArtifactInput{Upload: contentMeta(data)}, stageUpload(t, broken, data)); err == nil {
 			t.Fatal("expected the submission to fail when the database is down")

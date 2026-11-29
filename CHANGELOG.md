@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `make formal` model-checks how gateway workers claim, lease, fence, retry,
-  and finish a submission, with TLA+ (`formal/tla/leases`, TLC 1.7.4, needs
-  Java 11 or later). Each mutant config switches off one guard of the code.
+- `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
+  how gateway workers claim, lease, fence, retry, and finish a submission
+  (`formal/tla/leases`), and how uploaded bytes are stored, read, and
+  deleted (`formal/tla/content`). Each mutant config switches off one guard of the code.
   The check fails if a mutant passes, so every rule is shown to break
   without the guard it depends on.
 - Package URLs are parsed and canonicalized exactly as the specification
@@ -110,6 +111,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next claim found no try left and failed it with `submission exceeded
   maximum execution attempts`. Now the worker retries the save while its
   lease still holds, so a brief database error does not even cost a rerun.
+- An accepted upload no longer loses its bytes when its submission row is
+  written more than 5 minutes after the file's last byte (a slow database,
+  or a client that sends other form fields slowly). The blob sweeper's
+  grace now counts from when the bytes are stored, and the row write has a
+  one-minute deadline. Before, the sweeper could delete the bytes and the
+  scan failed with `submission execution failed`.
+- A failed row write for an upload no longer deletes the bytes at once. The
+  database can report an error for a row it did write, and that submission
+  then ran without its file and failed. The blob sweeper removes the bytes
+  after 5 minutes if the row does not exist. A client told `500` may find
+  that its submission ran anyway.
 - Lease renewals only move a lease forward, so a heartbeat that arrives late
   can no longer shorten it. Retry backoff uses the new `Store.DelayRetry`.
 - On PostgreSQL, lease times come from the database clock. Gateways only

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 )
 
 // fileUpload is an upload being written to a staging file.
@@ -34,6 +35,9 @@ func (u *fileUpload) Write(p []byte) (int, error) {
 
 // Commit flushes the file to disk and renames it to its final blob name.
 // The flush comes first, so a blob that exists is a blob that is complete.
+// The blob's mtime is set to the commit time, because the sweeper's orphan
+// grace counts from it and a client may send other fields long after the
+// last byte of the file.
 func (u *fileUpload) Commit(id string) error {
 	if u.done {
 		return fmt.Errorf("%w: upload already finished", ErrStorage)
@@ -47,7 +51,8 @@ func (u *fileUpload) Commit(id string) error {
 	stagingPath := u.file.Name()
 	syncErr := u.file.Sync()
 	closeErr := u.file.Close() // Must be closed before a rename on Windows.
-	if err := errors.Join(syncErr, closeErr); err != nil {
+	now := time.Now()
+	if err := errors.Join(syncErr, closeErr, os.Chtimes(stagingPath, now, now)); err != nil {
 		_ = os.Remove(stagingPath)
 		return fmt.Errorf("%w: flush upload: %w", ErrStorage, err)
 	}

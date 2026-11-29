@@ -25,8 +25,8 @@ import (
 //     "completed", "partial" or "failed" (see outcome.go).
 //
 // A blob is kept across retries and across a graceful shutdown, because the
-// next attempt still needs it. Anything a crash leaves behind is removed by
-// the sweeper in blob_sweep.go.
+// next attempt still needs it. Anything a crash or a failed row write leaves
+// behind is removed by the sweeper in blob_sweep.go.
 
 // withBlobs returns an option that installs the blob store.
 func withBlobs(blobs blob.Store) orchestratorOption {

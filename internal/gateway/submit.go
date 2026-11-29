@@ -15,6 +15,11 @@ import (
 
 // This file holds the two ways to create a submission.
 
+// rowWriteTimeout bounds the write of a new submission row. It must stay
+// well below defaultOrphanGrace: a sweep that finds no row for a blob older
+// than the grace deletes the blob, so no row may land after that.
+const rowWriteTimeout = time.Minute
+
 // Submit validates an artifact, persists a Submission in "accepted" state,
 // and wakes an idle worker to claim and execute it immediately.
 //
@@ -29,8 +34,9 @@ func (o *Orchestrator) Submit(ctx context.Context, artifact api.ArtifactInput) (
 // artifact has no upload.
 //
 // This call takes ownership of content. On success the bytes are stored
-// under the new submission ID. On every error they are thrown away. The
-// caller never has to clean up.
+// under the new submission ID. The caller never has to clean up: an error
+// before the row write throws the bytes away, and after a failed row write
+// the blob sweeper removes them unless the row landed anyway.
 func (o *Orchestrator) SubmitWithContent(ctx context.Context, artifact api.ArtifactInput, content blob.Upload) (api.Submission, error) {
 	if content != nil {
 		// Discard does nothing after a successful Commit. So this one line
@@ -63,10 +69,11 @@ func (o *Orchestrator) SubmitWithContent(ctx context.Context, artifact api.Artif
 			return api.Submission{}, err
 		}
 	}
-	if err := o.store.PutSubmission(ctx, sub); err != nil {
-		// The submission was not accepted, so nobody will ever read its
-		// bytes. Delete them now instead of leaving them for the sweeper.
-		o.deleteContent(sub)
+	// A failed row write keeps the bytes. PostgreSQL and SQLite can report
+	// an error for a write that committed, and a worker may run that row.
+	writeCtx, cancel := context.WithTimeout(ctx, rowWriteTimeout)
+	defer cancel()
+	if err := o.store.PutSubmission(writeCtx, sub); err != nil {
 		return api.Submission{}, err
 	}
 	o.signalWake()
