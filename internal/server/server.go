@@ -7,7 +7,9 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -110,12 +112,26 @@ func (s *Server) Routes() http.Handler {
 	return auth.Middleware(s.cfg.Auth.BearerToken, mux)
 }
 
-// Start begins listening and serving HTTP requests. The listening log uses
-// the bound address, so a port of 0 shows the port the kernel chose.
+// Start begins listening and serving HTTP, or HTTPS when TLS is configured.
+// The key pair loads before the listener opens, so a bad certificate stops
+// startup without a "listening" line. The listening log uses the bound
+// address, so a port of 0 shows the port the kernel chose.
 func (s *Server) Start() error {
+	g := s.cfg.Gateway
+	if g.TLSEnabled() {
+		cert, err := tls.LoadX509KeyPair(g.TLSCertFile, g.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("load TLS key pair: %w", err)
+		}
+		s.httpServer.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	}
 	ln, err := net.Listen("tcp", s.httpServer.Addr)
 	if err != nil {
 		return err
+	}
+	if g.TLSEnabled() {
+		slog.Info("listening", "address", ln.Addr().String(), "scheme", "https")
+		return s.httpServer.ServeTLS(ln, "", "")
 	}
 	slog.Info("listening", "address", ln.Addr().String(), "scheme", "http")
 	return s.httpServer.Serve(ln)

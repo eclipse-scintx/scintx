@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -42,13 +43,27 @@ func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator, adap
 	warnAboutUploadLimit(cfg, adapters)
 }
 
+// activeBlobBudget is the most bytes the blob directory holds at once: one
+// file per upload slot and one per worker. It saturates at math.MaxInt64,
+// because both factors are operator settings with no upper bound.
+func activeBlobBudget(g config.GatewaySettings) int64 {
+	slots := int64(g.Workers)
+	if slots > math.MaxInt64-server.MaxConcurrentUploads {
+		return math.MaxInt64
+	}
+	slots += server.MaxConcurrentUploads
+	if g.MaxContentBytes > math.MaxInt64/slots {
+		return math.MaxInt64
+	}
+	return slots * g.MaxContentBytes
+}
+
 func warnAboutUploadLimit(cfg *config.Config, adapters []adapter.ProviderAdapter) {
 	if cfg.Gateway.MaxContentBytes > api.DefaultMaxContentBytes {
-		activeSlots := int64(server.MaxConcurrentUploads + cfg.Gateway.Workers)
 		slog.Warn("maxContentBytes is above the 64 MiB default: ensure blob storage and any reverse proxy are sized for it",
 			"maxContentBytes", cfg.Gateway.MaxContentBytes,
 			"blobDir", cfg.Storage.BlobDir,
-			"activeBlobBudgetBytes", activeSlots*cfg.Gateway.MaxContentBytes,
+			"activeBlobBudgetBytes", activeBlobBudget(cfg.Gateway),
 			"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
 		)
 	}

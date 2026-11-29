@@ -41,6 +41,16 @@ type GatewaySettings struct {
 	// claim and execute submissions in parallel. This allows fast HTTP tasks to
 	// proceed alongside multi-minute local binary analyses without head-of-line blocking.
 	Workers int `yaml:"workers" json:"workers"`
+	// TLSCertFile and TLSKeyFile are PEM files. With both set the gateway
+	// serves HTTPS. With both empty it serves plain HTTP, for a loopback
+	// address or a reverse proxy that ends TLS.
+	TLSCertFile string `yaml:"tlsCertFile" json:"tlsCertFile"`
+	TLSKeyFile  string `yaml:"tlsKeyFile" json:"tlsKeyFile"`
+}
+
+// TLSEnabled reports whether the gateway serves HTTPS.
+func (g GatewaySettings) TLSEnabled() bool {
+	return g.TLSCertFile != ""
 }
 
 const (
@@ -181,6 +191,12 @@ func applyEnvOverrides(cfg *Config) error {
 	if v := strings.TrimSpace(os.Getenv("SCINTX_BLOB_DIR")); v != "" {
 		cfg.Storage.BlobDir = v
 	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_CERT_FILE")); v != "" {
+		cfg.Gateway.TLSCertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_KEY_FILE")); v != "" {
+		cfg.Gateway.TLSKeyFile = v
+	}
 
 	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")
 	if err != nil {
@@ -233,6 +249,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Workers <= 0 {
 		return fmt.Errorf("gateway.workers must be positive")
+	}
+	if (c.Gateway.TLSCertFile == "") != (c.Gateway.TLSKeyFile == "") {
+		return fmt.Errorf("gateway.tlsCertFile and gateway.tlsKeyFile must be set together")
 	}
 	if strings.TrimSpace(c.Storage.DSN) == "" {
 		return fmt.Errorf("storage.dsn is required")

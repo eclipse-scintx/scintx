@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,6 +123,26 @@ func TestBlobDirDefaultAndOverride(t *testing.T) {
 	cfg, err = Load(cfgFile)
 	if err != nil || cfg.Storage.BlobDir != "from-env" {
 		t.Fatalf("expected the env value to win, got %+v err=%v", cfg, err)
+	}
+}
+
+func TestTLSKeyPairSettings(t *testing.T) {
+	if Default().Gateway.TLSEnabled() {
+		t.Fatal("TLS must be off by default")
+	}
+
+	t.Setenv("SCINTX_TLS_CERT_FILE", "/tls/cert.pem")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "must be set together") {
+		t.Fatalf("expected a certificate without a key to be refused, got %v", err)
+	}
+
+	t.Setenv("SCINTX_TLS_KEY_FILE", "/tls/key.pem")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if !cfg.Gateway.TLSEnabled() || cfg.Gateway.TLSCertFile != "/tls/cert.pem" || cfg.Gateway.TLSKeyFile != "/tls/key.pem" {
+		t.Fatalf("got TLS settings %+v", cfg.Gateway)
 	}
 }
 

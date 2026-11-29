@@ -103,6 +103,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (RFC 7235).
 - Hash bearer tokens with SHA-256 before `subtle.ConstantTimeCompare` so
   authentication timing does not leak the configured token length.
+- The gateway can serve HTTPS itself. Set `SCINTX_TLS_CERT_FILE` and
+  `SCINTX_TLS_KEY_FILE` (or `gateway.tlsCertFile` and `gateway.tlsKeyFile`)
+  to PEM files. Setting only one of them stops startup, and so does a key
+  pair that cannot be read. `scintx health` probes over HTTPS when
+  `SCINTX_TLS_CERT_FILE` is set. Without these settings the gateway still
+  serves plain HTTP, for loopback or a reverse proxy that ends TLS.
+- The startup warning for a large `maxContentBytes` no longer shows a wrong
+  `activeBlobBudgetBytes` for huge settings. The value now stops at the
+  largest 64-bit integer instead of wrapping around to a negative number.
 
 ### Changed
 

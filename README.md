@@ -77,7 +77,7 @@ The gateway exposes HTTP health endpoints and a built-in CLI probe subcommand (`
 
 Configuration values resolve in precedence order (highest to lowest):
 
-1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
+1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_TLS_CERT_FILE`, `SCINTX_TLS_KEY_FILE`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
 2. **Gateway configuration file** (`gateway.yaml` or `SCINTX_CONFIG`)
 3. **Built-in defaults**
 
@@ -173,6 +173,7 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
   - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. An error from one provider does not fail the submission when another provider answered: the submission ends as `partial`, and that provider's report is marked `errored`. A `completed` status never appears for an artifact nobody checked, and never when a provider failed.
   - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.
+  - **The gateway serves plain HTTP by default.** The bearer token, uploaded files, and scan results then cross the network unencrypted. Before exposing the gateway beyond loopback, either end TLS at a reverse proxy or ingress, or set `SCINTX_TLS_CERT_FILE` and `SCINTX_TLS_KEY_FILE` (or `gateway.tlsCertFile` and `gateway.tlsKeyFile`) to PEM files so the gateway serves HTTPS itself. The key pair loads once at startup, so restart the gateway after you renew the certificate. `scintx health` reads only the environment, so set the TLS variables there, not only in `gateway.yaml`, when the container health check must use HTTPS.
 
 ---
 

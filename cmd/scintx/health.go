@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,7 +17,7 @@ import (
 // readyzURL turns the listen address (the SCINTX_ADDR value) into the URL of
 // the local /readyz endpoint. It is separate from runHealth so a test can
 // call it without a running server.
-func readyzURL(addr string) string {
+func readyzURL(addr string, useTLS bool) string {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
 		addr = ":8080"
@@ -30,19 +31,35 @@ func readyzURL(addr string) string {
 	} else if strings.HasPrefix(addr, ":") {
 		addr = "127.0.0.1" + addr
 	}
-	return "http://" + addr + "/readyz"
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	return scheme + "://" + addr + "/readyz"
 }
 
 // runHealth probes the gateway's /readyz endpoint.
 // It allows a minimal distroless container image without curl or a shell
 // to execute container liveness and readiness healthchecks directly.
+// Without an argument it derives the URL from SCINTX_ADDR and
+// SCINTX_TLS_CERT_FILE. It does not read gateway.yaml.
 func runHealth(args []string) error {
 	target := ""
 	if len(args) > 0 {
 		target = strings.TrimSpace(args[0])
 	}
+	client := &http.Client{Timeout: 3 * time.Second}
 	if target == "" {
-		target = readyzURL(os.Getenv("SCINTX_ADDR"))
+		useTLS := strings.TrimSpace(os.Getenv("SCINTX_TLS_CERT_FILE")) != ""
+		target = readyzURL(os.Getenv("SCINTX_ADDR"), useTLS)
+		if useTLS {
+			// The certificate usually names the public host, not
+			// 127.0.0.1, so it cannot verify here. The probe sends no credential and reads
+			// only the status code, so an unverified peer learns nothing.
+			client.Transport = &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // G402: see above.
+			}
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -57,7 +74,6 @@ func runHealth(args []string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Do(req) //nolint:gosec // G704: see above.
 	if err != nil {
 		return err

@@ -10,6 +10,9 @@ gateway:
   maxContentBytes: 67108864
   # Concurrent background workers for parallel short HTTP and long binary tasks.
   workers: 4
+  # PEM certificate and key. Set both to serve HTTPS instead of plain HTTP.
+  # tlsCertFile: "/etc/scintx/tls/cert.pem"
+  # tlsKeyFile: "/etc/scintx/tls/key.pem"
 
 storage:
   # Persistent SQLite file by default; also accepts "postgres://..." or "memory".
