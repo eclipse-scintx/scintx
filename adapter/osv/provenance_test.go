@@ -88,8 +88,9 @@ func TestCumulativeEvaluateTimeout(t *testing.T) {
 
 // TestSeverityPackagePrecedenceAndSourcePreservation verifies that multi-package
 // OSV advisories select the severity of the queried package rather than an
-// earlier unrelated package entry, pick the highest rating when multiple scores
-// apply, and preserve both top-level and package-level severity entries (#98).
+// earlier unrelated package entry, prefer the provider's own label over the
+// CVSS vectors, and preserve both top-level and package-level severity
+// entries (#98).
 func TestSeverityPackagePrecedenceAndSourcePreservation(t *testing.T) {
 	v := Vulnerability{
 		ID:      "GHSA-multi-pkg",
@@ -115,9 +116,17 @@ func TestSeverityPackagePrecedenceAndSourcePreservation(t *testing.T) {
 	}
 
 	f := normalizeFinding(v, "pkg:npm/target-pkg@1.0.0", false)
-	// Must ignore other-pkg's CRITICAL rating and select target-pkg's highest rating (High from CVSS v4).
-	if f.Severity != adapter.SeverityHigh {
-		t.Fatalf("normalizeFinding Severity = %q, want %q", f.Severity, adapter.SeverityHigh)
+	// Must ignore other-pkg's CRITICAL rating. target-pkg has its own label
+	// (MODERATE), which wins over its CVSS vectors (High from CVSS v4).
+	if f.Severity != adapter.SeverityMedium {
+		t.Fatalf("normalizeFinding Severity = %q, want %q", f.Severity, adapter.SeverityMedium)
+	}
+
+	// Without the label, the newest CVSS version rates the record: the v4
+	// vector (7.7 High), not the v3 scores of the package or the record.
+	v.Affected[1].EcosystemSpecific = nil
+	if got := extractSeverity(v, "pkg:npm/target-pkg@1.0.0"); got != adapter.SeverityHigh {
+		t.Fatalf("extractSeverity without a label = %q, want %q", got, adapter.SeverityHigh)
 	}
 	sevEntries, ok := f.Metadata[adapter.MetaKeySeverity].([]SeverityEntry)
 	if !ok || len(sevEntries) != 3 {

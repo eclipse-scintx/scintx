@@ -65,6 +65,17 @@ func TestEmptyResultCapabilityFilteringAndSeverity(t *testing.T) {
 		{Vulnerability{ID: "OSV-V3-TEMPORAL", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:U"}}}, adapter.SeverityHigh},
 		// A vector that breaks the vector string rules gives no severity.
 		{Vulnerability{ID: "OSV-BAD-VECTOR", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityUnknown},
+		// OSV-S1: the provider's own label wins over the CVSS vectors of the record.
+		{Vulnerability{ID: "GHSA-LABEL", DatabaseSpecific: map[string]any{adapter.MetaKeySeverity: "LOW"}, Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "9.8"}}}, adapter.SeverityLow},
+		{Vulnerability{ID: "UBUNTU-LABEL", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "9.8"}, {Type: "Ubuntu", Score: "low"}}}, adapter.SeverityLow},
+		// OSV-S4: a word that is not a rating is no label. The CVSS vector rates the record.
+		{Vulnerability{ID: "DEBIAN-UNASSIGNED", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "7.5"}}, Affected: []AffectedEntry{{EcosystemSpecific: map[string]any{"urgency": "not yet assigned"}}}}, adapter.SeverityHigh},
+		// OSV-S1: without a label the newest CVSS version wins, also when it rates lower: v4 over v3, v3.1 over v3.0, v3 over v2.
+		{Vulnerability{ID: "V3-AND-V4", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "9.8"}, {Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N"}}}, adapter.SeverityMedium},
+		{Vulnerability{ID: "V30-AND-V31", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}, {Type: "CVSS_V3", Score: "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityHigh},
+		{Vulnerability{ID: "V2-AND-V3", Severity: []SeverityEntry{{Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:C/I:C/A:C"}, {Type: "CVSS_V3", Score: "5.4"}}}, adapter.SeverityMedium},
+		// A newer vector that breaks the rules is skipped. The older valid one rates the record.
+		{Vulnerability{ID: "BAD-V4-GOOD-V3", Severity: []SeverityEntry{{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N"}, {Type: "CVSS_V3", Score: "9.8"}}}, adapter.SeverityCritical},
 		{Vulnerability{ID: "UBUNTU-1", Affected: []AffectedEntry{{EcosystemSpecific: map[string]any{"urgency": "unimportant"}}}}, adapter.SeverityInfo},
 		{Vulnerability{ID: "OSV-9"}, adapter.SeverityUnknown},
 	} {

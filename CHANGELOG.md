@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   metrics are rated by the score that includes them, as v4.0 vectors with
   Threat or Environmental metrics already were. Findings from such vectors
   can show a different severity than before.
+- When one OSV record carries ratings that disagree, the provider's own label
+  wins (GitHub, Ubuntu, Debian), then the newest CVSS version. Before, the
+  highest rating won. Findings can show a lower severity than before. All
+  ratings stay in the finding's metadata.
 - CVSS vectors are read strictly. A vector with a repeated or unknown metric,
   an unknown value, a missing Base metric, or (in v2.0 and v4.0) metrics out
   of order gives no severity. A score of `NaN` is refused. Before, such

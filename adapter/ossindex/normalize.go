@@ -53,6 +53,13 @@ func collectOSSIndexIdentifiers(v Vulnerability) []string {
 // extractSeverity maps an OSS Index vulnerability's numeric cvssScore (or
 // cvssVector when cvssScore is omitted) onto the standardized SCINTX Severity
 // scale using the shared adapter helpers (#72, #98).
+//
+// The score comes first for two reasons (see docs/CONFORMANCE.md):
+//   - OSSI-S1: the score and the vector of one entry can disagree. The score
+//     is the rating OSS Index itself shows.
+//   - OSSI-S2: some vectors are not valid vector strings, such as a CVSS v3
+//     vector without its "CVSS:3.x/" prefix. The shared reader refuses them,
+//     so such a vector gives no severity.
 func extractSeverity(v Vulnerability) adapter.Severity {
 	if v.CVSSScore != nil {
 		if sev, ok := adapter.SeverityFromCVSSFloat(*v.CVSSScore); ok {

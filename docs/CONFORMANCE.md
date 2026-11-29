@@ -5,7 +5,7 @@ Eclipse SCINTX follows a strict architectural principle for specification confor
 1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v2.0 / v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
 2. **Adapter conformance logic is explicitly delineated.** Upstream providers frequently deviate from industry specifications in the inputs they accept or the responses they return. Rather than mixing provider quirks into shared packages or scattering workarounds across HTTP client code, each adapter isolates provider-specific logic in a dedicated conformance layer (`adapter/<provider>/conformance.go` and response normalizers) whose sole job is to **conform the adapter to the shared specification**.
 
-**What this document covers.** Only the Package URL rules have numbered entries here (`OSV-1`, `OSSI-1`, and so on). CVSS scoring is described in [CVSS Conformance of SCINTX](#cvss-conformance-of-scintx). The provider-side severity mapping follows the same split in the code, and its tests are listed in the table below, but it has no numbered entries. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
+**What this document covers.** The Package URL rules have numbered entries per provider (`OSV-1`, `OSSI-1`, and so on). CVSS scoring is described in [CVSS Conformance of SCINTX](#cvss-conformance-of-scintx), and the severity rules per provider have their own numbered entries (`OSV-S1`, `OSSI-S1`, and so on). SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
 
 We structure the codebase and this document this way so it is immediately clear where each provider deviates from the canonical specification. Isolating every deviation in one place—with a stable ID, a live reproducer, and a suggested upstream fix—helps providers identify where they are non-conformant and encourages them to support the canonical specification natively. As a provider adopts the specification natively, the corresponding rule in `conformance.go` can simply be removed without touching the shared specification logic.
 
@@ -119,7 +119,8 @@ Each entry below has a stable ID (`OSV-1`, `OSSI-1`, and so on). The conformance
 
 - [1. OSV.dev](#1-osvdev)
 - [2. Sonatype OSS Index](#2-sonatype-oss-index)
-- [3. Known limits](#3-known-limits)
+- [3. Severity by provider](#3-severity-by-provider)
+- [4. Known limits](#4-known-limits)
 
 ---
 
@@ -364,13 +365,120 @@ Suggested fixes for Sonatype OSS Index:
 
 ---
 
-## 3. Known limits
+## 3. Severity by provider
+
+Every finding has one severity. The CVSS scoring behind it is shared (see [CVSS Conformance of SCINTX](#cvss-conformance-of-scintx)). The entries below say how each provider's severity data becomes that one value. All ratings of a record stay in the finding's `metadata`, so a client can apply its own rule.
+
+The entries were checked against the live APIs on 2026-11-28: about 17,000 OSV records from 26 ecosystems, and 1,006 OSS Index entries from 40 packages.
+
+| ID | Provider data | What SCINTX does |
+| :--- | :--- | :--- |
+| **OSV-S1** | One record carries several ratings that disagree. | The provider's own label wins. Without a label, the newest CVSS version wins. |
+| **OSV-S2** | Malware records (`MAL-`) carry no severity. | They are `critical`. |
+| **OSV-S3** | A record for several packages can rate each package differently. | Only the ratings of the queried package count. |
+| **OSV-S4** | Distributions use their own words, and some words are not ratings. | Rating words are mapped. Other words are skipped. |
+| **OSSI-S1** | `cvssScore` and `cvssVector` of one entry can disagree. | The score rates the entry. |
+| **OSSI-S2** | Some CVSS v3 vectors have no `CVSS:3.x/` prefix. | The vector is refused. The score rates the entry. |
+
+OSV-S1 to OSV-S4 are not deviations from a specification. They are the rules SCINTX uses to pick one value from OSV data. OSSI-S1 and OSSI-S2 are places where OSS Index data does not follow CVSS.
+
+### OSV-S1: one record, several ratings
+
+- **Why ratings disagree.** There are two causes.
+  - *Two CVSS versions.* An advisory can have a CVSS v3 and a CVSS v4.0 vector. CVSS v4.0 is not a conversion of v3. The two are scored separately, often by different people at different times.
+  - *CVSS next to a distribution label.* The CVSS vector rates the bug in general. Ubuntu's priority and Debian's urgency rate the bug as that distribution builds and ships the package.
+- **What OSV returns.** `GHSA-vfww-5hm6-hx2j` has the label `LOW`, a v3.1 vector that scores 9.6, and a v4.0 vector that scores 2.1. `UBUNTU-CVE-2024-4741` has a v3.1 vector that scores 9.8 and the Ubuntu priority `low`.
+- **What SCINTX does** (`adapter/osv/severity.go`).
+  1. The provider's own label wins when the record has one. It is read from `database_specific.severity` (GitHub, Bitnami), from `ecosystem_specific` or `database_specific` of the affected package (Debian `urgency`, Android `severity`), and from a severity entry that is a word (type `Ubuntu`). When several labels apply, the highest wins.
+  2. Without a label, the vector of the newest CVSS version wins: v4.0, then v3.1, v3.0, v2.0. For two vectors of the same version, the higher rating wins. A vector that the strict reader refuses is skipped.
+  3. A record with neither is `unknown`.
+- **Other tools.** Trivy and Grype also take the severity of the data source before CVSS. OSV-Scanner reports the highest CVSS score.
+
+```bash
+# 1. database_specific.severity is LOW. severity holds a v3.1 vector (9.6) and a v4.0 vector (2.1).
+#    SCINTX reports low.
+curl -s https://api.osv.dev/v1/vulns/GHSA-vfww-5hm6-hx2j
+
+# 2. severity holds a v3.1 vector (9.8) and the entry {"type": "Ubuntu", "score": "low"}.
+#    SCINTX reports low.
+curl -s https://api.osv.dev/v1/vulns/UBUNTU-CVE-2024-4741
+```
+
+### OSV-S2: malware records carry no severity
+
+- **What OSV returns.** A `MAL-` record describes a malicious package. It has no `severity` entry and no label.
+- **What SCINTX does.** It reports `critical`. A malicious package must not be used at all.
+
+```bash
+# The record has no "severity" field.
+curl -s https://api.osv.dev/v1/vulns/MAL-2025-191158
+```
+
+### OSV-S3: a record for several packages
+
+- **What the OSV schema says.** `severity` can be set on the record or on each `affected[]` entry, so one record can rate each package differently.
+- **What SCINTX does.** It reads only the `affected[]` entries whose package matches the queried PURL (`adapter.MatchesPackageCoordinate`). When no entry matches, it reads all of them.
+- **Test.** `TestSeverityPackagePrecedenceAndSourcePreservation` in `adapter/osv/provenance_test.go`.
+
+### OSV-S4: distribution words
+
+- **What OSV returns.** Debian records carry `ecosystem_specific.urgency`. Ubuntu records carry a severity entry of type `Ubuntu`. Some values are not ratings.
+- **What SCINTX does.** It maps the words below. The match ignores letter case.
+
+| Word | Severity |
+|---|---|
+| `critical` | `critical` |
+| `high` | `high` |
+| `medium`, `moderate` | `medium` |
+| `low` | `low` |
+| `unimportant`, `negligible`, `none`, `info`, `informational` | `info` |
+| `not yet assigned`, `end-of-life`, and any other word | Skipped. The CVSS vectors rate the record. |
+
+```bash
+# 1. urgency is "unimportant", next to a v3.1 vector that scores 7.5. SCINTX reports info.
+curl -s https://api.osv.dev/v1/vulns/DEBIAN-CVE-2005-2946
+
+# 2. urgency is "not yet assigned", which is no rating. The v3.0 vector (7.5) rates the record: high.
+curl -s https://api.osv.dev/v1/vulns/DEBIAN-CVE-2000-1254
+```
+
+### OSSI-S1: score and vector disagree
+
+- **What OSS Index returns.** Every entry has a `cvssScore` and a `cvssVector`. In 2 of 1,006 entries the two give different ratings:
+  - `CVE-2026-7666` on `pkg:pypi/django@2.0` has the score 2.3. Its v4.0 vector has no impact at all, which scores 0.0.
+  - `CVE-2026-45067` on `pkg:composer/symfony/symfony@v4.0.0` has the score 7.2 (high). Its v4.0 vector scores 6.9 (medium).
+- **What SCINTX does** (`adapter/ossindex/normalize.go`). The score rates the entry. It is the rating OSS Index itself shows. The vector is read only when an entry has no score. Both are kept in the finding's `metadata`.
+
+```bash
+# Compare cvssScore and cvssVector of CVE-2026-7666 in the answer.
+curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
+  https://api.guide.sonatype.com/api/v3/component-report \
+  -d '{"coordinates":["pkg:pypi/django@2.0"]}'
+```
+
+### OSSI-S2: CVSS v3 vectors without a prefix
+
+- **What the specification says.** A CVSS v3 vector string starts with `CVSS:3.0/` or `CVSS:3.1/`. Only CVSS v2.0 vectors have no prefix.
+- **What OSS Index returns.** `CVE-2026-70609` on `pkg:npm/electron@10.0.0` has the vector `AV:N/AC:H/PR:H/UI:R/S:U/C:H/I:H/A:N`. Its metrics are those of CVSS v3, but the prefix is missing. OSS Index also returns CVSS v2.0 vectors, which are valid without a prefix (`CVE-2015-1831`: `AV:N/AC:L/Au:N/C:P/I:P/A:P`).
+- **What SCINTX does.** The strict reader refuses the vector. SCINTX does not guess its version. The entry's score rates it, as in OSSI-S1.
+
+```bash
+# Look at cvssVector of CVE-2026-70609 in the answer.
+curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
+  https://api.guide.sonatype.com/api/v3/component-report \
+  -d '{"coordinates":["pkg:npm/electron@10.0.0"]}'
+```
+
+---
+
+## 4. Known limits
 
 The points below are open. None of them is a deviation of SCINTX from the specification. They are limits of a provider that SCINTX does not work around.
 
 - **OSV reports for every release on Ubuntu and RPM distributions.** OSV does not read `distro` or `epoch` on `pkg:deb/ubuntu` and `pkg:rpm/...`. Checked on 2026-11-28: `pkg:rpm/almalinux/bind@9.11.36-3.el8` returns the same 41 advisories with `?distro=almalinux-8`, `?epoch=32`, `?epoch=99`, or no qualifier. A query by ecosystem `AlmaLinux:8` and version `32:9.11.36-3.el8` returns 16. SCINTX sends the PURL as is. The answer lists more findings than apply to the one release, and it misses none: every advisory of the per-release query is in the PURL answer. This holds for AlmaLinux (16 of 41), Ubuntu (`Ubuntu:20.04:LTS`, 59 of 96 for `curl@7.68.0-1ubuntu2`), and Debian (8 of 144). A precise answer needs a query by release ecosystem, as for Alpine (OSV-4). SCINTX does not send that query.
 - **A Debian PURL without `distro` gets the findings of all Debian releases.** `pkg:deb/debian/curl@7.74.0-1.3` returns 144 advisories, and 8 with `?distro=bullseye`. Send `distro` for a precise answer.
 - **A `distro` value OSV does not know matches nothing.** `?distro=nonsense` on a Debian PURL returns no advisories and no error. SCINTX cannot tell a wrong value from a clean package. Only the `debian-<n>` form is rewritten (OSV-7).
+- **Many OSV records carry no severity at all.** They are reported as `unknown`. Examples are records of the Go vulnerability database (`GO-2022-0390`), PyPA (`PYSEC-2007-1`), and AlmaLinux (`ALSA-2022:6224`). The same bug often also has a GitHub record with a rating, and both are returned.
 - **OSS Index compares npm, NuGet, and conda names case sensitively.** `pkg:npm/lodash@4.17.20` returns 5 advisories and `pkg:npm/Lodash@4.17.20` none. `pkg:nuget/Newtonsoft.Json@12.0.1` returns 1 and `pkg:nuget/newtonsoft.json@12.0.1` none. The specification keeps the case of these names, so SCINTX sends them as submitted. Send the name as the registry lists it.
 
 How the canonical forms behave at each provider (checked on 2026-11-28):
