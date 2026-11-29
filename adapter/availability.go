@@ -105,12 +105,14 @@ func NewUnreachableStatus(reason ReasonCode, message string) AvailabilityStatus 
 
 // ValidateBaseURL checks that rawURL is a valid http or https base URL with a
 // non-empty host. If invalid, it returns a ready-to-use StateUnconfigured status.
+// Any userinfo, query parameters, or fragments in rawURL are redacted from the
+// status message so credentials cannot leak into reports or logs (#98).
 func ValidateBaseURL(providerName, rawURL string) (AvailabilityStatus, bool) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		return NewUnconfiguredStatus(
 			ReasonInvalidConfiguration,
-			fmt.Sprintf("invalid %s base URL %q", providerName, rawURL),
+			fmt.Sprintf("invalid %s base URL", providerName),
 		), false
 	}
 	return AvailabilityStatus{}, true
@@ -142,7 +144,10 @@ func AvailabilityFromHTTPStatus(providerName string, statusCode int) Availabilit
 
 // ClassifyTransportError maps context deadlines and net.Error timeouts to
 // ErrTimeout and other network failures to ErrUpstreamUnavailable (#74).
+// Any *url.Error in err has its URL redacted so Unwrap() cannot expose base
+// URL credentials in logs (#98).
 func ClassifyTransportError(providerName, endpoint string, err error) *AdapterError {
+	err = sanitizeTransportError(err)
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return &AdapterError{
@@ -158,6 +163,16 @@ func ClassifyTransportError(providerName, endpoint string, err error) *AdapterEr
 		Retryable: true,
 		Cause:     err,
 	}
+}
+
+func sanitizeTransportError(err error) error {
+	var uErr *url.Error
+	if errors.As(err, &uErr) && uErr != nil {
+		cp := *uErr
+		cp.URL = RedactEndpoint(uErr.URL)
+		return &cp
+	}
+	return err
 }
 
 // ClassifyHTTPStatusError maps a non-200 upstream HTTP response code during

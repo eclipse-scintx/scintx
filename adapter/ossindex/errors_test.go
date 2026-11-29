@@ -156,6 +156,10 @@ func TestEvaluateErrorClassification(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"unexpected object"}`))
 		case "empty-array":
 			_, _ = w.Write([]byte(`[]`))
+		case "empty-component":
+			_, _ = w.Write([]byte(`[{}]`))
+		case "mismatched-coord":
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/other@1.0.0","vulnerabilities":[]}]`))
 		case "missing-id":
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[{"title":"no id"}]}]`))
 		case "slow":
@@ -172,7 +176,8 @@ func TestEvaluateErrorClassification(t *testing.T) {
 		{"401", adapter.ErrAuthFailed, false}, {"402", adapter.ErrAuthFailed, false}, {"403", adapter.ErrAuthFailed, false},
 		{"429", adapter.ErrRateLimited, true}, {"400", adapter.ErrUpstreamUnavailable, false}, {"502", adapter.ErrUpstreamUnavailable, true},
 		{"bad-json", adapter.ErrMalformedResponse, false}, {"json-object", adapter.ErrMalformedResponse, false},
-		{"empty-array", adapter.ErrMalformedResponse, false}, {"missing-id", adapter.ErrMalformedResponse, false},
+		{"empty-array", adapter.ErrMalformedResponse, false}, {"empty-component", adapter.ErrMalformedResponse, false},
+		{"mismatched-coord", adapter.ErrMalformedResponse, false}, {"missing-id", adapter.ErrMalformedResponse, false},
 	} {
 		mode = tc.m
 		if _, cErr := clientAdapter.Evaluate(context.Background(), validReq); !errors.As(cErr, &ae) || ae.Code != tc.want || ae.Retryable != tc.retry {

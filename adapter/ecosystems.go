@@ -6,16 +6,16 @@ package adapter
 
 import (
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/api"
 )
 
-// This file defines shared PURL ecosystem and cryptographic digest algorithm
-// constants and shared PURL input validation so provider adapters do not
-// duplicate ecosystem lists or PURL parsing logic (#70, #71, #96).
+// This file defines the shared canonical PURL ecosystem, digest algorithm, and
+// namespace rules from the Package URL specification (#70, #71, #96).
+// Provider-specific deviations from the canonical PURL specification do not
+// belong here; they live in each adapter's conformance.go file.
 
 // Ecosystem identifies a standardized Package URL (PURL) ecosystem type.
 type Ecosystem string
@@ -58,77 +58,84 @@ const (
 	DigestSHA512 DigestAlgorithm = "sha512"
 )
 
-// ValidateVersionedPURL verifies that rawPURL is non-empty, canonical, belongs
-// to one of supportedEcosystems, and includes an explicit package version (#96).
-func ValidateVersionedPURL(
+// ParseVersionedPURL validates rawPURL against the canonical PURL specification
+// for supportedEcosystems and returns a structured CanonicalPURL (#96).
+func ParseVersionedPURL(
 	providerSlug string,
 	rawPURL string,
 	supportedEcosystems []Ecosystem,
-) (canonicalPURL, version string, err error) {
+) (CanonicalPURL, error) {
 	trimmed := strings.TrimSpace(rawPURL)
 	if trimmed == "" {
-		return "", "", &AdapterError{
+		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
 			Message: providerSlug + " adapter requires a package PURL",
 		}
 	}
-	canonical, err := api.CanonicalPurl(trimmed)
+	parsed, err := api.ParsePurl(trimmed)
 	if err != nil {
-		return "", "", &AdapterError{
+		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
 			Message: fmt.Sprintf("invalid package PURL: %v", err),
 			Cause:   err,
 		}
 	}
-	purlType, err := api.PurlType(canonical)
-	if err != nil || !slices.Contains(supportedEcosystems, Ecosystem(purlType)) {
-		return "", "", &AdapterError{
+	eco := Ecosystem(parsed.Type)
+	if !slices.Contains(supportedEcosystems, eco) {
+		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
-			Message: fmt.Sprintf("%s adapter does not support PURL ecosystem %q", providerSlug, purlType),
+			Message: fmt.Sprintf("%s adapter does not support PURL ecosystem %q", providerSlug, parsed.Type),
 		}
 	}
-	ver, hasVersion, err := api.PurlVersion(canonical)
-	if err != nil || !hasVersion {
-		return "", "", &AdapterError{
+	if parsed.Version == "" {
+		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
 			Message: providerSlug + " adapter requires a versioned package PURL",
 		}
 	}
-	if requiresPURLNamespace(Ecosystem(purlType)) && !hasPURLNamespace(canonical) {
-		return "", "", &AdapterError{
+	// The namespace rules of the registered PURL types (required for maven,
+	// prohibited for pypi, and so on) are enforced by api.ParsePurl above,
+	// from the table in api/purl_types.go. The copy of those rules that was
+	// here is gone, so there is one source of truth. Only types that are not
+	// registered PURL types still need a rule here.
+	if forbidsPURLNamespace(eco) && parsed.Namespace != "" {
+		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
-			Message: fmt.Sprintf("%s adapter requires a PURL namespace for ecosystem %q", providerSlug, purlType),
+			Message: fmt.Sprintf("%s adapter does not allow a PURL namespace for ecosystem %q", providerSlug, parsed.Type),
 		}
 	}
-	// Reject semver/comparator/bracket version ranges in @version while allowing
-	// '~' inside exact Debian/RPM/pre-release versions (e.g. 1.2.3~rc1) and '+'
-	// in build metadata (#95, #96, #97).
-	decodedVer, _ := url.PathUnescape(ver)
+	decodedVer := parsed.DecodedVersion()
 	if strings.HasPrefix(decodedVer, "~") || strings.HasPrefix(decodedVer, "^") || strings.ContainsAny(decodedVer, "<>=*,[]() ") {
-		return "", "", &AdapterError{
+		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
 			Message: providerSlug + " adapter requires an exact package version, not a version range",
 		}
 	}
-	return canonical, ver, nil
+	return CanonicalPURL{Parsed: parsed, String: parsed.String()}, nil
 }
 
-// requiresPURLNamespace reports whether the PURL specification requires a
-// namespace segment (e.g. groupId, vendor, distro, or publisher) for eco (#96).
-func requiresPURLNamespace(eco Ecosystem) bool {
-	switch eco {
-	case EcosystemMaven, EcosystemComposer, EcosystemDeb, EcosystemAPK,
-		EcosystemRPM, EcosystemSwift, EcosystemVSCodeExtension:
-		return true
-	default:
-		return false
+// ValidateVersionedPURL verifies that rawPURL is a valid, exact-version PURL in
+// supportedEcosystems and returns the canonical PURL string and encoded version.
+func ValidateVersionedPURL(
+	providerSlug string,
+	rawPURL string,
+	supportedEcosystems []Ecosystem,
+) (canonicalPURL, version string, err error) {
+	cp, err := ParseVersionedPURL(providerSlug, rawPURL, supportedEcosystems)
+	if err != nil {
+		return "", "", err
 	}
+	return cp.String, cp.Parsed.Version, nil
 }
 
-func hasPURLNamespace(canonical string) bool {
-	coord := canonical
-	if at := strings.LastIndex(coord, "@"); at >= 0 {
-		coord = coord[:at]
-	}
-	return strings.Count(coord, "/") >= 2
+// forbidsPURLNamespace reports whether a namespace segment is not allowed for
+// eco (#96).
+//
+// It now only covers "bioconductor". That is a SCINTX ecosystem name (#71),
+// not a registered PURL type, so the specification has no rule for it. Every
+// registered type (pypi, cargo, gem, nuget, cran, hackage, pub, ...) is
+// checked by api.ParsePurl. requiresPURLNamespace was removed for the same
+// reason: all of its types are registered.
+func forbidsPURLNamespace(eco Ecosystem) bool {
+	return eco == EcosystemBioconductor
 }

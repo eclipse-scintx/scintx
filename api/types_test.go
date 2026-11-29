@@ -73,6 +73,18 @@ func TestValidateAndNormalizeArtifact(t *testing.T) {
 	if a.PURL != "pkg:npm/lodash@4.17.20" {
 		t.Fatalf("got %q, want pkg:npm/lodash@4.17.20", a.PURL)
 	}
+	// The client's spelling is kept, because it differs from the canonical form.
+	if a.SubmittedPURL != "pkg:NPM/lodash@4.17.20" {
+		t.Fatalf("SubmittedPURL = %q, want the purl as submitted", a.SubmittedPURL)
+	}
+	// A purl that is already canonical needs no second copy.
+	if a, err = ValidateAndNormalizeArtifact(ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}, 1024); err != nil || a.SubmittedPURL != "" {
+		t.Fatalf("expected no SubmittedPURL for a canonical purl, got %q (err %v)", a.SubmittedPURL, err)
+	}
+	// Only the server sets SubmittedPURL. A client that sends it is rejected.
+	if _, err = ValidateAndNormalizeArtifact(ArtifactInput{PURL: "pkg:npm/lodash@4.17.20", SubmittedPURL: "pkg:npm/other@1.0.0"}, 1024); !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected ErrValidation for a client-sent submittedPurl, got %v", err)
+	}
 
 	// Valid SHA-256 digest succeeds and normalizes uppercase hex to lowercase.
 	validDigest := &Digest{Algorithm: "SHA256", Value: strings.Repeat("A", 64)}
@@ -220,5 +232,22 @@ func TestSubmissionStateMachineFailClosed(t *testing.T) {
 	}
 	if err := sub.TransitionTo(SubmissionRunning, "", now); err == nil {
 		t.Fatal("expected error transitioning from completed to running")
+	}
+
+	// "partial" is a terminal state that is reachable from "running" only.
+	var partial Submission
+	_ = partial.TransitionTo(SubmissionAccepted, "", now)
+	if err := partial.TransitionTo(SubmissionPartial, "", now); err == nil {
+		t.Fatal("expected error transitioning from accepted to partial")
+	}
+	_ = partial.TransitionTo(SubmissionRunning, "", now)
+	if err := partial.TransitionTo(SubmissionPartial, "", now); err != nil {
+		t.Fatalf("TransitionTo(partial) failed: %v", err)
+	}
+	if !partial.Status.IsTerminal() || partial.CompletedAt == nil || partial.Error != "" {
+		t.Fatalf("expected a terminal partial submission with completedAt and no error, got %+v", partial)
+	}
+	if err := partial.TransitionTo(SubmissionCompleted, "", now); err == nil {
+		t.Fatal("expected error transitioning from partial to completed")
 	}
 }

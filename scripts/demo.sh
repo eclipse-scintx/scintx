@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: EPL-2.0
 
-# Deterministic offline demonstration of the Eclipse SCINTX gateway:
+# Demonstration of the Eclipse SCINTX gateway:
 #   1. Builds the gateway binary
 #   2. Starts the gateway backed by a persistent SQLite database
 #   3. Verifies liveness (/healthz), readiness (/readyz), and CLI health probe
@@ -11,6 +11,13 @@
 #   5. Retrieves submission status (GET /v1/submissions/{id})
 #   6. Restarts the gateway and verifies submission persistence across restart
 #   7. Demonstrates a validation failure (HTTP 422)
+#
+# This demo is no longer offline. The gateway now runs the OSV provider
+# adapter, so step 4 needs network access to the OSV API (https://api.osv.dev,
+# or the mirror set in SCINTX_OSV_BASE_URL). No credentials are needed.
+# The old demo expected every submission to fail with "no provider adapters".
+# That stopped being true once the OSV adapter was wired in, and the demo
+# failed on every run.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -49,6 +56,13 @@ start_gateway() {
 
 "${SCRIPTS_DIR}/build.sh"
 
+# Stop early when something else already listens on the demo port. Without
+# this check the health probe below succeeds against that other process, and
+# the demo then talks to the wrong server without saying so.
+if curl -s -m 2 -o /dev/null "${DEMO_URL}/" 2>/dev/null; then
+  die "port ${DEMO_PORT} is already in use; set SCINTX_DEMO_PORT to a free port"
+fi
+
 log "starting Eclipse SCINTX gateway on :${DEMO_PORT} (db=${DEMO_DB})"
 start_gateway
 
@@ -70,26 +84,41 @@ printf '%s\n' "${SUB_JSON}"
 
 SUB_ID="$(printf '%s' "${SUB_JSON}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
 
-# Poll until the submission reaches a final status ("completed" or "failed").
+# Poll until the submission reaches a final status ("completed", "partial",
+# or "failed"). "partial" means one provider answered and another failed.
+# The wait is up to 40 seconds. A provider call that fails with a retryable
+# error is retried after 5s and then 10s, so a final "failed" can take a while.
+#
+# The status is read from the start of the JSON only. The response now also
+# holds provider reports, and each check inside a report has its own "status"
+# field. The old pattern matched the last one ("evaluated"), not the
+# submission's own status.
 STATUS=""
-for _ in $(seq 1 30); do
+for _ in $(seq 1 200); do
   STATUS_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}")"
-  STATUS="$(printf '%s' "${STATUS_JSON}" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')"
-  if [[ "${STATUS}" == "completed" || "${STATUS}" == "failed" ]]; then
+  STATUS="$(printf '%s' "${STATUS_JSON}" | sed -n 's/^{"schemaVersion":"[^"]*","id":"[^"]*","status":"\([^"]*\)".*/\1/p')"
+  if [[ "${STATUS}" == "completed" || "${STATUS}" == "partial" || "${STATUS}" == "failed" ]]; then
     break
   fi
-  sleep 0.1
+  sleep 0.2
 done
 
 log "4. Retrieve submission status (GET /v1/submissions/${SUB_ID})"
 printf '%s\n' "${STATUS_JSON}"
-# This release has no provider adapters, so nothing can scan the artifact.
-# The gateway fails closed: the submission must end as "failed" with a clear
-# reason. It must never report "completed" for an artifact nobody checked.
-if [[ "${STATUS}" != "failed" ]] || [[ "${STATUS_JSON}" != *"no provider adapters are configured"* ]]; then
-  die "expected a fail-closed result (failed, no provider adapters), got status=${STATUS:-none}"
+# The OSV adapter scans the PURL, so the submission must end as "completed"
+# and carry an OSV provider report. A "failed" result here almost always
+# means the OSV API could not be reached.
+#
+# "partial" is accepted too. It appears when a second provider is configured
+# (OSS Index) and that provider failed, for example with a wrong token. The
+# demo still worked in that case, so it only prints a note.
+if [[ "${STATUS}" != "completed" && "${STATUS}" != "partial" ]] || [[ "${STATUS_JSON}" != *'"provider":"osv"'* ]]; then
+  die "expected a completed submission with an OSV report, got status=${STATUS:-none}; this demo needs network access to https://api.osv.dev (or SCINTX_OSV_BASE_URL); see /tmp/scintx-demo.log"
 fi
-log "submission failed closed as expected: no provider adapter can scan it yet"
+if [[ "${STATUS}" == "partial" ]]; then
+  log "note: status is partial; one provider failed, see the errored report above"
+fi
+log "submission ${STATUS}: the OSV adapter scanned the artifact"
 
 log "5. Restart gateway and verify submission persists in SQLite across restart"
 kill "${GW_PID}" >/dev/null 2>&1 || true

@@ -47,7 +47,8 @@ func TestMapOSVQueryPURL(t *testing.T) {
 
 // TestVSCodeEcosystemFromRepositoryURL verifies that the registry URL is
 // compared by host, without regard to case, before it becomes the OSV
-// ecosystem string. OSV compares that string exactly (#96).
+// ecosystem string, and that unknown or malformed repository_url values fail
+// closed with ErrUnsupportedInput (#96).
 func TestVSCodeEcosystemFromRepositoryURL(t *testing.T) {
 	const base = "pkg:vscode-extension/acme/theme-pro@1.0.2"
 	for qualifier, want := range map[string]string{
@@ -57,12 +58,27 @@ func TestVSCodeEcosystemFromRepositoryURL(t *testing.T) {
 		"?repository_url=HTTPS://Open-VSX.org/": "VSCode:https://open-vsx.org",
 		// The Marketplace is the default ecosystem, with or without a path.
 		"?repository_url=https://Marketplace.VisualStudio.com/vscode": "VSCode",
-		// A look-alike host is not the Marketplace.
-		"?repository_url=https://notmarketplace.visualstudio.com.evil.example": "VSCode:https://notmarketplace.visualstudio.com.evil.example",
 	} {
+		if err := validateOSVQueryPURL(base + qualifier); err != nil {
+			t.Fatalf("%q: unexpected validation error %v", qualifier, err)
+		}
 		got := fallbackFor(t, base+qualifier)
 		if len(got) != 1 || got[0].Package.Ecosystem != want || got[0].Package.Name != "acme.theme-pro" {
 			t.Fatalf("%q: got %+v, want ecosystem %q", qualifier, got, want)
+		}
+	}
+
+	// Unrecognized hosts or malformed URLs must fail closed.
+	for _, badQualifier := range []string{
+		"?repository_url=https://notmarketplace.visualstudio.com.evil.example",
+		"?repository_url=https://custom-vsx.internal",
+		"?repository_url=not-a-valid-url",
+		"?repository_url=ftp://open-vsx.org",
+	} {
+		err := validateOSVQueryPURL(base + badQualifier)
+		var ae *adapter.AdapterError
+		if !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
+			t.Fatalf("%q: expected non-retryable ErrUnsupportedInput, got %v", badQualifier, err)
 		}
 	}
 }

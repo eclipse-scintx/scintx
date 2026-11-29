@@ -59,6 +59,23 @@ func TestEmptyResultCapabilityFilteringAndSeverity(t *testing.T) {
 		{Vulnerability{ID: "OSV-8", DatabaseSpecific: map[string]any{adapter.MetaKeySeverity: "NONE"}}, adapter.SeverityInfo},
 		{Vulnerability{ID: "DEBIAN-1", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityCritical},
 		{Vulnerability{ID: "GHSA-V4", Severity: []SeverityEntry{{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N"}}}, adapter.SeverityMedium},
+		// A record with only a CVSS v2.0 vector gets a severity (base 7.5). OSV writes v2.0 vectors without a prefix.
+		{Vulnerability{ID: "OSV-V2", Severity: []SeverityEntry{{Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}}}, adapter.SeverityHigh},
+		// Temporal metrics count in v3 too: base 9.8 (critical) becomes 7.8 (high).
+		{Vulnerability{ID: "OSV-V3-TEMPORAL", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:U"}}}, adapter.SeverityHigh},
+		// A vector that breaks the vector string rules gives no severity.
+		{Vulnerability{ID: "OSV-BAD-VECTOR", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityUnknown},
+		// OSV-S1: the provider's own label wins over the CVSS vectors of the record.
+		{Vulnerability{ID: "GHSA-LABEL", DatabaseSpecific: map[string]any{adapter.MetaKeySeverity: "LOW"}, Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "9.8"}}}, adapter.SeverityLow},
+		{Vulnerability{ID: "UBUNTU-LABEL", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "9.8"}, {Type: "Ubuntu", Score: "low"}}}, adapter.SeverityLow},
+		// OSV-S4: a word that is not a rating is no label. The CVSS vector rates the record.
+		{Vulnerability{ID: "DEBIAN-UNASSIGNED", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "7.5"}}, Affected: []AffectedEntry{{EcosystemSpecific: map[string]any{"urgency": "not yet assigned"}}}}, adapter.SeverityHigh},
+		// OSV-S1: without a label the newest CVSS version wins, also when it rates lower: v4 over v3, v3.1 over v3.0, v3 over v2.
+		{Vulnerability{ID: "V3-AND-V4", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "9.8"}, {Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N"}}}, adapter.SeverityMedium},
+		{Vulnerability{ID: "V30-AND-V31", Severity: []SeverityEntry{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}, {Type: "CVSS_V3", Score: "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}, adapter.SeverityHigh},
+		{Vulnerability{ID: "V2-AND-V3", Severity: []SeverityEntry{{Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:C/I:C/A:C"}, {Type: "CVSS_V3", Score: "5.4"}}}, adapter.SeverityMedium},
+		// A newer vector that breaks the rules is skipped. The older valid one rates the record.
+		{Vulnerability{ID: "BAD-V4-GOOD-V3", Severity: []SeverityEntry{{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N"}, {Type: "CVSS_V3", Score: "9.8"}}}, adapter.SeverityCritical},
 		{Vulnerability{ID: "UBUNTU-1", Affected: []AffectedEntry{{EcosystemSpecific: map[string]any{"urgency": "unimportant"}}}}, adapter.SeverityInfo},
 		{Vulnerability{ID: "OSV-9"}, adapter.SeverityUnknown},
 	} {
@@ -139,7 +156,7 @@ func TestEvaluateErrorClassification(t *testing.T) {
 	// 3. Upstream HTTP 401/403/429/400/502, malformed responses, stub hydration errors, pagination cap, and timeout (#97).
 	var qStatus, hStatus, pageSeq int
 	var qBody, hBody string
-	var slow bool
+	slow := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if slow {
 			time.Sleep(80 * time.Millisecond)
@@ -173,11 +190,15 @@ func TestEvaluateErrorClassification(t *testing.T) {
 		{http.StatusBadRequest, 200, 0, "", "", adapter.ErrUpstreamUnavailable, false},
 		{http.StatusBadGateway, 200, 0, "", "", adapter.ErrUpstreamUnavailable, true},
 		{200, 200, 0, `not-json`, "", adapter.ErrMalformedResponse, false},
+		{200, 200, 0, `null`, "", adapter.ErrMalformedResponse, false},
+		{200, 200, 0, `{"error":"unexpected object"}`, "", adapter.ErrMalformedResponse, false},
 		{200, 200, 0, `{"vulns":[{"summary":"no id"}]}`, "", adapter.ErrMalformedResponse, false},
 		{200, 200, 0, `{"vulns":[],"next_page_token":"same"}`, "", adapter.ErrMalformedResponse, false},
 		{200, 200, 1, "", "", adapter.ErrMalformedResponse, false},
 		{200, 200, 0, stubJSON, `not-json`, adapter.ErrMalformedResponse, false},
+		{200, 200, 0, stubJSON, `null`, adapter.ErrMalformedResponse, false},
 		{200, 200, 0, stubJSON, `{"summary":"missing id"}`, adapter.ErrMalformedResponse, false},
+		{200, 200, 0, stubJSON, `{"id":"GHSA-wrong-id","summary":"mismatched hydrated id"}`, adapter.ErrMalformedResponse, false},
 		{200, http.StatusTooManyRequests, 0, stubJSON, "", adapter.ErrRateLimited, true},
 	} {
 		qStatus, hStatus, pageSeq, qBody, hBody = tc.qStatus, tc.hStatus, tc.pages, tc.qBody, tc.hBody
@@ -185,7 +206,6 @@ func TestEvaluateErrorClassification(t *testing.T) {
 			t.Fatalf("case %d: got err=%+v, want code=%s retryable=%v", i, err, tc.want, tc.retry)
 		}
 	}
-
 	slow, pageSeq = true, 0
 	tctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
 	defer cancel()

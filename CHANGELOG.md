@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Package URLs are parsed and canonicalized exactly as the specification
+  (ECMA-427 and the registered type definitions) says. The official
+  `package-url/purl-spec` test vectors now run in the test suite. Earlier
+  builds differed in several places. What a client can see:
+  - `:` is no longer percent-encoded (`1:2.4.47-2`, not `1%3A2.4.47-2`).
+  - npm names keep their letter case. `vscode-extension` publisher, name, and
+    version are lowercased. PyPI names fold `.` into `-` (`zope-interface`).
+  - A space written as `%20`, an empty qualifier value, a subpath with
+    leading or trailing `/`, and an `@` inside a name are accepted.
+  - Type rules are enforced at submission: a required or prohibited
+    namespace, a required qualifier (`julia`, `swid`), and `+` in a type
+    now answer `422`.
+- `artifact.submittedPurl` in submission responses. It holds the PURL as the
+  client wrote it, and is only present when the canonical `artifact.purl` is
+  a different string. A create request that sends it is rejected.
+- The OSV adapter refuses a PURL with a qualifier that OSV.dev ignores, such
+  as a `repository_url` for a private registry. Before, it returned the
+  findings of the public package with the same name. It also rewrites
+  `?distro=debian-<n>` to the form OSV.dev understands.
+- CVSS v2.0 vectors are scored, so advisories that carry only a v2.0 vector
+  get a severity. CVSS v3.0 and v3.1 vectors with Temporal or Environmental
+  metrics are rated by the score that includes them, as v4.0 vectors with
+  Threat or Environmental metrics already were. Findings from such vectors
+  can show a different severity than before.
+- When one OSV record carries ratings that disagree, the provider's own label
+  wins (GitHub, Ubuntu, Debian), then the newest CVSS version. Before, the
+  highest rating won. Findings can show a lower severity than before. All
+  ratings stay in the finding's metadata.
+- CVSS vectors are read strictly. A vector with a repeated or unknown metric,
+  an unknown value, a missing Base metric, or (in v2.0 and v4.0) metrics out
+  of order gives no severity. A score of `NaN` is refused. Before, such
+  input was given a guessed severity.
+- Submission status `partial`. A submission ends as `partial` when at least
+  one provider adapter produced a report and at least one failed. The good
+  reports are kept, and the failed adapter's report is marked `errored`.
+  Before, one failing adapter ended the whole submission as `failed`.
+  Clients that wait for a final status must now also accept `partial`.
 - Blob storage for `content` uploads (`SCINTX_BLOB_DIR` / `storage.blobDir`,
   default `data/blobs`). Uploads are streamed to disk with constant memory,
   kept only until their submission is `completed` or `failed`, and swept

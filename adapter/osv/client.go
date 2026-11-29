@@ -58,13 +58,9 @@ func (a *Adapter) queryAllPages(ctx context.Context, baseReq QueryRequest) ([]Vu
 		if err != nil {
 			return nil, nil, err
 		}
-		var page QueryResponse
-		if err := json.Unmarshal(rawBody, &page); err != nil {
-			return nil, nil, &adapter.AdapterError{
-				Code:    adapter.ErrMalformedResponse,
-				Message: "OSV /v1/query response is not valid JSON",
-				Cause:   err,
-			}
+		page, err := unmarshalQueryPage(rawBody)
+		if err != nil {
+			return nil, nil, err
 		}
 		all = append(all, page.Vulns...)
 		pages = append(pages, json.RawMessage(rawBody))
@@ -104,6 +100,12 @@ func (a *Adapter) GetVulnerability(ctx context.Context, id string) (Vulnerabilit
 	}
 
 	var vuln Vulnerability
+	if !isJSONObject(rawBody) {
+		return Vulnerability{}, nil, &adapter.AdapterError{
+			Code:    adapter.ErrMalformedResponse,
+			Message: fmt.Sprintf("OSV %s response is not a JSON object", endpoint),
+		}
+	}
 	if err := json.Unmarshal(rawBody, &vuln); err != nil {
 		return Vulnerability{}, nil, &adapter.AdapterError{
 			Code:    adapter.ErrMalformedResponse,
@@ -111,10 +113,10 @@ func (a *Adapter) GetVulnerability(ctx context.Context, id string) (Vulnerabilit
 			Cause:   err,
 		}
 	}
-	if strings.TrimSpace(vuln.ID) == "" {
+	if strings.TrimSpace(vuln.ID) != trimmedID {
 		return Vulnerability{}, nil, &adapter.AdapterError{
 			Code:    adapter.ErrMalformedResponse,
-			Message: fmt.Sprintf("OSV %s record is missing required id field", endpoint),
+			Message: fmt.Sprintf("OSV %s returned record id %q, want %q", endpoint, vuln.ID, trimmedID),
 		}
 	}
 	return vuln, json.RawMessage(rawBody), nil
