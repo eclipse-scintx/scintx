@@ -76,7 +76,7 @@ func Default() *Config {
 		Gateway: GatewaySettings{
 			InstanceID:      "gateway-001",
 			Version:         "0.1.0",
-			ListenAddr:      ":8080",
+			ListenAddr:      "127.0.0.1:8080",
 			MaxContentBytes: api.DefaultMaxContentBytes,
 			Workers:         DefaultWorkers(),
 		},

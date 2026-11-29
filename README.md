@@ -23,7 +23,7 @@ make build
 ./bin/scintx serve
 ```
 
-The gateway listens on `:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
+The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
 Or run the demonstration. It needs no provider credentials, but it does need network access to the OSV API (`https://api.osv.dev`):
 

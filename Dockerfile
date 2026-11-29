@@ -39,6 +39,10 @@ COPY --from=builder /out/scintx /scintx
 COPY --from=builder /src/gateway.yaml /app/gateway.yaml
 COPY --from=builder --chown=65532:65532 /out/data /data
 
+# Listen on every interface inside the container so "docker run -p" can reach
+# the server (gateway.yaml defaults to 127.0.0.1:8080 for local host runs).
+ENV SCINTX_ADDR=":8080"
+
 # Default to persistent SQLite database under /data (override with SCINTX_DATABASE_URL).
 ENV SCINTX_DATABASE_URL="file:/data/scintx.db"
 

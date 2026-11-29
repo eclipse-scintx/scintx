@@ -11,6 +11,10 @@ import (
 )
 
 func TestLoadPrecedenceAndValidation(t *testing.T) {
+	if got := Default().Gateway.ListenAddr; got != "127.0.0.1:8080" {
+		t.Fatalf("got default ListenAddr %q, want 127.0.0.1:8080", got)
+	}
+
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "gateway.yaml")
 	secretFile := filepath.Join(dir, "bearer.secret")

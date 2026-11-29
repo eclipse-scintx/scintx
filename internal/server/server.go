@@ -30,6 +30,11 @@ const (
 	StateStopped  LifecycleState = 3
 )
 
+// maxConcurrentUploads caps how many multipart requests may run at the same
+// time, so a burst of uploads cannot fill the blob directory with staging
+// files.
+const maxConcurrentUploads = 16
+
 // uploadReadTimeout bounds how long one whole request, body included, may
 // take to arrive. Five minutes lets a 64 MiB upload finish on a slow link
 // (about 1.7 Mbit/s) while still cutting off a client that stalls.
@@ -56,6 +61,7 @@ type Server struct {
 	orchestrator *gateway.Orchestrator
 	httpServer   *http.Server
 	state        atomic.Int32
+	uploadSlots  chan struct{}
 }
 
 // New creates a configured HTTP gateway Server in StateReady.
@@ -64,6 +70,7 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 		cfg:          cfg,
 		store:        store,
 		orchestrator: orch,
+		uploadSlots:  make(chan struct{}, maxConcurrentUploads),
 	}
 	s.state.Store(int32(StateReady))
 	s.httpServer = &http.Server{
@@ -80,6 +87,15 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 // State returns the current server lifecycle state.
 func (s *Server) State() LifecycleState {
 	return LifecycleState(s.state.Load())
+}
+
+func (s *Server) acquireUploadSlot() (func(), bool) {
+	select {
+	case s.uploadSlots <- struct{}{}:
+		return func() { <-s.uploadSlots }, true
+	default:
+		return nil, false
+	}
 }
 
 // Routes returns the HTTP handler with all gateway endpoints wired.

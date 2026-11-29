@@ -82,6 +82,12 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 	)
 	switch mediaType {
 	case "multipart/form-data":
+		release, ok := s.acquireUploadSlot()
+		if !ok {
+			writeProblem(w, http.StatusTooManyRequests, "too_many_requests", "too many concurrent uploads")
+			return
+		}
+		defer release()
 		req, err = s.parseMultipartSubmission(w, r)
 	case "application/json":
 		req, err = s.parseJSONSubmission(w, r)
