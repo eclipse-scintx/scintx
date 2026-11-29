@@ -82,14 +82,15 @@ func (o *Orchestrator) localLeaseDeadline(storeNow time.Time) time.Time {
 // immediately if it loses database connectivity past its lease window.
 //
 // claimedAt is the time the store used when it set the first lease. The
-// returned stop function is safe to call more than once.
-func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec context.CancelFunc, sub api.Submission, claimedAt time.Time, leaseLost *atomic.Bool) func() {
+// returned stop function is safe to call more than once. It returns the
+// local deadline of the last lease the store granted.
+func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec context.CancelFunc, sub api.Submission, claimedAt time.Time, leaseLost *atomic.Bool) func() time.Time {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
+	leaseDeadline := o.localLeaseDeadline(claimedAt)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		leaseDeadline := o.localLeaseDeadline(claimedAt)
 		// Read once. The store does not change for the life of this worker.
 		followWall := o.storeFollowsWallClock()
 		ticker := time.NewTicker(o.heartbeatInterval())
@@ -132,11 +133,12 @@ func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec c
 		}
 	}()
 	var stopOnce sync.Once
-	return func() {
+	return func() time.Time {
 		stopOnce.Do(func() {
 			close(done)
 			cancelExec()
 			wg.Wait()
 		})
+		return leaseDeadline
 	}
 }

@@ -100,6 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A scan that finished is no longer marked `failed` because one save of its
+  result went wrong on the last try. Before, the row stayed `running`, and
+  the next claim found no try left and failed it with `submission exceeded
+  maximum execution attempts`. Now the worker retries the save while its
+  lease still holds, so a brief database error does not even cost a rerun.
 - Lease renewals only move a lease forward, so a heartbeat that arrives late
   can no longer shorten it. Retry backoff uses the new `Store.DelayRetry`.
 - On PostgreSQL, lease times come from the database clock. Gateways only

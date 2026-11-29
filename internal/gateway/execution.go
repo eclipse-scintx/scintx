@@ -88,7 +88,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	// Stop the heartbeat before any final write. Otherwise a late renewal
 	// could overwrite the lease that a retry or a shutdown release just set.
 	// After this call leaseLost can no longer change.
-	stopHeartbeat()
+	leaseDeadline := stopHeartbeat()
 
 	outcome := decideOutcome(attemptFacts{
 		hookErr:           hookErr,
@@ -101,7 +101,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	case outcomeLeaseLost:
 		log.Warn("lease lost; abandoning this attempt without writing a result")
 	case outcomeCompleted:
-		o.completeSubmission(sub, api.SubmissionCompleted)
+		o.completeSubmission(sub, api.SubmissionCompleted, leaseDeadline)
 	case outcomeNoExecutor:
 		log.Warn("failing submission: no provider adapters are configured")
 		o.failSubmission(&sub, noExecutorReason)
@@ -115,7 +115,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	case outcomePartial:
 		// The failed adapter's errored report says what went wrong.
 		log.Warn("submission ended as partial: at least one provider adapter failed", "error", hookErr, "timedOut", timedOut)
-		o.completeSubmission(sub, api.SubmissionPartial)
+		o.completeSubmission(sub, api.SubmissionPartial, leaseDeadline)
 	default:
 		// outcomeFailed. It is the default so that an outcome this switch
 		// does not know also fails closed.

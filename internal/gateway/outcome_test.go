@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -131,23 +132,42 @@ func (f *flakySaveStore) PutSubmission(ctx context.Context, sub api.Submission) 
 }
 
 // TestBriefSaveErrorDoesNotFailASuccessfulRun checks that a run which
-// succeeded is not marked "failed" just because one save went wrong.
+// succeeded is not marked "failed" just because one save went wrong, also
+// when that run was the last try.
 func TestBriefSaveErrorDoesNotFailASuccessfulRun(t *testing.T) {
-	store := &flakySaveStore{Store: NewMemoryStore()}
-	hook := func(context.Context, api.Submission) error { return nil }
-	// A 50ms lease lets the second attempt start soon after the failed save.
-	// The expired lease is found by the poll timer, so that is short too.
-	orch := newOrchestrator(config.Default(), store, withTestSettings(50*time.Millisecond, 0, hook),
-		withPollInterval(5*time.Millisecond))
-	defer orch.Shutdown()
+	for _, tc := range []struct {
+		name        string
+		maxAttempts int
+	}{
+		{"with tries left", DefaultMaxAttempts},
+		{"on the last try", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &flakySaveStore{Store: NewMemoryStore()}
+			var runs atomic.Int32
+			hook := func(context.Context, api.Submission) error {
+				runs.Add(1)
+				return nil
+			}
+			// A short lease and poll make a wrong second claim show up
+			// within the test.
+			orch := newOrchestrator(config.Default(), store, withTestSettings(50*time.Millisecond, 0, hook),
+				withPollInterval(5*time.Millisecond), func(o *Orchestrator) { o.maxAttempts = tc.maxAttempts })
+			defer orch.Shutdown()
 
-	sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/saved-late@1.0.0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
-	if got.Attempts != 2 || got.Error != "" {
-		t.Fatalf("expected completed on attempt 2 with no error, got %+v", got)
+			sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/saved-late@1.0.0"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got api.Submission
+			eventually(t, func() bool {
+				got, _, _ = store.GetSubmission(context.Background(), sub.ID)
+				return got.Status.IsTerminal()
+			}, func() string { return fmt.Sprintf("no verdict in time: last=%+v", got) })
+			if got.Status != api.SubmissionCompleted || got.Attempts != 1 || got.Error != "" || runs.Load() != 1 {
+				t.Fatalf("expected completed by the one scan with no error, got %+v after %d scans", got, runs.Load())
+			}
+		})
 	}
 }
 
