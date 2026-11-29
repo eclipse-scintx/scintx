@@ -15,6 +15,13 @@ import (
 
 // This file holds helpers for the adapter execution tests (#97).
 
+// Reports are stored in adapter registration order. The adapter tests always
+// register OSV first and OSS Index second.
+const (
+	osvReport      = 0
+	ossIndexReport = 1
+)
+
 // mustSubmit submits an artifact and stops the test when the submit fails.
 // A dropped submit error would show up later as a confusing status timeout
 // on an empty submission ID.

@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -21,29 +22,24 @@ import (
 // These tests cover how one execution attempt ends: interrupted by a
 // shutdown, retried after a backoff, or saved as completed.
 
-// TestGracefulShutdownsDoNotConsumeAttempts restarts the gateway four times
-// in the middle of a long scan. If interrupted attempts counted toward the
-// cap, the third restart would use up the last attempt and the scan would
-// fail with "exceeded maximum execution attempts".
+// TestGracefulShutdownsDoNotConsumeAttempts restarts the gateway in the
+// middle of a long scan, once more than the attempt cap allows. If
+// interrupted attempts counted toward the cap, the scan would fail with
+// "exceeded maximum execution attempts".
 func TestGracefulShutdownsDoNotConsumeAttempts(t *testing.T) {
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "deploys.db"))
 	ctx := context.Background()
 	cfg := config.Default()
 	cfg.Gateway.Workers = 1
+	const restarts = DefaultMaxAttempts + 1
 	var id string
 
-	for restart := 1; restart <= 4; restart++ {
+	for restart := 1; restart <= restarts; restart++ {
 		store, err := OpenStore(dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		started := make(chan struct{})
-		var once sync.Once
-		hook := func(execCtx context.Context, _ api.Submission) error {
-			once.Do(func() { close(started) })
-			<-execCtx.Done() // A long scan that never finishes before the deploy.
-			return execCtx.Err()
-		}
+		hook, started := hangingHook()
 		orch := newOrchestrator(cfg, store, withTestSettings(0, 0, hook))
 		if restart == 1 {
 			sub, err := orch.Submit(ctx, api.ArtifactInput{PURL: "pkg:npm/long-scan@1.0.0"})
@@ -53,9 +49,7 @@ func TestGracefulShutdownsDoNotConsumeAttempts(t *testing.T) {
 			id = sub.ID
 		}
 		<-started
-		shutCtx, cancel := context.WithTimeout(ctx, time.Millisecond)
-		orch.ShutdownWithContext(shutCtx)
-		cancel()
+		shutdownMidScan(orch)
 
 		got, _, _ := store.GetSubmission(ctx, id)
 		if got.Status != api.SubmissionRunning || got.Attempts != restart || got.Interruptions != restart {
@@ -64,7 +58,7 @@ func TestGracefulShutdownsDoNotConsumeAttempts(t *testing.T) {
 		_ = store.Close()
 	}
 
-	// The fifth start has no deploy in the way, so the scan can finish.
+	// The last start has no deploy in the way, so the scan can finish.
 	store, err := OpenStore(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -73,8 +67,8 @@ func TestGracefulShutdownsDoNotConsumeAttempts(t *testing.T) {
 	orch := newOrchestrator(cfg, store, withTestSettings(0, 0, succeedingHook))
 	defer orch.Shutdown()
 	got := waitForStatus(t, store, id, api.SubmissionCompleted)
-	if got.Attempts != 5 || got.Interruptions != 4 {
-		t.Fatalf("expected attempts=5 interruptions=4, got %+v", got)
+	if got.Attempts != restarts+1 || got.Interruptions != restarts {
+		t.Fatalf("expected attempts=%d interruptions=%d, got %+v", restarts+1, restarts, got)
 	}
 }
 
@@ -175,5 +169,22 @@ func TestSuccessAtTheDeadlineIsCompleted(t *testing.T) {
 	got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
 	if got.Attempts != 1 {
 		t.Fatalf("expected completed on attempt 1, got %+v", got)
+	}
+}
+
+// TestRunningRowsNeverPersistUncommittedReports verifies that scheduleRetry
+// and releaseForShutdown do not write uncommitted reports onto a "running" row.
+func TestRunningRowsNeverPersistUncommittedReports(t *testing.T) {
+	store := NewMemoryStore()
+	orch := &Orchestrator{store: store, retryBackoff: time.Minute}
+	now := time.Now().UTC()
+	sub := api.Submission{SchemaVersion: api.SchemaVersionV1, ID: api.NewID("submission"), Status: api.SubmissionAccepted, AcceptedAt: now, Artifact: api.ArtifactInput{PURL: "pkg:npm/a@1.0.0"}}
+	_ = store.PutSubmission(context.Background(), sub)
+	claimed, _, _ := store.ClaimNextSubmission(context.Background(), now, time.Minute, 3)
+	claimed.Reports = []json.RawMessage{json.RawMessage(`{"status":"completed"}`)}
+	orch.scheduleRetry(claimed, ErrRetryable)
+	orch.releaseForShutdown(claimed)
+	if got, _, _ := store.GetSubmission(context.Background(), sub.ID); len(got.Reports) != 0 {
+		t.Fatalf("expected running submission to have no uncommitted reports, got %s", got.Reports)
 	}
 }

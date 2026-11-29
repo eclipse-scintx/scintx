@@ -67,6 +67,14 @@ func OpenSQLStore(dsn string) (*SQLStore, error) {
 	return &SQLStore{db: db, postgres: isPostgres}, nil
 }
 
+// dialect returns the statement for the database this store talks to.
+func (s *SQLStore) dialect(sqlite, postgres string) string {
+	if s.postgres {
+		return postgres
+	}
+	return sqlite
+}
+
 // PutSubmission persists a new submission or applies a fenced state transition.
 // To maximize throughput, initial "accepted" creation uses a single direct
 // INSERT statement, and state transitions use a single atomic UPDATE guarded by
@@ -79,20 +87,13 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	if err != nil {
 		return fmt.Errorf("marshal submission %s: %w", sub.ID, err)
 	}
-	acceptedAt := formatTimestampUTC(sub.AcceptedAt)
 	var completedAt sql.NullString
 	if sub.CompletedAt != nil {
 		completedAt = sql.NullString{String: formatTimestampUTC(*sub.CompletedAt), Valid: true}
 	}
 
-	// Fast path 1: Brand-new submission in "accepted" state (1 SQL statement).
 	if sub.Status == api.SubmissionAccepted && sub.Attempts == 0 {
-		query := `INSERT INTO submissions (id, status, attempts, lease_until, accepted_at, completed_at, payload_json) VALUES (?, ?, 0, '', ?, ?, ?)`
-		if s.postgres {
-			query = `INSERT INTO submissions (id, status, attempts, lease_until, accepted_at, completed_at, payload_json) VALUES ($1, $2, 0, '', $3, $4, $5)`
-		}
-		_, err := s.db.ExecContext(ctx, query, sub.ID, string(sub.Status), acceptedAt, completedAt, string(payload))
-		return err
+		return s.insertAccepted(ctx, sub, completedAt, string(payload))
 	}
 	// "accepted" is only ever the first state. A submission that has been
 	// claimed (attempts > 0) must never go back to it. Without this check the
@@ -105,65 +106,11 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	return s.execFencedTransition(ctx, sub, completedAt, string(payload))
 }
 
-func (s *SQLStore) execFencedTransition(ctx context.Context, sub api.Submission, completedAt sql.NullString, payload string) error {
-	var query string
-	switch sub.Status {
-	case api.SubmissionCompleted, api.SubmissionPartial:
-		// Completed transitions are only valid from "running" and clear lease_until.
-		// "partial" follows the same rule: it is "completed" with at least
-		// one failed adapter.
-		query = `UPDATE submissions SET status = ?, attempts = ?, lease_until = '', completed_at = ?, payload_json = ? WHERE id = ? AND attempts = ? AND status = 'running'`
-		if s.postgres {
-			query = `UPDATE submissions SET status = $1, attempts = $2, lease_until = '', completed_at = $3, payload_json = $4 WHERE id = $5 AND attempts = $6 AND status = 'running'`
-		}
-	case api.SubmissionFailed:
-		// Failed transitions are valid from "accepted" or "running" and clear lease_until.
-		query = `UPDATE submissions SET status = ?, attempts = ?, lease_until = '', completed_at = ?, payload_json = ? WHERE id = ? AND attempts = ? AND status IN ('accepted', 'running')`
-		if s.postgres {
-			query = `UPDATE submissions SET status = $1, attempts = $2, lease_until = '', completed_at = $3, payload_json = $4 WHERE id = $5 AND attempts = $6 AND status IN ('accepted', 'running')`
-		}
-	default:
-		// Running transitions preserve lease_until and are valid from "accepted" or "running".
-		query = `UPDATE submissions SET status = ?, attempts = ?, completed_at = ?, payload_json = ? WHERE id = ? AND attempts = ? AND status IN ('accepted', 'running')`
-		if s.postgres {
-			query = `UPDATE submissions SET status = $1, attempts = $2, completed_at = $3, payload_json = $4 WHERE id = $5 AND attempts = $6 AND status IN ('accepted', 'running')`
-		}
-	}
-	res, err := s.db.ExecContext(ctx, query, string(sub.Status), sub.Attempts, completedAt, payload, sub.ID, sub.Attempts)
-	if err != nil {
-		return err
-	}
-	if rows, err := res.RowsAffected(); err != nil {
-		return err
-	} else if rows == 1 {
-		return nil
-	}
-	return s.diagnoseTransitionFailure(ctx, sub)
-}
-
-func (s *SQLStore) diagnoseTransitionFailure(ctx context.Context, sub api.Submission) error {
-	query := `SELECT status, attempts FROM submissions WHERE id = ?`
-	if s.postgres {
-		query = `SELECT status, attempts FROM submissions WHERE id = $1`
-	}
-	var currentStatusStr string
-	var currentAttempts int
-	err := s.db.QueryRowContext(ctx, query, sub.ID).Scan(&currentStatusStr, &currentAttempts)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && currentAttempts != sub.Attempts {
-		return fmt.Errorf("%w: submission %s is at attempt %d, got %d", ErrStaleAttempt, sub.ID, currentAttempts, sub.Attempts)
-	}
-	return fmt.Errorf("invalid submission state transition for %s: %q -> %q", sub.ID, currentStatusStr, sub.Status)
-}
+// insertAccepted and execFencedTransition are in sql_transition.go.
 
 // GetSubmission retrieves a submission record by ID from SQLite or PostgreSQL.
 func (s *SQLStore) GetSubmission(ctx context.Context, id string) (api.Submission, bool, error) {
-	query := `SELECT payload_json FROM submissions WHERE id = ?`
-	if s.postgres {
-		query = `SELECT payload_json FROM submissions WHERE id = $1`
-	}
+	query := s.dialect(`SELECT payload_json FROM submissions WHERE id = ?`, `SELECT payload_json FROM submissions WHERE id = $1`)
 	var payload string
 	if err := s.db.QueryRowContext(ctx, query, id).Scan(&payload); errors.Is(err, sql.ErrNoRows) {
 		return api.Submission{}, false, nil

@@ -59,6 +59,18 @@ func (o *Orchestrator) OpenContent(submissionID string) (io.ReadCloser, error) {
 	return o.blobs.Open(submissionID)
 }
 
+// artifactWithOpenContent returns a copy of the submission's artifact. When
+// the submission has uploaded content, the copy has OpenContent set, so a
+// provider can stream the bytes via Artifact.OpenContent() (#70).
+func (o *Orchestrator) artifactWithOpenContent(sub api.Submission) api.ArtifactInput {
+	art := sub.Artifact
+	if art.ContentMeta != nil && o.blobs != nil {
+		id := sub.ID
+		art.OpenContent = func() (io.ReadCloser, error) { return o.OpenContent(id) }
+	}
+	return art
+}
+
 // deleteContent removes the stored bytes of a submission that no longer
 // needs them. It does nothing for a submission without uploaded content.
 //

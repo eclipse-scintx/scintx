@@ -34,7 +34,11 @@ func putSubmissionInState(t *testing.T, store Store, status api.SubmissionStatus
 		if sub.Status == status {
 			break
 		}
-		if err := sub.TransitionTo(next, "test", now); err != nil {
+		errMsg := ""
+		if next == api.SubmissionFailed {
+			errMsg = "test"
+		}
+		if err := sub.TransitionTo(next, errMsg, now); err != nil {
 			t.Fatalf("transition to %q failed: %v", next, err)
 		}
 		if err := store.PutSubmission(context.Background(), sub); err != nil {
@@ -68,9 +72,10 @@ func TestSweepDeletesOnlyBlobsThatAreNoLongerNeeded(t *testing.T) {
 	waiting := putSubmissionInState(t, store, api.SubmissionAccepted)
 	running := putSubmissionInState(t, store, api.SubmissionRunning)
 	completed := putSubmissionInState(t, store, api.SubmissionCompleted)
+	partial := putSubmissionInState(t, store, api.SubmissionPartial)
 	failed := putSubmissionInState(t, store, api.SubmissionFailed)
 	orphan := api.NewID("submission") // A blob whose submission row was never written.
-	for _, id := range []string{waiting, running, completed, failed, orphan} {
+	for _, id := range []string{waiting, running, completed, partial, failed, orphan} {
 		commitBlob(t, blobs, id)
 	}
 

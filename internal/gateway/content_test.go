@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,6 +57,7 @@ func TestContentIsReadableWhileRunningAndDeletedWhenFinished(t *testing.T) {
 		want    api.SubmissionStatus
 	}{
 		{"completed", nil, api.SubmissionCompleted},
+		{"partial", &partialResultError{cause: errors.New("one provider failed")}, api.SubmissionPartial},
 		{"failed", errors.New("the provider rejected the file"), api.SubmissionFailed},
 	}
 	for _, tc := range cases {
@@ -108,19 +108,11 @@ func TestContentIsKeptAcrossRetries(t *testing.T) {
 func TestContentSurvivesGracefulShutdown(t *testing.T) {
 	data := []byte("scan interrupted by a deploy")
 	blobs, store := newTestBlobs(t), NewMemoryStore()
-	started := make(chan struct{})
-	var once sync.Once
-	hook := func(execCtx context.Context, _ api.Submission) error {
-		once.Do(func() { close(started) })
-		<-execCtx.Done() // A long scan that the shutdown cuts short.
-		return execCtx.Err()
-	}
+	hook, started := hangingHook()
 	orch := newOrchestrator(config.Default(), store, withTestSettings(0, 0, hook), withBlobs(blobs))
 	sub := submitContent(t, orch, data)
 	<-started
-	shutCtx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	orch.ShutdownWithContext(shutCtx)
-	cancel()
+	shutdownMidScan(orch)
 
 	// OpenContent is what a provider adapter calls. It must still work.
 	reader, err := orch.OpenContent(sub.ID)
@@ -156,32 +148,38 @@ func TestRefusedSubmissionLeavesNoContentBehind(t *testing.T) {
 	orch := newOrchestrator(config.Default(), NewMemoryStore(), withBlobs(blobs))
 	defer orch.Shutdown()
 
-	// 1. The measured facts fail validation (an empty file).
-	_, err := orch.SubmitWithContent(ctx, api.ArtifactInput{Upload: contentMeta(nil)}, stageUpload(t, orch, nil))
-	if !errors.Is(err, api.ErrValidation) {
-		t.Fatalf("expected a validation error for an empty upload, got %v", err)
-	}
-	// 2. Bytes without metadata, and 3. metadata without bytes.
-	if _, err := orch.SubmitWithContent(ctx, api.ArtifactInput{PURL: "pkg:npm/x@1.0.0"}, stageUpload(t, orch, data)); err == nil {
-		t.Fatal("expected content without metadata to be refused")
-	}
-	if _, err := orch.Submit(ctx, api.ArtifactInput{Upload: contentMeta(data)}); err == nil {
-		t.Fatal("expected metadata without content to be refused")
-	}
-	expectNoLeftovers(t, blobs)
-
-	// 4. The database refuses the submission after the blob was committed.
-	broken := newOrchestrator(config.Default(), failingPutStore{NewMemoryStore()}, withBlobs(blobs))
-	defer broken.Shutdown()
-	if _, err := broken.SubmitWithContent(ctx, api.ArtifactInput{Upload: contentMeta(data)}, stageUpload(t, broken, data)); err == nil {
-		t.Fatal("expected the submission to fail when the database is down")
-	}
-	expectNoLeftovers(t, blobs)
-
-	// 5. Without a blob store, uploads are refused as a storage error.
-	disabled := newOrchestrator(config.Default(), NewMemoryStore())
-	defer disabled.Shutdown()
-	if _, err := disabled.NewUpload(); !errors.Is(err, blob.ErrStorage) {
-		t.Fatalf("expected ErrStorage without a blob store, got %v", err)
-	}
+	t.Run("an empty upload fails validation", func(t *testing.T) {
+		_, err := orch.SubmitWithContent(ctx, api.ArtifactInput{Upload: contentMeta(nil)}, stageUpload(t, orch, nil))
+		if !errors.Is(err, api.ErrValidation) {
+			t.Fatalf("expected a validation error for an empty upload, got %v", err)
+		}
+		expectNoLeftovers(t, blobs)
+	})
+	t.Run("bytes without metadata", func(t *testing.T) {
+		if _, err := orch.SubmitWithContent(ctx, api.ArtifactInput{PURL: "pkg:npm/x@1.0.0"}, stageUpload(t, orch, data)); err == nil {
+			t.Fatal("expected content without metadata to be refused")
+		}
+		expectNoLeftovers(t, blobs)
+	})
+	t.Run("metadata without bytes", func(t *testing.T) {
+		if _, err := orch.Submit(ctx, api.ArtifactInput{Upload: contentMeta(data)}); err == nil {
+			t.Fatal("expected metadata without content to be refused")
+		}
+		expectNoLeftovers(t, blobs)
+	})
+	t.Run("the database refuses the submission after the blob was committed", func(t *testing.T) {
+		broken := newOrchestrator(config.Default(), failingPutStore{NewMemoryStore()}, withBlobs(blobs))
+		defer broken.Shutdown()
+		if _, err := broken.SubmitWithContent(ctx, api.ArtifactInput{Upload: contentMeta(data)}, stageUpload(t, broken, data)); err == nil {
+			t.Fatal("expected the submission to fail when the database is down")
+		}
+		expectNoLeftovers(t, blobs)
+	})
+	t.Run("without a blob store an upload is a storage error", func(t *testing.T) {
+		disabled := newOrchestrator(config.Default(), NewMemoryStore())
+		defer disabled.Shutdown()
+		if _, err := disabled.NewUpload(); !errors.Is(err, blob.ErrStorage) {
+			t.Fatalf("expected ErrStorage without a blob store, got %v", err)
+		}
+	})
 }

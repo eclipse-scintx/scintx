@@ -7,19 +7,13 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
 // SubmissionStatus represents the explicit lifecycle state of a gateway submission.
 //
-// Valid state transitions:
-//
-//	(new)     -> accepted
-//	accepted  -> running | failed
-//	running   -> running (re-claimed after lease expiry/restart) | completed | partial | failed
-//	completed -> (terminal)
-//	partial   -> (terminal)
-//	failed    -> (terminal)
+// The permitted state transitions are in submissionTransitions.
 //
 // What the three terminal states mean:
 //
@@ -56,30 +50,28 @@ func (s SubmissionStatus) IsTerminal() bool {
 	return s == SubmissionCompleted || s == SubmissionPartial || s == SubmissionFailed
 }
 
+// submissionNew is the status of a submission that was not accepted yet.
+const submissionNew SubmissionStatus = ""
+
+// submissionTransitions is the submission state machine: each status maps to
+// the statuses that may follow it. A terminal status has no row, so nothing
+// may follow it.
+var submissionTransitions = map[SubmissionStatus][]SubmissionStatus{
+	submissionNew:      {SubmissionAccepted},
+	SubmissionAccepted: {SubmissionRunning, SubmissionFailed},
+	// running -> running lets an in-flight submission be claimed again and
+	// completed after its lease expired across a gateway restart.
+	//
+	// "completed" and "partial" are reachable from "running" only: both
+	// need an adapter to have run.
+	SubmissionRunning: {SubmissionRunning, SubmissionCompleted, SubmissionPartial, SubmissionFailed},
+}
+
 // CanTransition reports whether a transition from current to next is permitted
 // by the submission state machine. Unknown states or transitions out of
 // terminal states are rejected (fail-closed).
-//
-// Note that running -> running is permitted so an in-flight submission whose
-// lease expired across a gateway restart can be re-claimed and completed.
 func CanTransition(current, next SubmissionStatus) bool {
-	if !next.IsValid() {
-		return false
-	}
-	switch current {
-	case "":
-		return next == SubmissionAccepted
-	case SubmissionAccepted:
-		return next == SubmissionRunning || next == SubmissionFailed
-	case SubmissionRunning:
-		// "partial" is reachable from "running" only, like "completed":
-		// both need an adapter to have run.
-		return next == SubmissionRunning || next == SubmissionCompleted || next == SubmissionPartial || next == SubmissionFailed
-	case SubmissionCompleted, SubmissionPartial, SubmissionFailed:
-		return false
-	default:
-		return false
-	}
+	return slices.Contains(submissionTransitions[current], next)
 }
 
 // Submission is the public resource returned by POST /v1/submissions and
@@ -121,13 +113,19 @@ func (s *Submission) TransitionTo(next SubmissionStatus, errMsg string, at time.
 	if next == SubmissionFailed && errMsg == "" {
 		return fmt.Errorf("failed submission transition requires a non-empty error reason")
 	}
+	// Non-failed states must never carry a submission-level error reason.
+	if next != SubmissionFailed && errMsg != "" {
+		return fmt.Errorf("non-failed submission status %q cannot have an error reason", next)
+	}
 	s.Status = next
+	if next == SubmissionFailed {
+		s.Error = errMsg
+	} else {
+		s.Error = ""
+	}
 	if next.IsTerminal() {
 		ts := at.UTC()
 		s.CompletedAt = &ts
-		if next == SubmissionFailed {
-			s.Error = errMsg
-		}
 	}
 	return nil
 }

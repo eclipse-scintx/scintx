@@ -8,39 +8,48 @@ import (
 	"context"
 	"database/sql/driver"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 func TestIsPostgresDSN(t *testing.T) {
-	cases := map[string]bool{
-		"postgres://user:pw@localhost:5432/scintx":             true,
-		"POSTGRESQL://localhost/scintx":                        true,
-		"host=db user=scintx password=secret dbname=scintx":    true, // keyword/value style
-		"  dbname=scintx sslmode=disable":                      true,
-		"file:data/scintx.db":                                  false,
-		"data/scintx.db":                                       false,
-		"file:/data/host=1.db":                                 false, // "file:" always means SQLite
-		`C:\data\host=1.db`:                                    false,
-		"file:data/scintx.db?_pragma=busy_timeout(1)&mode=rwc": false,
-	}
-	for dsn, want := range cases {
-		if got := isPostgresDSN(dsn); got != want {
-			t.Errorf("isPostgresDSN(%q) = %v, want %v", dsn, got, want)
-		}
+	for _, tc := range []struct {
+		name string
+		dsn  string
+		want bool
+	}{
+		{"postgres URL", "postgres://user:pw@localhost:5432/scintx", true},
+		{"postgresql URL in upper case", "POSTGRESQL://localhost/scintx", true},
+		{"keyword/value style", "host=db user=scintx password=secret dbname=scintx", true},
+		{"keyword/value style with leading spaces", "  dbname=scintx sslmode=disable", true},
+		{"SQLite file URL", "file:data/scintx.db", false},
+		{"plain SQLite path", "data/scintx.db", false},
+		{"file: always means SQLite, even with a keyword in the name", "file:/data/host=1.db", false},
+		{"Windows path with a keyword in the name", `C:\data\host=1.db`, false},
+		{"SQLite file URL with a query string", "file:data/scintx.db?_pragma=busy_timeout(1)&mode=rwc", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isPostgresDSN(tc.dsn); got != tc.want {
+				t.Errorf("isPostgresDSN(%q) = %v, want %v", tc.dsn, got, tc.want)
+			}
+		})
 	}
 }
 
 func TestSQLiteDSNWithPragmas(t *testing.T) {
-	plain := sqliteDSNWithPragmas("file:data/scintx.db")
-	if !strings.HasPrefix(plain, "file:data/scintx.db?_txlock=immediate&_pragma=busy_timeout(5000)") {
-		t.Fatalf("unexpected DSN: %s", plain)
-	}
-	// The caller's own query string goes last, so the operator's pragma wins.
-	custom := sqliteDSNWithPragmas("file:data/scintx.db?_pragma=busy_timeout(1)")
-	if !strings.HasSuffix(custom, "&_pragma=busy_timeout(1)") || strings.Count(custom, "?") != 1 {
-		t.Fatalf("unexpected DSN: %s", custom)
-	}
+	t.Run("our pragmas follow the file name", func(t *testing.T) {
+		plain := sqliteDSNWithPragmas("file:data/scintx.db")
+		if !strings.HasPrefix(plain, "file:data/scintx.db?_txlock=immediate&_pragma=busy_timeout(5000)") {
+			t.Fatalf("unexpected DSN: %s", plain)
+		}
+	})
+	t.Run("the operator's own pragma goes last, so it wins", func(t *testing.T) {
+		custom := sqliteDSNWithPragmas("file:data/scintx.db?_pragma=busy_timeout(1)")
+		if !strings.HasSuffix(custom, "&_pragma=busy_timeout(1)") || strings.Count(custom, "?") != 1 {
+			t.Fatalf("unexpected DSN: %s", custom)
+		}
+	})
 }
 
 // TestSQLitePragmasApplyToEveryConnection throws the first connection away
@@ -61,7 +70,13 @@ func TestSQLitePragmasApplyToEveryConnection(t *testing.T) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = conn.Close()
 
-	want := map[string]string{"busy_timeout": "5000", "journal_mode": "wal", "synchronous": "1"}
+	// SQLite reports synchronous as a number. 1 is NORMAL.
+	const synchronousNormal = "1"
+	want := map[string]string{
+		"busy_timeout": strconv.Itoa(sqliteBusyTimeoutMillis),
+		"journal_mode": "wal",
+		"synchronous":  synchronousNormal,
+	}
 	for pragma, expected := range want {
 		var got string
 		if err := store.db.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil {
@@ -83,8 +98,11 @@ func TestSQLiteClaimQueryUsesQueueIndex(t *testing.T) {
 	}
 	defer store.Close()
 
-	// The two arguments are the new lease, then "now" (see findClaimableSQLite).
-	rows, err := store.db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+findClaimableSQLite, "2026-01-01T00:01:00.000000000Z", "2026-01-01T00:00:00.000000000Z")
+	const (
+		now      = "2026-01-01T00:00:00.000000000Z"
+		newLease = "2026-01-01T00:01:00.000000000Z"
+	)
+	rows, err := store.db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+findClaimableSQLite, newLease, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,8 +35,17 @@ func isPostgresDSN(dsn string) bool {
 	return postgresKeywordDSN.MatchString(lower)
 }
 
-// sqlitePragmaQuery configures WAL mode with synchronous=NORMAL, a 5 second
-// busy timeout, in-memory temp tables, and a 32 MiB page cache.
+const (
+	// sqliteBusyTimeoutMillis is how long a statement waits for a lock that
+	// another connection holds before it fails with SQLITE_BUSY.
+	sqliteBusyTimeoutMillis = 5000
+	// sqliteCacheSizeKiB is the page cache size. The pragma takes it as a
+	// negative number, which SQLite reads as KiB and not as pages.
+	sqliteCacheSizeKiB = 32000
+)
+
+// sqlitePragmaQuery configures WAL mode with synchronous=NORMAL, the busy
+// timeout, in-memory temp tables, and the page cache size.
 //
 // WAL with synchronous=NORMAL is much faster than the default and can never
 // corrupt the database. It survives a crash or restart of the gateway process
@@ -46,12 +56,13 @@ func isPostgresDSN(dsn string) bool {
 // deferred lock, another process can commit a "completed" write between
 // those two statements. Immediate locking closes that window. The claim
 // UPDATE also rechecks status and lease, so a lost race changes no row.
-const sqlitePragmaQuery = "_txlock=immediate" +
-	"&_pragma=busy_timeout(5000)" +
-	"&_pragma=journal_mode(WAL)" +
-	"&_pragma=synchronous(NORMAL)" +
-	"&_pragma=temp_store(MEMORY)" +
-	"&_pragma=cache_size(-32000)"
+var sqlitePragmaQuery = fmt.Sprintf("_txlock=immediate"+
+	"&_pragma=busy_timeout(%d)"+
+	"&_pragma=journal_mode(WAL)"+
+	"&_pragma=synchronous(NORMAL)"+
+	"&_pragma=temp_store(MEMORY)"+
+	"&_pragma=cache_size(-%d)",
+	sqliteBusyTimeoutMillis, sqliteCacheSizeKiB)
 
 // sqliteDSNWithPragmas adds the pragmas above to dsn as "_pragma" query
 // parameters. The SQLite driver then runs them on EVERY new connection.

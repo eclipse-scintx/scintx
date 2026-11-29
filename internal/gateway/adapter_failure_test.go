@@ -1,0 +1,116 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/adapter/ossindex"
+	"github.com/eclipse-scintx/scintx/adapter/osv"
+	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/config"
+)
+
+// These tests cover submissions where every adapter fails (#97).
+
+// TestAdversarialAdapterFailures verifies permanent auth/malformed failure
+// precedence and persistent 429 retry exhaustion.
+func TestAdversarialAdapterFailures(t *testing.T) {
+	// The stub server answers by mode. Each subtest sets its own mode.
+	const (
+		modeAuthVs429 = "auth-vs-429"
+		modeAlways429 = "always-429"
+		modeMalformed = "malformed"
+	)
+	var mode atomic.Value
+	mode.Store(modeAuthVs429)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load().(string) {
+		case modeAuthVs429:
+			if r.URL.Path == "/v1/query" {
+				w.WriteHeader(http.StatusTooManyRequests)
+			} else {
+				w.WriteHeader(http.StatusPaymentRequired)
+			}
+		case modeAlways429:
+			w.WriteHeader(http.StatusTooManyRequests)
+		case modeMalformed:
+			_, _ = w.Write([]byte(`not-json`))
+		}
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+	ossAdapter := ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "bad-pat"}, srv.Client())
+	orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+		o.adapters = []adapter.ProviderAdapter{osvAdapter, ossAdapter}
+		o.retryBackoff = 0
+		o.pollInterval = 10 * time.Millisecond
+	})
+	defer orch.Shutdown()
+	// submitAndFail submits a PURL in the given mode and waits for "failed".
+	submitAndFail := func(t *testing.T, serverMode string) api.Submission {
+		t.Helper()
+		mode.Store(serverMode)
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+		return waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+	}
+
+	// A permanent error of one adapter does not fail the submission by
+	// itself, so the 429 is retried until the attempts run out. The
+	// submission then fails, because no adapter ever answered.
+	t.Run("a permanent 402 next to a 429 is retried until the attempts run out", func(t *testing.T) {
+		got := submitAndFail(t, modeAuthVs429)
+		if got.Attempts != DefaultMaxAttempts || len(got.Reports) != 2 {
+			t.Fatalf("expected %d attempts and 2 reports on 402+429, got attempts=%d reports=%d", DefaultMaxAttempts, got.Attempts, len(got.Reports))
+		}
+	})
+
+	t.Run("malformed upstream JSON fails on attempt 1 without a retry", func(t *testing.T) {
+		got := submitAndFail(t, modeMalformed)
+		if got.Attempts != 1 || !strings.Contains(string(got.Reports[osvReport]), string(adapter.ErrMalformedResponse)) {
+			t.Fatalf("expected 1 attempt with malformed_provider_response, got attempts=%d", got.Attempts)
+		}
+	})
+
+	t.Run("a persistent 429 uses up every attempt and then fails", func(t *testing.T) {
+		got := submitAndFail(t, modeAlways429)
+		if got.Attempts != DefaultMaxAttempts || !strings.Contains(string(got.Reports[osvReport]), string(adapter.ErrRateLimited)) {
+			t.Fatalf("expected %d attempts on persistent 429, got attempts=%d", DefaultMaxAttempts, got.Attempts)
+		}
+	})
+}
+
+type panicTestAdapter struct{ osv.Adapter }
+
+func (p *panicTestAdapter) Evaluate(_ context.Context, _ adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
+	panic("simulated child goroutine adapter panic")
+}
+
+// TestAdapterPanicIsRecoveredWithProvenance verifies that a panic on an
+// adapter's child goroutine fails the submission and still records a report.
+func TestAdapterPanicIsRecoveredWithProvenance(t *testing.T) {
+	// The adapter panics before it calls its provider, so no server is needed.
+	osvAdapter := osv.NewAdapter(osv.Config{}, http.DefaultClient)
+	store := NewMemoryStore()
+	orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+		o.adapters = []adapter.ProviderAdapter{&panicTestAdapter{Adapter: *osvAdapter}}
+	})
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+	if got.Error != "internal execution error" || len(got.Reports) != 1 {
+		t.Fatalf("expected internal execution error and 1 provenance report on panic, got err=%q reports=%d", got.Error, len(got.Reports))
+	}
+}

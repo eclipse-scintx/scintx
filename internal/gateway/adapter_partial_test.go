@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -48,12 +49,12 @@ func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.Erro
 	if len(got.Reports) != 2 {
 		t.Fatalf("expected 2 reports, got %d", len(got.Reports))
 	}
-	// Report 0 is OSV. Its finding must survive the OSS Index failure.
-	if ids := vulnFindingIDs(t, got.Reports[0]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
+	// The OSV finding must survive the OSS Index failure.
+	if ids := vulnFindingIDs(t, got.Reports[osvReport]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
 		t.Fatalf("expected the OSV finding to be kept, got %v", ids)
 	}
-	// Report 1 is OSS Index. It must say that this adapter failed, and why.
-	ossReport := string(got.Reports[1])
+	// The OSS Index report must say that this adapter failed, and why.
+	ossReport := string(got.Reports[ossIndexReport])
 	if !strings.Contains(ossReport, `"provider":"ossindex"`) || !strings.Contains(ossReport, string(wantCode)) {
 		t.Fatalf("expected an errored ossindex report with %s, got %s", wantCode, ossReport)
 	}
@@ -168,5 +169,32 @@ func TestSelectAdapterError(t *testing.T) {
 		if isPartialResult(got) != tc.wantPartial {
 			t.Fatalf("%s: isPartialResult = %v, want %v", tc.name, isPartialResult(got), tc.wantPartial)
 		}
+	}
+}
+
+type nilResultAdapter struct{ ossindex.Adapter }
+
+func (*nilResultAdapter) Evaluate(context.Context, adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
+	return nil, nil
+}
+
+// TestPartialWhenSiblingAdapterPanicsOrReturnsNil verifies that a panicking or
+// nil-returning adapter alongside a healthy OSV adapter degrades to "partial".
+func TestPartialWhenSiblingAdapterPanicsOrReturnsNil(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(osvFindingJSON))
+	}))
+	defer srv.Close()
+	osvAd := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+	ossAd := ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "pat"}, srv.Client())
+	for _, bad := range []adapter.ProviderAdapter{&panicTestAdapter{Adapter: *osvAd}, &nilResultAdapter{Adapter: *ossAd}} {
+		store := NewMemoryStore()
+		orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) { o.adapters = []adapter.ProviderAdapter{osvAd, bad} })
+		got := waitForStatus(t, store, mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}).ID, api.SubmissionPartial)
+		if len(got.Reports) != 2 || !strings.Contains(string(got.Reports[1]), `"status":"errored"`) {
+			t.Fatalf("expected 2 reports with second errored, got %d: %s", len(got.Reports), got.Reports)
+		}
+		orch.Shutdown()
 	}
 }

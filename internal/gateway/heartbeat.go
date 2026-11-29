@@ -48,37 +48,51 @@ func (o *Orchestrator) storeFollowsWallClock() bool {
 	return ok && w.WallClockLeases()
 }
 
-// startLeaseHeartbeat renews the submission lease every leaseDuration/3 and
-// tracks a local leaseDeadline. This keeps multi-minute local binary analyses
-// alive for their full duration while ensuring a worker cancels immediately if
-// it loses database connectivity past its lease window.
+// leaseRenewalsPerLease is how many heartbeat ticks fit into one lease. With
+// three, one failed renewal still leaves a second try before the lease ends.
+const leaseRenewalsPerLease = 3
+
+// minHeartbeatInterval keeps the ticker valid for very short leases. A
+// ticker with a zero interval panics.
+const minHeartbeatInterval = time.Millisecond
+
+// heartbeatInterval is the time between two lease renewals.
+func (o *Orchestrator) heartbeatInterval() time.Duration {
+	return max(o.leaseDuration/leaseRenewalsPerLease, minHeartbeatInterval)
+}
+
+// localLeaseDeadline returns when this worker must stop, for a lease the
+// store set from storeNow (a claim or a successful renewal).
+//
+// The local deadline must never be LATER than the lease in the database. If
+// it were, this worker could keep running after another worker was already
+// allowed to claim the submission. The rule "at most one worker holds an
+// unexpired lease" depends on this.
+//
+// So storeNow must be the very reading that was passed to the store, taken
+// BEFORE the call. A fresh reading taken after the call is later by the
+// round-trip time of the query, and breaks the rule.
+func (o *Orchestrator) localLeaseDeadline(storeNow time.Time) time.Time {
+	return storeNow.Add(o.leaseDuration)
+}
+
+// startLeaseHeartbeat renews the submission lease once per heartbeatInterval
+// and tracks a local leaseDeadline. This keeps multi-minute local binary
+// analyses alive for their full duration while ensuring a worker cancels
+// immediately if it loses database connectivity past its lease window.
 //
 // claimedAt is the time the store used when it set the first lease. The
 // returned stop function is safe to call more than once.
 func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec context.CancelFunc, sub api.Submission, claimedAt time.Time, leaseLost *atomic.Bool) func() {
-	interval := o.leaseDuration / 3
-	if interval < time.Millisecond {
-		interval = time.Millisecond
-	}
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		// The local deadline must never be LATER than the lease in the
-		// database. If it were, this worker could keep running after another
-		// worker was already allowed to claim the submission.
-		//
-		// So it starts from claimedAt, not from "now". This goroutine starts
-		// later than the claim, by however long the claim query took.
-		//
-		// The rule "at most one worker holds an unexpired lease" depends
-		// on this. It breaks if the deadline is taken from a fresh clock
-		// reading instead.
-		leaseDeadline := claimedAt.Add(o.leaseDuration)
+		leaseDeadline := o.localLeaseDeadline(claimedAt)
 		// Read once. The store does not change for the life of this worker.
 		followWall := o.storeFollowsWallClock()
-		ticker := time.NewTicker(interval)
+		ticker := time.NewTicker(o.heartbeatInterval())
 		defer ticker.Stop()
 		for {
 			select {
@@ -87,10 +101,7 @@ func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec c
 			case <-execCtx.Done():
 				return
 			case <-ticker.C:
-				// No UTC() on these clock readings: it would strip the
-				// monotonic part. With it, the deadline check below still
-				// works if the wall clock is set to a new time.
-				now := time.Now()
+				now := time.Now() // A plain reading (see Store).
 				if leaseDeadlineReached(now, leaseDeadline, followWall) {
 					leaseLost.Store(true)
 					cancelExec()
@@ -102,11 +113,7 @@ func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec c
 				err := o.store.RenewLease(renewCtx, sub.ID, sub.Attempts, now, o.leaseDuration)
 				cancelRenew()
 				if err == nil {
-					// Same rule as above. The store set the lease to
-					// now + leaseDuration, with "now" taken BEFORE the call.
-					// A fresh time taken after the call would be later by
-					// the round-trip time of the renewal.
-					leaseDeadline = now.Add(o.leaseDuration)
+					leaseDeadline = o.localLeaseDeadline(now)
 					continue
 				}
 				if errors.Is(err, ErrStaleAttempt) || leaseDeadlineReached(time.Now(), leaseDeadline, followWall) {

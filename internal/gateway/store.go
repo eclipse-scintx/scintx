@@ -17,8 +17,9 @@ import (
 )
 
 // DefaultLeaseDuration is the short time window a worker holds a claim on a
-// running submission. Active workers renew this lease every DefaultLeaseDuration/3
-// so multi-minute tasks stay owned while crashed containers recover within 30s.
+// running submission. Active workers renew this lease several times per lease
+// (see heartbeatInterval), so multi-minute tasks stay owned while crashed
+// containers recover within 30s.
 const DefaultLeaseDuration = 30 * time.Second
 
 // DefaultMaxAttempts is the maximum number of execution claims allowed for a
@@ -54,8 +55,13 @@ var ErrRetryable = errors.New("retryable submission execution error")
 // SQLite) uses it as it is. PostgreSQL has its own clock and uses that one
 // instead, so that gateways with different clocks still agree on every
 // lease. It only takes the AGE of the reading from the caller (see
-// sql_lease.go). So pass time.Now(), and do not strip its monotonic part
-// with UTC().
+// sql_lease.go).
+//
+// So pass time.Now(), and do not strip its monotonic part with UTC(). The
+// heartbeat, the memory store and the PostgreSQL store all measure time
+// with that monotonic part. Without it, a step of the wall clock could
+// expire a lease while its worker still runs, and a second worker would
+// claim the same submission.
 type Store interface {
 	// PutSubmission inserts a new submission or transitions an existing one.
 	// It verifies both state transition validity and the attempt fencing token.

@@ -7,9 +7,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"sync"
@@ -50,8 +48,64 @@ func NewOrchestratorWithAdapters(
 // sub.Reports in deterministic registration order.
 func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission) error {
 	artIn, inputType := o.prepareAdapterArtifact(sub)
-	matched := make([]adapter.ProviderAdapter, 0, len(o.adapters))
+	matched := o.matchAdapters(artIn, inputType)
+	if len(matched) == 0 {
+		return o.recordUnsupportedInput(sub, artIn, inputType)
+	}
 
+	runs := make([]adapterRun, len(matched))
+	var wg sync.WaitGroup
+	wg.Add(len(matched))
+	for i, prov := range matched {
+		go func() {
+			defer wg.Done()
+			runs[i] = runAdapter(ctx, prov, sub.ID, sub.Attempts, artIn)
+		}()
+	}
+	wg.Wait()
+
+	// Always attach all completed and errored ProviderReports to sub.Reports
+	// before re-panicking or returning an error so provenance is preserved on
+	// every failure and retry path (#98).
+	sub.Reports = make([]json.RawMessage, 0, len(runs))
+	for _, run := range runs {
+		if len(run.report) > 0 {
+			sub.Reports = append(sub.Reports, run.report)
+		}
+	}
+	// Log every adapter failure here. A permanent failure of one adapter
+	// does not fail the submission when another adapter answered (see
+	// selectAdapterError in adapter_errors.go), so this log line and the
+	// errored report are the only places where it shows up.
+	errs := make([]error, len(runs))
+	for i, run := range runs {
+		errs[i] = run.err
+		if run.err != nil {
+			slog.Warn("provider adapter failed", "id", sub.ID, "attempt", sub.Attempts, "provider", matched[i].Descriptor().Slug, "error", run.err)
+		}
+	}
+	aggErr := selectAdapterError(errs)
+	// Re-raise an adapter panic on the worker goroutine when no adapter
+	// succeeded (see ExecuteClaimedSubmission). When at least one sibling
+	// adapter succeeded, keep its valid report and end as "partial".
+	for i, run := range runs {
+		if run.panicValue != nil {
+			if isPartialResult(aggErr) {
+				slog.Error("provider adapter panicked during partial evaluation",
+					"id", sub.ID, "attempt", sub.Attempts,
+					"provider", matched[i].Descriptor().Slug, "panic", run.panicValue)
+				continue
+			}
+			panic(run.panicValue)
+		}
+	}
+	return aggErr
+}
+
+// matchAdapters returns the registered adapters that support the artifact's
+// input type and, for a PURL, its ecosystem. Registration order is kept.
+func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType) []adapter.ProviderAdapter {
+	matched := make([]adapter.ProviderAdapter, 0, len(o.adapters))
 	for _, prov := range o.adapters {
 		desc := prov.Descriptor()
 		if !slices.Contains(desc.SupportedInputs.Types, inputType) {
@@ -64,129 +118,42 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		}
 		matched = append(matched, prov)
 	}
-
-	if len(matched) == 0 {
-		// Record provenance for every registered adapter explaining that none
-		// supported the submitted artifact input or PURL ecosystem before failing closed (#97, #98).
-		// what names the unsupported input. Both messages below are built from
-		// it.
-		what := fmt.Sprintf("%s artifacts", inputType)
-		if inputType == adapter.InputTypePURL {
-			if purlType, pErr := api.PurlType(artIn.PURL); pErr == nil && purlType != "" {
-				what = fmt.Sprintf("PURL ecosystem %q", purlType)
-			}
-		}
-		unmatchedErr := &adapter.AdapterError{Code: adapter.ErrUnsupportedInput, Message: "adapter does not support " + what}
-		sub.Reports = make([]json.RawMessage, 0, len(o.adapters))
-		for _, prov := range o.adapters {
-			desc := prov.Descriptor()
-			runID := fmt.Sprintf("%s-%s-%d", sub.ID, desc.Slug, sub.Attempts)
-			if raw, mErr := json.Marshal(adapter.NewErroredProviderReport(desc, runID, unmatchedErr)); mErr == nil {
-				sub.Reports = append(sub.Reports, json.RawMessage(raw))
-			}
-		}
-		return fmt.Errorf("no configured provider adapter supports %s", what)
-	}
-
-	rawReports := make([]json.RawMessage, len(matched))
-	errs := make([]error, len(matched))
-	panics := make([]any, len(matched))
-	var wg sync.WaitGroup
-	wg.Add(len(matched))
-
-	for i, prov := range matched {
-		go func(idx int, p adapter.ProviderAdapter) {
-			defer wg.Done()
-			desc := p.Descriptor()
-			runID := fmt.Sprintf("%s-%s-%d", sub.ID, desc.Slug, sub.Attempts)
-			// Catch panics inside the child goroutine, record an errored
-			// ProviderReport so provenance is preserved even on a panic, and
-			// re-raise on the worker goroutine after wg.Wait().
-			defer func() {
-				if r := recover(); r != nil {
-					panics[idx] = r
-					if raw, mErr := json.Marshal(adapter.NewErroredProviderReport(desc, runID, nil)); mErr == nil {
-						rawReports[idx] = json.RawMessage(raw)
-					}
-				}
-			}()
-			reqCaps := make([]adapter.Capability, 0, len(desc.Capabilities))
-			for capName := range desc.Capabilities {
-				reqCaps = append(reqCaps, capName)
-			}
-			slices.Sort(reqCaps)
-
-			res, err := p.Evaluate(ctx, adapter.EvaluationRequest{
-				SubmissionID: sub.ID, ProviderRunID: runID,
-				Artifact: artIn, RequestedCapabilities: reqCaps,
-			})
-			if err != nil {
-				if raw, mErr := json.Marshal(adapter.NewErroredProviderReport(desc, runID, err)); mErr == nil {
-					rawReports[idx] = json.RawMessage(raw)
-				}
-				var ae *adapter.AdapterError
-				if errors.As(err, &ae) && ae.Retryable {
-					errs[idx] = fmt.Errorf("%w: %w", ErrRetryable, err)
-					return
-				}
-				errs[idx] = err
-				return
-			}
-			// An adapter that returns neither a result nor an error did not
-			// scan anything. Count it as failed, so it can never look like
-			// the one adapter that succeeded.
-			if res == nil {
-				errs[idx] = errors.New("adapter returned no result")
-				return
-			}
-			if raw, mErr := json.Marshal(res.Report); mErr == nil {
-				rawReports[idx] = json.RawMessage(raw)
-			} else {
-				errs[idx] = mErr
-				// Store an errored report as well. Without it this adapter
-				// would be missing from a submission that still completes.
-				if errRaw, eErr := json.Marshal(adapter.NewErroredProviderReport(desc, runID, mErr)); eErr == nil {
-					rawReports[idx] = json.RawMessage(errRaw)
-				}
-			}
-		}(i, prov)
-	}
-	wg.Wait()
-
-	// Always attach all completed and errored ProviderReports to sub.Reports
-	// before re-panicking or returning an error so provenance is preserved on
-	// every failure and retry path (#98).
-	sub.Reports = slices.DeleteFunc(rawReports, func(r json.RawMessage) bool { return len(r) == 0 })
-	for _, p := range panics {
-		if p != nil {
-			panic(p)
-		}
-	}
-	// Log every adapter failure here. A permanent failure of one adapter
-	// does not fail the submission when another adapter answered (see
-	// selectAdapterError in adapter_errors.go), so this log line and the
-	// errored report are the only places where it shows up.
-	for i, err := range errs {
-		if err != nil {
-			slog.Warn("provider adapter failed", "id", sub.ID, "attempt", sub.Attempts, "provider", matched[i].Descriptor().Slug, "error", err)
-		}
-	}
-	return selectAdapterError(errs)
+	return matched
 }
 
-// prepareAdapterArtifact attaches OpenContent when ContentMeta is present and
-// returns the artifact alongside its canonical adapter.ArtifactInputType.
-func (o *Orchestrator) prepareAdapterArtifact(sub *api.Submission) (adapter.ArtifactInput, adapter.ArtifactInputType) {
-	art := sub.Artifact
-	if art.ContentMeta != nil {
-		if o.blobs != nil {
-			id := sub.ID
-			art.OpenContent = func() (io.ReadCloser, error) { return o.OpenContent(id) }
+// recordUnsupportedInput handles an artifact that no registered adapter
+// supports. It stores one errored report per registered adapter, so the
+// submission says why nothing scanned it, and returns the error that fails
+// the submission closed (#97, #98).
+func (o *Orchestrator) recordUnsupportedInput(sub *api.Submission, artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType) error {
+	unsupportedInput := fmt.Sprintf("%s artifacts", inputType)
+	if inputType == adapter.InputTypePURL {
+		if purlType, pErr := api.PurlType(artIn.PURL); pErr == nil && purlType != "" {
+			unsupportedInput = fmt.Sprintf("PURL ecosystem %q", purlType)
 		}
+	}
+	unmatchedErr := &adapter.AdapterError{Code: adapter.ErrUnsupportedInput, Message: "adapter does not support " + unsupportedInput}
+	sub.Reports = make([]json.RawMessage, 0, len(o.adapters))
+	for _, prov := range o.adapters {
+		desc := prov.Descriptor()
+		if raw := erroredReport(desc, providerRunID(sub.ID, desc, sub.Attempts), unmatchedErr); raw != nil {
+			sub.Reports = append(sub.Reports, raw)
+		}
+	}
+	return fmt.Errorf("no configured provider adapter supports %s", unsupportedInput)
+}
+
+// prepareAdapterArtifact returns the artifact for the adapters, with
+// OpenContent attached when it has content, alongside its canonical
+// adapter.ArtifactInputType.
+func (o *Orchestrator) prepareAdapterArtifact(sub *api.Submission) (adapter.ArtifactInput, adapter.ArtifactInputType) {
+	art := o.artifactWithOpenContent(*sub)
+	switch {
+	case art.ContentMeta != nil:
 		return art, adapter.InputTypeContent
-	}
-	if art.Digest != nil {
+	case art.Digest != nil:
 		return art, adapter.InputTypeDigest
+	default:
+		return art, adapter.InputTypePURL
 	}
-	return art, adapter.InputTypePURL
 }

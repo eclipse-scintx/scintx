@@ -106,13 +106,11 @@ func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
 	log.Warn("attempt failed with a retryable error; retrying after backoff", "retryIn", delay.String(), "error", cause)
 	ctx, cancel := finalWriteContext()
 	defer cancel()
-	// Persist any provider provenance reports captured during this attempt so
-	// they remain visible during backoff or if maxAttempts is later exhausted.
-	if len(sub.Reports) > 0 {
-		if err := o.store.PutSubmission(ctx, sub); err != nil && !errors.Is(err, ErrStaleAttempt) {
-			log.Warn("saving provenance reports before retry failed", "error", err)
-		}
-	}
+	// Uncommitted reports from a failed attempt are not written to the
+	// "running" row during retry backoff: if a subsequent attempt's lease
+	// expires at maxAttempts, ClaimNextSubmission marks that row "failed",
+	// and a "failed" submission must never retain a "completed" provider
+	// report from an earlier partial attempt.
 	if err := o.store.DelayRetry(ctx, sub.ID, sub.Attempts, time.Now(), delay); err != nil {
 		log.Error("scheduling the retry failed; it will run when the current lease expires", "error", err)
 	}
@@ -134,6 +132,9 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	sub.Interruptions++
+	// Clear any reports produced before shutdown canceled the attempt so a
+	// "running" submission never exposes aborted attempt reports.
+	sub.Reports = nil
 	if err := o.store.PutSubmission(ctx, sub); err != nil {
 		if errors.Is(err, ErrStaleAttempt) {
 			return // A newer attempt owns the submission. Leave it alone.

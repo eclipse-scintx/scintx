@@ -161,9 +161,12 @@ func TestPostgresClaimQueryUsesQueueIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The two arguments are seconds to add to the database clock: the new
-	// lease, then "now" (see leaseArg).
-	rows, err := conn.QueryContext(ctx, "EXPLAIN "+findClaimablePostgres, 60.0, 0.0)
+	// Both arguments are seconds to add to the database clock (see leaseArg).
+	const (
+		nowSeconds      = 0.0
+		newLeaseSeconds = 60.0
+	)
+	rows, err := conn.QueryContext(ctx, "EXPLAIN "+findClaimablePostgres, newLeaseSeconds, nowSeconds)
 	if err != nil {
 		t.Fatal(err)
 	}

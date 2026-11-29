@@ -36,8 +36,6 @@ func (s *MemoryStore) updateLease(id string, attempt int, action string, next fu
 // It never moves the lease back. A renewal that arrives late, after a newer
 // one, must not shorten the lease (see the Store interface).
 func (s *MemoryStore) RenewLease(_ context.Context, id string, attempt int, now time.Time, leaseDuration time.Duration) error {
-	// Keep the monotonic clock. now.UTC() would drop it, and the lease would
-	// follow the wall clock while the heartbeat follows the stopwatch.
 	renewed := now.Add(leaseDuration)
 	return s.updateLease(id, attempt, "renew", func(current time.Time) time.Time {
 		if current.After(renewed) {
