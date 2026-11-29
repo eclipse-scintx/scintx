@@ -146,4 +146,10 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %s", fg.Reports)
 		}
 	})
+
+	t.Run("a malformed PURL does not match ecosystem-scoped adapters", func(t *testing.T) {
+		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL); len(matched) != 0 {
+			t.Fatalf("expected no adapters to match a malformed PURL, got %d", len(matched))
+		}
+	})
 }

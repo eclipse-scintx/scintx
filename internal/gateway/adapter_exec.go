@@ -112,7 +112,7 @@ func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adap
 			continue
 		}
 		if inputType == adapter.InputTypePURL && len(desc.SupportedInputs.Ecosystems) > 0 {
-			if purlType, pErr := api.PurlType(artIn.PURL); pErr == nil && !slices.Contains(desc.SupportedInputs.Ecosystems, adapter.Ecosystem(purlType)) {
+			if purlType, pErr := api.PurlType(artIn.PURL); pErr != nil || !slices.Contains(desc.SupportedInputs.Ecosystems, adapter.Ecosystem(purlType)) {
 				continue
 			}
 		}
