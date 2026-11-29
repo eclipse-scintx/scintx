@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Package URLs are parsed and canonicalized exactly as the specification
+  (ECMA-427 and the registered type definitions) says. The official
+  `package-url/purl-spec` test vectors now run in the test suite. Earlier
+  builds differed in several places. What a client can see:
+  - `:` is no longer percent-encoded (`1:2.4.47-2`, not `1%3A2.4.47-2`).
+  - npm names keep their letter case. `vscode-extension` publisher, name, and
+    version are lowercased. PyPI names fold `.` into `-` (`zope-interface`).
+  - A space written as `%20`, an empty qualifier value, a subpath with
+    leading or trailing `/`, and an `@` inside a name are accepted.
+  - Type rules are enforced at submission: a required or prohibited
+    namespace, a required qualifier (`julia`, `swid`), and `+` in a type
+    now answer `422`.
+- `artifact.submittedPurl` in submission responses. It holds the PURL as the
+  client wrote it, and is only present when the canonical `artifact.purl` is
+  a different string. A create request that sends it is rejected.
+- The OSV adapter refuses a PURL with a qualifier that OSV.dev ignores, such
+  as a `repository_url` for a private registry. Before, it returned the
+  findings of the public package with the same name. It also rewrites
+  `?distro=debian-<n>` to the form OSV.dev understands.
 - Submission status `partial`. A submission ends as `partial` when at least
   one provider adapter produced a report and at least one failed. The good
   reports are kept, and the failed adapter's report is marked `errored`.

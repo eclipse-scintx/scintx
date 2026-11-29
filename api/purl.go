@@ -10,50 +10,42 @@ import (
 	"strings"
 )
 
+// This file parses a Package URL (PURL) as the specification defines it:
+// ECMA-427 clause 5 (package-url/purl-spec, docs/specification/standard) and
+// the registered type definitions (see purl_types.go).
+//
+// The parser used to differ from the specification on purpose in three
+// places (golang, vscode-extension, pypi), and by accident in several more
+// (":" was percent-encoded, a subpath with a leading "/" was refused, an
+// encoded space was refused, type rules were missing). All of that is gone.
+// The canonical form is now exactly the one the specification gives.
+// TestPurlSpecOfficialVectors runs the official test vectors to prove it.
+//
+// A provider that needs something else, such as the exact letter case a
+// client typed, gets it in its own conformance layer (adapter/<provider>/
+// conformance.go). See SubmittedNamespace below.
+
 // MaxPurlLength caps the total byte length of a submitted Package URL.
+// This is a gateway input limit. The specification sets no length limit.
 const MaxPurlLength = 2048
 
-// namespaceLowerTypes and nameLowerTypes list the ecosystems whose PURL
-// specification mandates lowercasing the namespace and/or package name (#96).
-// github is listed so pkg:github/Org/Repo and pkg:github/org/repo match.
-//
-// Three types deliberately differ from the PURL type definitions. They were
-// checked against package-url/purl-spec (types/*-definition.json):
-//
-//   - golang: the spec text says to lowercase the namespace and name. We keep
-//     the case. Go module paths are case sensitive, and lowercasing
-//     "github.com/Masterminds/vcs" would name a different module.
-//   - vscode-extension: the spec says the publisher and name are not case
-//     sensitive. We keep the case. OSV matches these names case-sensitively
-//     and stores some in mixed case, so lowercasing here would make those
-//     advisories unreachable. See adapter/osv/conformance_vscode.go.
-//   - pypi: the spec also folds "." and runs of "-", "_", "." into one "-".
-//     We only replace "_" with "-", so "zope.interface" keeps its dot.
-//
-// Note: this changes the stored canonical form of golang, gem, and pypi PURLs
-// compared with earlier releases, which lowercased golang and gem names.
-var namespaceLowerTypes = map[string]bool{
-	"apk": true, "bitbucket": true, "composer": true, "deb": true,
-	"github": true, "hex": true, "npm": true, "pypi": true, "rpm": true,
-}
-
-var nameLowerTypes = map[string]bool{
-	"apk": true, "bitbucket": true, "composer": true, "deb": true,
-	"github": true, "hex": true, "npm": true, "pub": true, "pypi": true,
-}
-
 var (
-	// Per package-url/purl-spec ("How to parse a purl string"), any leading '/'
-	// characters immediately following the "pkg:" scheme are stripped (#96).
-	purlRe         = regexp.MustCompile(`^pkg:/*([^/#?]+)((?:/[^?#]*)?)(([?#].*)?)$`)
-	purlTypeRe     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9.+-]*$`)
-	qualifierKeyRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]*$`)
-	pypiSepRunRe   = regexp.MustCompile(`[-_]+`)
+	// purlTypeRe is the type rule of clause 5.6.2: ASCII letters, digits,
+	// "." and "-", starting with a letter. "+" used to be allowed here. The
+	// specification does not allow it.
+	purlTypeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9.-]*$`)
+	// qualifierKeyRe is the key rule of clause 5.6.6. It is matched after the
+	// key was lowercased.
+	qualifierKeyRe = regexp.MustCompile(`^[a-z][a-z0-9._-]*$`)
 )
 
 // ParsedPurl holds the validated, canonicalized components of a Package URL
 // per the canonical PURL specification so adapters can inspect components
 // without re-parsing raw PURL strings (#96).
+//
+// Type, Namespace, Name, Version, Qualifiers, and Subpath are in canonical
+// form: normalized by the type rules and percent-encoded. Use the Decoded*
+// methods (purl_norm.go) to read them as plain text.
 type ParsedPurl struct {
 	Type       string
 	Namespace  string
@@ -61,111 +53,79 @@ type ParsedPurl struct {
 	Version    string
 	Qualifiers map[string]string
 	Subpath    string
+
+	// SubmittedNamespace and SubmittedName are the namespace and name as
+	// they were written in the parsed string: percent-decoded, but before
+	// any type rule changed them (for example before lowercasing).
+	//
+	// They are not part of the canonical PURL. They exist for one reason: a
+	// type such as vscode-extension is not case sensitive, so its canonical
+	// form is lowercase, but a provider may still compare names case
+	// sensitively. That provider's conformance layer can then try the
+	// spelling the client sent. Shared code must not use these fields.
+	SubmittedNamespace string
+	SubmittedName      string
 }
 
 // ParsePurl validates and normalizes a Package URL string into its canonical
-// components (#96).
+// components (#96). The steps follow "How to parse a PURL" in the
+// specification, from right (subpath) to left (scheme).
 func ParsePurl(purl string) (*ParsedPurl, error) {
 	if len(purl) == 0 || len(purl) > MaxPurlLength {
 		return nil, fmt.Errorf("invalid purl length: %d", len(purl))
 	}
+	// A raw space or control character is never valid. A space inside a
+	// component must be written as %20 (clause 5.4).
 	if hasControlOrSpace(purl) {
 		return nil, fmt.Errorf("invalid purl: contains whitespace or control characters")
 	}
 
-	m := purlRe.FindStringSubmatch(purl)
-	if m == nil {
-		return nil, fmt.Errorf("invalid purl: %s", purl)
+	rest, rawSubpath := cutLast(purl, '#')
+	rest, rawQualifiers := cutLast(rest, '?')
+
+	// Scheme: the constant "pkg", followed by ":". Any "/" after the colon
+	// is not significant (clause 5.6.1).
+	colon := strings.IndexByte(rest, ':')
+	if colon < 0 || !strings.EqualFold(rest[:colon], "pkg") {
+		return nil, fmt.Errorf("invalid purl: the scheme must be \"pkg:\" in %s", purl)
 	}
-	rawType := m[1]
+	rest = strings.TrimLeft(rest[colon+1:], "/")
+
+	rawType, path, found := strings.Cut(rest, "/")
 	if !purlTypeRe.MatchString(rawType) {
 		return nil, fmt.Errorf("invalid purl type: %q", rawType)
 	}
-	typ := strings.ToLower(rawType)
-	rest := m[2]
-	tail := m[3]
-
-	p := &ParsedPurl{Type: typ, Qualifiers: map[string]string{}}
-	if len(rest) > 0 {
-		body := rest[1:]
-		if lastSlash := strings.LastIndex(body, "/"); lastSlash >= 0 {
-			p.Namespace = body[:lastSlash]
-			p.Name = body[lastSlash+1:]
-		} else {
-			p.Name = body
-		}
+	if !found {
+		return nil, fmt.Errorf("invalid purl: a name is required in %s", purl)
 	}
 
-	if idx := strings.Index(p.Name, "@"); idx >= 0 {
-		p.Version = p.Name[idx+1:]
-		p.Name = p.Name[:idx]
-		// An unencoded "@" inside the version is a second separator. The
-		// encoded form %40 is fine and is decoded below.
-		if p.Version == "" || strings.Contains(p.Version, "@") {
-			return nil, fmt.Errorf("invalid purl version in %s", purl)
-		}
-	}
-	// Decode, reject "." and ".." (including the encoded form %2e%2e), then
-	// re-encode. The raw string checks above cannot see a segment that is
-	// still percent-encoded.
+	c := &purlComponents{typ: strings.ToLower(rawType)}
 	var err error
-	if p.Namespace, err = normalizePurlPath(p.Namespace, "namespace", namespaceLowerTypes[typ]); err != nil {
+	if err = c.parsePath(path); err != nil {
+		return nil, fmt.Errorf("%w in %s", err, purl)
+	}
+	if c.qualifiers, err = parseQualifiers(rawQualifiers); err != nil {
 		return nil, err
 	}
-	if p.Name, err = normalizePurlPath(p.Name, "name", nameLowerTypes[typ]); err != nil {
+	if c.subpath, err = parseSubpath(rawSubpath); err != nil {
 		return nil, err
 	}
-	if typ == "pypi" {
-		// Per the PURL specification for pypi (PEP 503), runs of underscores
-		// and dashes in PyPI package names collapse to a single dash (#96).
-		p.Name = pypiSepRunRe.ReplaceAllString(p.Name, "-")
-	}
-	if p.Name == "" || strings.Contains(p.Name, "/") {
-		return nil, fmt.Errorf("invalid purl package coordinates in %s", purl)
-	}
-	if p.Version, err = normalizePurlToken(p.Version, "version"); err != nil {
-		return nil, err
+	submittedNS, submittedName := strings.Join(c.namespace, "/"), strings.Join(c.name, "/")
+	if err = applyTypeRules(c); err != nil {
+		return nil, fmt.Errorf("%w in %s", err, purl)
 	}
 
-	if len(tail) > 0 && tail[0] == '?' {
-		body := tail[1:]
-		if idx := strings.Index(body, "#"); idx >= 0 {
-			p.Subpath = body[idx+1:]
-			body = body[:idx]
-		}
-		if body == "" {
-			return nil, fmt.Errorf("invalid purl: empty qualifiers")
-		}
-		for _, kv := range strings.Split(body, "&") {
-			eq := strings.Index(kv, "=")
-			if eq <= 0 || eq == len(kv)-1 {
-				return nil, fmt.Errorf("invalid purl qualifier %q", kv)
-			}
-			k := strings.ToLower(kv[:eq])
-			v := kv[eq+1:]
-			if !qualifierKeyRe.MatchString(k) || strings.Contains(v, "=") {
-				return nil, fmt.Errorf("invalid purl qualifier %q", kv)
-			}
-			decoded, err := normalizePurlToken(v, "qualifier")
-			if err != nil {
-				return nil, err
-			}
-			if _, exists := p.Qualifiers[k]; exists {
-				return nil, fmt.Errorf("duplicate purl qualifier %q", k)
-			}
-			p.Qualifiers[k] = decoded
-		}
-	} else if len(tail) > 0 && tail[0] == '#' {
-		p.Subpath = tail[1:]
-		if p.Subpath == "" {
-			return nil, fmt.Errorf("invalid purl: empty subpath")
-		}
-	}
-
-	if p.Subpath, err = normalizePurlPath(p.Subpath, "subpath", false); err != nil {
-		return nil, err
-	}
+	p := c.encode()
+	p.SubmittedNamespace, p.SubmittedName = submittedNS, submittedName
 	return p, nil
+}
+
+// cutLast splits s at the last sep. Without sep it returns s and "".
+func cutLast(s string, sep byte) (before, after string) {
+	if i := strings.LastIndexByte(s, sep); i >= 0 {
+		return s[:i], s[i+1:]
+	}
+	return s, ""
 }
 
 // CanonicalPurl validates and normalizes a Package URL string.

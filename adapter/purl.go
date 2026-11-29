@@ -71,6 +71,28 @@ func (c CanonicalPURL) Namespace() string { return c.Parsed.DecodedNamespace() }
 // Name returns the percent-decoded PURL package name.
 func (c CanonicalPURL) Name() string { return c.Parsed.DecodedName() }
 
+// SubmittedFullName returns "<namespace>/<name>" in the spelling of the string
+// that was parsed, before type rules such as lowercasing were applied.
+//
+// Only a provider conformance layer may use it, and only to work around a
+// provider that compares names case sensitively where the PURL type is not
+// case sensitive (OSV-2). Parse SubmittedPURLOf(artifact) to get the
+// client's spelling here.
+func (c CanonicalPURL) SubmittedFullName() (namespace, name string) {
+	return c.Parsed.SubmittedNamespace, c.Parsed.SubmittedName
+}
+
+// SubmittedPURLOf returns the purl of a as the client wrote it. That is
+// a.SubmittedPURL when the gateway kept one, and a.PURL otherwise (the client
+// already wrote the canonical form). Parsing either gives the same canonical
+// PURL. Only the Submitted* fields differ.
+func SubmittedPURLOf(a ArtifactInput) string {
+	if a.SubmittedPURL != "" {
+		return a.SubmittedPURL
+	}
+	return a.PURL
+}
+
 // FullName returns "<namespace>/<name>" when a namespace is present, or "<name>".
 func (c CanonicalPURL) FullName() string {
 	ns := c.Namespace()

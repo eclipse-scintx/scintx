@@ -45,13 +45,23 @@ func buildVSCodeFallbacks(cp adapter.CanonicalPURL) []QueryRequest {
 	if err != nil {
 		return nil
 	}
-	extName := pub + "." + name
+	// The canonical publisher and name are lowercase, because the PURL type
+	// is not case sensitive. OSV matches case sensitively, and its records
+	// use both lowercase and mixed case (OSV-2). So two spellings are tried:
+	// first the one the client wrote, then the canonical lowercase one.
+	//
+	// The canonical form used to keep the client's case. That was a
+	// deviation from the specification. The client's spelling now comes
+	// from the Submitted* fields instead.
+	lower := pub + "." + name
 	ver := cp.Version()
-	out := []QueryRequest{{Package: &PackageQuery{Ecosystem: eco, Name: extName}, Version: ver}}
-	if lower := strings.ToLower(extName); lower != extName {
-		out = append(out, QueryRequest{Package: &PackageQuery{Ecosystem: eco, Name: lower}, Version: ver})
+	var out []QueryRequest
+	if subPub, subName := cp.SubmittedFullName(); subPub != "" && subName != "" {
+		if submitted := subPub + "." + subName; submitted != lower {
+			out = append(out, QueryRequest{Package: &PackageQuery{Ecosystem: eco, Name: submitted}, Version: ver})
+		}
 	}
-	return out
+	return append(out, QueryRequest{Package: &PackageQuery{Ecosystem: eco, Name: lower}, Version: ver})
 }
 
 // validateVSCodeRepository verifies that a pkg:vscode-extension PURL targets

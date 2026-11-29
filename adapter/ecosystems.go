@@ -93,12 +93,11 @@ func ParseVersionedPURL(
 			Message: providerSlug + " adapter requires a versioned package PURL",
 		}
 	}
-	if requiresPURLNamespace(eco) && parsed.Namespace == "" {
-		return CanonicalPURL{}, &AdapterError{
-			Code:    ErrUnsupportedInput,
-			Message: fmt.Sprintf("%s adapter requires a PURL namespace for ecosystem %q", providerSlug, parsed.Type),
-		}
-	}
+	// The namespace rules of the registered PURL types (required for maven,
+	// prohibited for pypi, and so on) are enforced by api.ParsePurl above,
+	// from the table in api/purl_types.go. The copy of those rules that was
+	// here is gone, so there is one source of truth. Only types that are not
+	// registered PURL types still need a rule here.
 	if forbidsPURLNamespace(eco) && parsed.Namespace != "" {
 		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
@@ -129,26 +128,14 @@ func ValidateVersionedPURL(
 	return cp.String, cp.Parsed.Version, nil
 }
 
-// requiresPURLNamespace reports whether the canonical PURL specification
-// requires a namespace segment for eco (#96).
-func requiresPURLNamespace(eco Ecosystem) bool {
-	switch eco {
-	case EcosystemMaven, EcosystemComposer, EcosystemDeb, EcosystemAPK,
-		EcosystemRPM, EcosystemSwift, EcosystemVSCodeExtension:
-		return true
-	default:
-		return false
-	}
-}
-
-// forbidsPURLNamespace reports whether the canonical PURL specification
-// prohibits a namespace segment for eco (#96).
+// forbidsPURLNamespace reports whether a namespace segment is not allowed for
+// eco (#96).
+//
+// It now only covers "bioconductor". That is a SCINTX ecosystem name (#71),
+// not a registered PURL type, so the specification has no rule for it. Every
+// registered type (pypi, cargo, gem, nuget, cran, hackage, pub, ...) is
+// checked by api.ParsePurl. requiresPURLNamespace was removed for the same
+// reason: all of its types are registered.
 func forbidsPURLNamespace(eco Ecosystem) bool {
-	switch eco {
-	case EcosystemPyPI, EcosystemCargo, EcosystemGem, EcosystemNuGet,
-		EcosystemCRAN, EcosystemBioconductor, EcosystemHackage, EcosystemPub:
-		return true
-	default:
-		return false
-	}
+	return eco == EcosystemBioconductor
 }

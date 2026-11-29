@@ -5,7 +5,6 @@
 package ossindex
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
@@ -49,33 +48,12 @@ func adaptPURL(cp adapter.CanonicalPURL) (string, error) {
 
 // checkOSSIndexQualifiers inspects the decoded qualifiers of cp using the
 // shared canonical qualifier and registry helpers in package adapter (#96).
+//
+// The loop that was here moved to adapter.CheckQualifiers, because the OSV
+// adapter needs the same rule. OSS Index honours no qualifier at all, so no
+// "honoured" function is passed.
 func checkOSSIndexQualifiers(cp adapter.CanonicalPURL) error {
-	eco := cp.Ecosystem()
-	for key, value := range cp.DecodedQualifiers() {
-		switch {
-		case adapter.IsArtifactSelectionQualifier(key):
-			continue
-		case key == adapter.PURLQualifierRepositoryURL && adapter.IsDefaultRegistryURL(eco, value):
-			continue
-		case key == adapter.PURLQualifierRepositoryURL:
-			return &adapter.AdapterError{
-				Code: ErrUnsupportedInputCode,
-				Message: fmt.Sprintf(
-					"ossindex adapter cannot evaluate %s packages from registry %q: OSS Index only covers the default registry",
-					eco, value,
-				),
-			}
-		default:
-			return &adapter.AdapterError{
-				Code: ErrUnsupportedInputCode,
-				Message: fmt.Sprintf(
-					"ossindex adapter cannot evaluate a PURL with the %q qualifier: it may identify a different package or version",
-					key,
-				),
-			}
-		}
-	}
-	return nil
+	return adapter.CheckQualifiers(AdapterSlug, cp, nil)
 }
 
 // ErrUnsupportedInputCode aliases adapter.ErrUnsupportedInput for concise error construction.

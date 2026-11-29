@@ -5,6 +5,8 @@ Eclipse SCINTX follows a strict architectural principle for specification confor
 1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
 2. **Adapter conformance logic is explicitly delineated.** Upstream providers frequently deviate from industry specifications in the inputs they accept or the responses they return. Rather than mixing provider quirks into shared packages or scattering workarounds across HTTP client code, each adapter isolates provider-specific logic in a dedicated conformance layer (`adapter/<provider>/conformance.go` and response normalizers) whose sole job is to **conform the adapter to the shared specification**.
 
+**What this document covers.** Only the Package URL rules have numbered entries here (`OSV-1`, `OSSI-1`, and so on). The CVSS and severity mapping follows the same split in the code, and its tests are listed in the table below, but it has no numbered entries yet. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
+
 We structure the codebase and this document this way so it is immediately clear where each provider deviates from the canonical specification. Isolating every deviation in one place—with a stable ID, a live reproducer, and a suggested upstream fix—helps providers identify where they are non-conformant and encourages them to support the canonical specification natively. As a provider adopts the specification natively, the corresponding rule in `conformance.go` can simply be removed without touching the shared specification logic.
 
 ```mermaid
@@ -21,14 +23,38 @@ flowchart TD
 
 | Specification | Shared Specification Logic (`api/`, `adapter/`) | Adapter Conformance Logic (`adapter/<provider>/`) |
 | :--- | :--- | :--- |
-| **Package URL (`purl-spec`)** | `api/purl.go`, `api/purl_norm.go`, `adapter/purl.go`, `adapter/ecosystems.go` (validated by `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go`) |
+| **Package URL (`purl-spec`, ECMA-427)** | `api/purl.go`, `api/purl_parse.go`, `api/purl_norm.go`, `api/purl_types.go`, `api/purl_type_rules.go`, `api/purl_build.go`, `adapter/purl.go`, `adapter/purl_qualifiers.go`, `adapter/ecosystems.go` (validated by the official test vectors in `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/osv/conformance_qualifiers.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go` and `conformance_qualifiers_test.go`) |
 | **CVSS v3.0 / v3.1 / v4.0 & Severity** | `adapter/severity.go`, `adapter/cvss_v4.go`, `adapter/cvss_v4_table.go` (validated by `adapter/cvss_v4_test.go`) | `adapter/osv/severity.go`, `adapter/ossindex/normalize.go` (maps provider-specific fields, vector-only entries, and multi-package advisories to the shared scale) |
-| **Advisory & Report Provenance** | `adapter/report.go`, `adapter/types.go`, `adapter/CoordinateMatchesArtifact` | `adapter/osv/normalize.go`, `adapter/ossindex/normalize.go`, `adapter/ossindex/client.go` (filters withdrawn advisories, verifies coordinate alignment, and preserves provenance) |
+| **Advisory & Report Provenance** | `adapter/report.go`, `adapter.MatchesPackageCoordinate` in `adapter/purl.go` | `adapter/osv/normalize.go`, `adapter/ossindex/normalize.go`, `adapter/ossindex/client.go` (filters withdrawn advisories, verifies coordinate alignment, and preserves provenance) |
 
 Two rules hold across every conformance boundary:
 
 - **SCINTX never guesses.** When an adapter cannot conform a provider's input or output to the specification safely, it fails closed. That adapter's report is marked `errored` with the reason. The submission ends as `partial` if another provider answered, and as `failed` if none did.
 - **Every adaptation is recorded.** Each report's `responseMetadata` records the exact query or coordinate adaptation sent to the provider.
+
+---
+
+## Package URL (`purl-spec`) Conformance of SCINTX
+
+SCINTX parses and canonicalizes a PURL exactly as the specification says ([ECMA-427](https://github.com/package-url/purl-spec), clause 5, and the type definitions in `types/*-definition.json`). It has no deviations.
+
+**How this is proven.** `api/purl_spec_conformance_test.go` runs the official test vectors of `package-url/purl-spec`: the parse, validate, and build vectors for the core specification and for every registered type (592 in total). The vectors are stored unchanged in `api/testdata/purl-spec/` (see the `README.md` there for the source commit). The per-type rules are a table in `api/purl_types.go`, copied from the machine-readable fields of the type definitions.
+
+**Five official vectors are wrong and are not checked.** Each one contradicts the specification text, its own type definition, or another official vector for the same input. They are listed, with the reason, in `upstreamVectorErrors` in the test file:
+
+| Vector | Why it cannot pass |
+|---|---|
+| `gem` and `rpm` parse vectors with an uppercase qualifier key (`?Platform=java`, `?Arch=i386`) | They expect an error. The validate vector for the same input expects the key to be lowercased, and so does clause 5.6.6. SCINTX lowercases the key. |
+| `git` validate vector `pkg:git/github/Package-url/purl-Spec@...` | It expects lowercase. `git-definition.json` marks namespace and name as case sensitive. SCINTX keeps the case. |
+| `pypi` parse and build vectors for `My.PyPI_.--._Package` | A data entry mistake: a message text was put in the `subpath` field. The validate vector for the same input is correct and passes. |
+
+**The letter case a client typed is kept, but outside the canonical form.** Some types are not case sensitive, so their canonical form is lowercase (for example `vscode-extension`). A provider may still compare names case sensitively. For that case the gateway keeps the PURL as the client wrote it in `artifact.submittedPurl`, next to the canonical `artifact.purl`. It is only set when the two differ. Only a provider's conformance layer reads it (see OSV-2).
+
+**Gateway input limits.** These are the only places where SCINTX refuses a PURL that the specification would allow. They are safety limits of the service, not a different reading of the specification:
+
+- A PURL longer than 2048 bytes is refused. The specification sets no length limit.
+- A control character (tab, newline, NUL, and so on) is refused, also when it is percent-encoded. It would let a client put line breaks into logs and reports.
+- A namespace or name segment that is `.` or `..` is refused, also as `%2e%2e`. The specification forbids these only in the subpath. Adapters put the namespace and name into provider URL paths.
 
 ---
 
@@ -44,14 +70,15 @@ Each entry below has a stable ID (`OSV-1`, `OSSI-1`, and so on). The conformance
 | It only covers one registry, but a qualifier names another registry, release, or variant. | The adapter refuses the PURL. Removing that qualifier would make the provider answer for a different package. |
 | It needs a qualifier to tell packages apart, such as the release of a Linux distribution. | The adapter refuses a PURL without it, and the error says why. |
 | It does not know a PURL type, or uses its own name for the ecosystem. | The adapter maps the PURL to the provider's own ecosystem and package name, and queries by those. |
-| It compares names in a different letter case than the specification says. | SCINTX keeps the case as submitted. The adapter also tries the other spelling where needed. |
-| It compares the version as plain text. A prefix or percent-encoding changes the match. | SCINTX sends the version as submitted and decodes percent-encoding. Send the version as the registry lists it. |
+| It ignores a qualifier and answers anyway, for the public package of the same name. | The adapter refuses the PURL, unless the qualifier only picks a file or build, or names the default registry. This rule is shared by all adapters (`adapter.CheckQualifiers`). |
+| It compares names in a different letter case than the specification says. | The canonical PURL follows the specification. The adapter also tries the spelling the client submitted where the provider needs it. |
+| It compares the version as plain text. A prefix or suffix changes the match. | SCINTX sends the version as submitted, in canonical percent-encoding. A name-based query, which is not a PURL, gets the plain decoded text. Send the version as the registry lists it. |
 
 ## Contents
 
 - [1. OSV.dev](#1-osvdev)
 - [2. Sonatype OSS Index](#2-sonatype-oss-index)
-- [3. SCINTX deviations from the PURL specification](#3-scintx-deviations-from-the-purl-specification)
+- [3. Known limits](#3-known-limits)
 
 ---
 
@@ -66,6 +93,8 @@ Endpoint: `POST /v1/query` on `https://api.osv.dev`. Adapter: `adapter/osv`.
 | **OSV-3** | `pkg:golang` | The PURL lookup lowercases the module path, but the stored records keep the original case. |
 | **OSV-4** | `pkg:apk/alpine` with `?distro=` | The `distro` qualifier is not used. The release is stored only in `package.ecosystem`. |
 | **OSV-5** | Percent-encoded names | Name queries take the plain name, not the percent-encoded form used inside a PURL. |
+| **OSV-6** | Qualifiers such as `repository_url` | Qualifiers OSV does not know are ignored without notice. A PURL for a private registry gets the findings of the public package. |
+| **OSV-7** | `pkg:deb/debian` with `?distro=debian-<n>` | Only a codename (`bullseye`) or a bare number (`11`) is understood. `debian-11` matches nothing. |
 
 ### OSV-1: `pkg:vscode-extension` has no `package.purl`
 
@@ -77,7 +106,7 @@ Endpoint: `POST /v1/query` on `https://api.osv.dev`. Adapter: `adapter/osv`.
 
 - **What the specification says.** The publisher and the name are not case sensitive.
 - **What OSV does.** It compares `package.name` exactly. It stores some names in mixed case (`CodeInKlingon.git-worktree-menu`) and others in lowercase (`ms-python.python`).
-- **What SCINTX does** (`api/purl.go`, `adapter/osv/conformance_vscode.go`). It keeps the case the caller sent, queries that exact name first, and then queries the lowercase name.
+- **What SCINTX does** (`adapter/osv/conformance_vscode.go`). The canonical PURL is lowercase, as the specification says. The adapter reads the spelling the client submitted (`artifact.submittedPurl`), queries that exact name first, and then queries the lowercase name. An earlier version kept the client's case in the canonical PURL itself. That was a deviation from the specification and is gone.
 - **Limit.** If the caller sends a lowercase PURL for an extension that OSV stores in mixed case, no query can match that record. The original case cannot be recovered from the PURL. Callers should send the publisher and name exactly as the registry shows them.
 
 Reproducer against `api.osv.dev` (covers OSV-1 and OSV-2):
@@ -103,9 +132,9 @@ Suggested fix for OSV.dev:
 
 ### OSV-3: `pkg:golang` lookup lowercases the module path
 
-- **What the specification says.** `types/golang-definition.json` marks the namespace and name as case sensitive, and also notes that they shall be lowercased. Go module paths themselves are case sensitive.
+- **What the specification says.** `types/golang-definition.json` marks the namespace and name as case sensitive (`case_sensitive: true`). SCINTX applies that machine-readable field, as it does for every other type. A free-text note in the same file still says they "shall be lowercased". No official test vector asks for lowercasing. Go module paths themselves are case sensitive.
 - **What OSV does.** The PURL lookup lowercases the module path. The stored `Go` records keep the original case (`github.com/Masterminds/vcs`). A PURL query for a module with uppercase letters therefore matches no record. The stored versions also have no leading `v`.
-- **What SCINTX does** (`api/purl.go`, `adapter/osv/conformance.go`). It keeps the case of Go module paths. When the PURL query finds nothing and the path has uppercase letters, it queries `ecosystem: "Go"` with the exact path and the version without its leading `v`.
+- **What SCINTX does** (`api/purl_types.go`, `adapter/osv/conformance.go`). It keeps the case of Go module paths, as the type definition says. When the PURL query finds nothing and the path has uppercase letters, it queries `ecosystem: "Go"` with the exact path and the version without its leading `v`.
 - **Limit.** A Go PURL that the caller already lowercased cannot match a mixed-case record.
 
 Reproducer against `api.osv.dev`:
@@ -123,7 +152,7 @@ curl -s https://api.osv.dev/v1/query \
 Suggested fixes:
 
 1. **OSV.dev:** Do not lowercase `pkg:golang` module paths in the PURL lookup, or index `package.purl` without regard to case next to the case-sensitive `Go` module path.
-2. **`package-url/purl-spec`:** Remove the note that Go namespaces and names shall be lowercased. Go module paths are case sensitive in the Go toolchain. `go.mod` and `proxy.golang.org` escape uppercase letters with `!` instead of folding case.
+2. **`package-url/purl-spec`:** Remove the note that contradicts `case_sensitive: true`, namely that Go namespaces and names shall be lowercased. Go module paths are case sensitive in the Go toolchain. `go.mod` and `proxy.golang.org` escape uppercase letters with `!` instead of folding case.
 
 ### OSV-4: `pkg:apk/alpine` does not use the `distro` qualifier
 
@@ -151,6 +180,36 @@ Suggested fix for OSV.dev: Map the `distro` qualifier on `pkg:apk/alpine` PURL q
 - **What OSV does.** `package.name` in an ecosystem and name query is a plain string. It must be `libstdc++6`. This is not a PURL field, so it is a difference in form to handle, not a break of the specification. It matters because OSV-1, OSV-3, and OSV-4 all force SCINTX onto name queries.
 - **What SCINTX does** (`adapter/osv/conformance.go`). It percent-decodes the name and the version before it sends an ecosystem and name query.
 
+### OSV-6: unknown qualifiers are ignored without notice
+
+- **What the specification says.** Qualifiers are part of what a PURL identifies. `repository_url` names a registry other than the default one.
+- **What OSV does.** It drops qualifiers it does not know and answers for the rest of the PURL. `pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example` returns the advisories of the public `lodash`. A private package with the same name is a different package.
+- **What SCINTX does** (`adapter/purl_qualifiers.go`, `adapter/osv/conformance_qualifiers.go`). The shared `adapter.CheckQualifiers` rule lets three kinds of qualifier through: one that only picks a file or build of the same release (`type`, `classifier`, `arch`, ...), a `repository_url` that names the default registry of the type, and one the provider really uses (for OSV: `distro` and `epoch` on `deb`, `apk`, and `rpm`, and `repository_url` on `vscode-extension`, see OSV-1). Any other qualifier is refused with `unsupported_artifact_input`. The OSS Index adapter uses the same rule (OSSI-1).
+
+```bash
+# Returns the advisories of the public lodash package, although the PURL names another registry.
+curl -s https://api.osv.dev/v1/query \
+  -d '{"package":{"purl":"pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example"}}'
+```
+
+Suggested fix for OSV.dev: Return no match, or an error, when a PURL carries a `repository_url` that OSV does not index.
+
+### OSV-7: `distro=debian-<n>` matches nothing
+
+- **What the specification says.** `deb-definition.json` leaves the `distro` value open. Many tools write `distro=debian-11`.
+- **What OSV does.** Checked on 2026-11-28 with `pkg:deb/debian/curl@7.74.0-1.3`: `?distro=bullseye` and `?distro=11` return 8 advisories. `?distro=debian-11` returns none, so a vulnerable package looks clean.
+- **What SCINTX does** (`adapter/osv/conformance_qualifiers.go`). It rewrites `debian-<n>` to `<n>` in the PURL it sends. Every other value is sent unchanged. The PURL that was sent is recorded as `queryPurl` in the report's `responseMetadata`.
+
+```bash
+# 1. Bare release number: returns 8 advisories.
+curl -s https://api.osv.dev/v1/query -d '{"package":{"purl":"pkg:deb/debian/curl@7.74.0-1.3?distro=11"}}'
+
+# 2. Same release as "debian-11": no record matches.
+curl -s https://api.osv.dev/v1/query -d '{"package":{"purl":"pkg:deb/debian/curl@7.74.0-1.3?distro=debian-11"}}'
+```
+
+Suggested fix for OSV.dev: Accept `debian-<n>` as a name for the release, or answer with an error for a `distro` value it does not know.
+
 ---
 
 ## 2. Sonatype OSS Index
@@ -169,7 +228,7 @@ The entries below were checked against the live Sonatype Guide API on 2026-11-28
 
 - **What the specification says.** Qualifiers and the subpath are optional parts of a PURL. A service that accepts PURLs should accept them. Some qualifiers only add detail (`type=jar`). Others help identify the package: `repository_url` names a non-default registry (see OSV-1), and `distro` names a release (see OSV-4).
 - **What OSS Index does.** A coordinate that carries any qualifier or a subpath matches nothing. `pkg:maven/org.apache.commons/commons-text@1.9` returns CVE-2022-42889. The same coordinate with `?type=jar`, with `?repository_url=https://repo.maven.apache.org/maven2`, or with `#sub` returns no vulnerabilities.
-- **What SCINTX does** (`adapter/ossindex/conformance.go`, `adapter/ossindex/evaluate.go`). It looks at each qualifier before it removes any:
+- **What SCINTX does** (`adapter/purl_qualifiers.go`, `adapter/ossindex/conformance.go`). It looks at each qualifier before it removes any. The rule is the shared `adapter.CheckQualifiers` (see OSV-6). OSS Index uses no qualifier at all, so:
   - A qualifier that only picks a file or build of the same release is removed. Examples are `type`, `classifier`, `arch`, `platform`, and `file_name`.
   - `repository_url` is removed only when it names the default registry of the PURL type, which OSS Index covers. Examples are `registry.npmjs.org` for npm and `pypi.org` for PyPI.
   - Any other qualifier is refused with `unsupported_artifact_input`. That includes a `repository_url` for another registry, `epoch`, `channel`, and unknown qualifiers. Removing one of those would make OSS Index answer for a different package.
@@ -196,7 +255,7 @@ curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
 - **What OSS Index does.** It compares a Composer version exactly. Some packages are listed with a leading `v` and some without, and only the listed form matches:
   - `pkg:composer/laravel/framework@v8.0.0` returns 10 advisories. `@8.0.0` returns none.
   - `pkg:composer/guzzlehttp/guzzle@7.4.0` returns 9 advisories. `@v7.4.0` returns none.
-- **What SCINTX does** (`adapter/ossindex/evaluate.go`). It sends the version exactly as submitted. An earlier version of the adapter removed the leading `v`, which made `laravel/framework@v8.0.0` look clean.
+- **What SCINTX does** (`adapter/ossindex/conformance.go`, `formatOSSIndexCoordinate`). It sends the version exactly as submitted. An earlier version of the adapter removed the leading `v`, which made `laravel/framework@v8.0.0` look clean.
 - **Limit.** The caller must send the version as Packagist lists it. `composer.lock` records that form.
 - **Go is not affected.** For `pkg:golang` the API accepts a version with or without `v`. `golang.org/x/text@v0.3.7` and `@0.3.7` return the same advisories.
 
@@ -242,10 +301,13 @@ Suggested fixes for Sonatype OSS Index:
 
 ---
 
-## 3. SCINTX deviations from the PURL specification
+## 3. Known limits
 
-SCINTX itself differs from `package-url/purl-spec` in three places. All three are in `api.CanonicalPurl` (`api/purl.go`). Each one exists so that a provider can still match the package.
+This section used to list three places where SCINTX itself differed from the specification (`golang`, `vscode-extension`, `pypi`). Those are gone: see "Package URL Conformance of SCINTX" above.
 
-1. **`golang`.** `golang-definition.json` notes that the namespace and name shall be lowercased. SCINTX keeps the case, because Go module paths are case sensitive in Go and in OSV's stored records. See OSV-3. OSS Index lowercases Go paths itself, so keeping the case does no harm there.
-2. **`vscode-extension`.** `vscode-extension-definition.json` says the publisher and name are not case sensitive. SCINTX keeps the case, so the OSV adapter can query the exact name first and the lowercase name second. See OSV-2.
-3. **`pypi`.** `pypi-definition.json` folds `.` as well as `_` into `-`. SCINTX replaces `_` with `-` and keeps `.`, so a package such as `zope.interface` keeps its dot when it is sent to a provider.
+The points below are still open. None of them is a deviation of SCINTX from the specification. They are limits of a provider that SCINTX does not work around yet.
+
+- **OSV reports for every release on Ubuntu and RPM distributions.** OSV does not read `distro` or `epoch` on `pkg:deb/ubuntu` and `pkg:rpm/...`. Checked on 2026-11-28: `pkg:rpm/almalinux/bind@9.11.36-3.el8` returns the same 41 advisories with `?distro=almalinux-8`, `?epoch=32`, `?epoch=99`, or no qualifier. A query by ecosystem `AlmaLinux:8` and version `32:9.11.36-3.el8` returns 16. SCINTX sends the PURL as is. The answer lists more findings than apply to the one release. A precise answer needs a query by release ecosystem, as for Alpine (OSV-4). That is not built yet.
+- **A Debian PURL without `distro` gets the findings of all Debian releases.** `pkg:deb/debian/curl@7.74.0-1.3` returns 144 advisories, and 8 with `?distro=bullseye`. Send `distro` for a precise answer.
+- **A `distro` value OSV does not know matches nothing.** `?distro=nonsense` on a Debian PURL returns no advisories and no error. SCINTX cannot tell a wrong value from a clean package. Only the `debian-<n>` form is rewritten (OSV-7).
+- **OSS Index was not checked again after the canonical form changed.** The canonical PURL now keeps `:` unencoded (`1:2.4.47-2`), folds `.` in PyPI names (`zope-interface`), and keeps the letter case of npm names. All three follow the specification, and all three were checked live against OSV.dev. They were not checked against the Sonatype Guide API, because that needs a token.

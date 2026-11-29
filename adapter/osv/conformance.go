@@ -60,7 +60,7 @@ var distroTypeToStandardPURL = map[adapter.Ecosystem]standardDistroPURL{
 // adaptPURL translates a validated CanonicalPURL into an osvQueryPlan
 // that bridges OSV.dev's PURL conformance gaps (#96).
 func adaptPURL(cp adapter.CanonicalPURL) (osvQueryPlan, error) {
-	mapped := normalizeOSVDistroPURL(cp)
+	mapped := normalizeDebianDistro(normalizeOSVDistroPURL(cp))
 	if err := validateOSVConformance(mapped); err != nil {
 		return osvQueryPlan{}, err
 	}
@@ -90,13 +90,18 @@ func normalizeOSVDistroPURL(cp adapter.CanonicalPURL) adapter.CanonicalPURL {
 	return adapter.CanonicalPURL{Parsed: &cloned, String: cloned.String()}
 }
 
-// validateOSVConformance fails closed on PURLs that OSV.dev would otherwise
-// answer with a silent false negative (#96):
+// validateOSVConformance fails closed on PURLs that OSV.dev cannot answer
+// correctly: it would report "no findings" for a package it did not really
+// look up, or findings of a different package (#96):
 //   - OSV-1/OSV-2: VS Code extensions from registries other than Visual Studio
 //     Marketplace or Open VSX.
 //   - OSV-4: Alpine APK PURLs without a "?distro=" release qualifier.
+//   - OSV-6: qualifiers OSV ignores, such as a non-default repository_url.
 func validateOSVConformance(cp adapter.CanonicalPURL) error {
 	if err := validateVSCodeRepository(cp); err != nil {
+		return err
+	}
+	if err := adapter.CheckQualifiers(AdapterSlug, cp, osvHonoursQualifier(cp)); err != nil {
 		return err
 	}
 	if cp.Ecosystem() == adapter.EcosystemAPK && cp.Namespace() == "alpine" &&

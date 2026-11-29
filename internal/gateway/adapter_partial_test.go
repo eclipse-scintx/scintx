@@ -64,9 +64,12 @@ func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.Erro
 	}
 }
 
-// TestPermanentAdapterFailureEndsAsPartial runs OSV and OSS Index on a PURL
-// that only OSS Index refuses. The PURL names a registry that OSS Index does
-// not cover, so its adapter returns a permanent error.
+// TestPermanentAdapterFailureEndsAsPartial runs OSV and OSS Index where only
+// OSS Index fails with a permanent error: the provider refuses the token.
+//
+// This test used to send a PURL with a private repository_url, which only
+// OSS Index refused. OSV now refuses that PURL too (OSV-6), so that case
+// moved to TestPURLRefusedByEveryAdapterFails below.
 func TestPermanentAdapterFailureEndsAsPartial(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -74,7 +77,30 @@ func TestPermanentAdapterFailureEndsAsPartial(t *testing.T) {
 			_, _ = w.Write([]byte(osvFindingJSON))
 			return
 		}
-		// OSS Index must not be called at all for this PURL.
+		// OSS Index: a rejected token is a permanent failure.
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	orch := newPartialTestOrchestrator(store, srv)
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
+	// A permanent error is not retried, so one attempt is enough.
+	if got.Attempts != 1 {
+		t.Fatalf("expected 1 attempt, got %d", got.Attempts)
+	}
+	checkPartialReports(t, got, adapter.ErrAuthFailed)
+}
+
+// TestPURLRefusedByEveryAdapterFails submits a PURL for a private registry.
+// Neither provider covers that registry, and neither may answer with the
+// findings of the public package of the same name. Both adapters refuse
+// without calling their provider, so the submission fails closed.
+func TestPURLRefusedByEveryAdapterFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected upstream call to %s", r.URL.Path)
 	}))
 	defer srv.Close()
@@ -84,12 +110,12 @@ func TestPermanentAdapterFailureEndsAsPartial(t *testing.T) {
 	defer orch.Shutdown()
 
 	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example"})
-	got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
-	// A permanent error is not retried, so one attempt is enough.
-	if got.Attempts != 1 {
-		t.Fatalf("expected 1 attempt, got %d", got.Attempts)
+	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+	for i, report := range got.Reports {
+		if !strings.Contains(string(report), string(adapter.ErrUnsupportedInput)) {
+			t.Fatalf("report %d: expected %s, got %s", i, adapter.ErrUnsupportedInput, report)
+		}
 	}
-	checkPartialReports(t, got, adapter.ErrUnsupportedInput)
 }
 
 // TestRetryableAdapterFailureEndsAsPartialAfterRetries lets OSS Index answer

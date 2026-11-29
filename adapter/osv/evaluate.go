@@ -24,7 +24,10 @@ const malwareIDPrefix = "MAL-"
 // conformance gaps, hydrates stub records via GET /v1/vulns/{id}, and returns
 // a normalized ProviderReport.
 func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
-	canonical, err := adapter.ParseVersionedPURL(AdapterSlug, req.Artifact.PURL, supportedPURLTypes)
+	// Parse the purl as the client wrote it. The canonical result is the same
+	// as for req.Artifact.PURL. The client's letter case is kept next to it,
+	// which conformance_vscode.go needs (OSV-2).
+	canonical, err := adapter.ParseVersionedPURL(AdapterSlug, adapter.SubmittedPURLOf(req.Artifact), supportedPURLTypes)
 	if err != nil {
 		return nil, err
 	}

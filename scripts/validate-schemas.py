@@ -83,6 +83,35 @@ FIXTURES = [
         False,
     ),
     (
+        # The server keeps the client's spelling next to the canonical purl
+        # when the two differ. Only allowed together with "purl".
+        "artifact.schema.json",
+        "artifact purl with submittedPurl",
+        {
+            "purl": "pkg:vscode-extension/acme/theme-pro@1.0.2",
+            "submittedPurl": "pkg:vscode-extension/Acme/Theme-Pro@1.0.2",
+        },
+        True,
+    ),
+    (
+        "artifact.schema.json",
+        "artifact submittedPurl without purl (should fail)",
+        {"submittedPurl": "pkg:vscode-extension/Acme/Theme-Pro@1.0.2"},
+        False,
+    ),
+    (
+        # "submittedPurl" is set by the server. A client must not send it.
+        "submission-create.schema.json",
+        "submission-create with submittedPurl (should fail)",
+        {
+            "artifact": {
+                "purl": "pkg:npm/lodash@4.17.20",
+                "submittedPurl": "pkg:NPM/lodash@4.17.20",
+            }
+        },
+        False,
+    ),
+    (
         "submission.schema.json",
         "submission completed response",
         {
