@@ -23,7 +23,7 @@ flowchart TD
 
 | Specification | Shared Specification Logic (`api/`, `adapter/`) | Adapter Conformance Logic (`adapter/<provider>/`) |
 | :--- | :--- | :--- |
-| **Package URL (`purl-spec`, ECMA-427)** | `api/purl.go`, `api/purl_parse.go`, `api/purl_norm.go`, `api/purl_typedef.go`, `api/purl_types_gen.go` (generated), `api/purl_types.go`, `api/purl_type_rules.go`, `api/purl_build.go`, `adapter/purl.go`, `adapter/purl_qualifiers.go`, `adapter/ecosystems.go` (validated by the official test vectors in `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/osv/conformance_qualifiers.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go` and `conformance_qualifiers_test.go`) |
+| **Package URL (`purl-spec`, ECMA-427)** | `api/purl.go`, `api/purl_parse.go`, `api/purl_norm.go`, `api/purl_typedef.go`, `api/purl_types_gen.go` (generated), `api/purl_types.go`, `api/purl_type_rules.go`, `api/purl_build.go`, `adapter/purl.go`, `adapter/purl_qualifiers.go`, `adapter/ecosystems.go` (validated by the official test vectors in `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go` and `conformance_vscode_test.go`) |
 | **CVSS v2.0 / v3.0 / v3.1 / v4.0 & Severity** | `adapter/severity.go`, `adapter/cvss_vector.go`, `adapter/cvss_v2.go`, `adapter/cvss_v3.go`, `adapter/cvss_v4.go`, `adapter/cvss_v4_table.go` (validated by `adapter/cvss_test.go` and `adapter/cvss_v4_test.go`) | `adapter/osv/severity.go`, `adapter/ossindex/normalize.go` (maps provider-specific fields, vector-only entries, and multi-package advisories to the shared scale) |
 | **Advisory & Report Provenance** | `adapter/report.go`, `adapter.MatchesPackageCoordinate` in `adapter/purl.go` | `adapter/osv/normalize.go`, `adapter/ossindex/normalize.go`, `adapter/ossindex/client.go` (filters withdrawn advisories, verifies coordinate alignment, and preserves provenance) |
 
@@ -199,7 +199,7 @@ Suggested fix for OSV.dev: Map the `distro` qualifier on `pkg:apk/alpine` PURL q
 
 - **What the specification says.** Qualifiers are part of what a PURL identifies. `repository_url` names a registry other than the default one.
 - **What OSV does.** It drops qualifiers it does not know and answers for the rest of the PURL. `pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example` returns the advisories of the public `lodash`. A private package with the same name is a different package.
-- **What SCINTX does** (`adapter/purl_qualifiers.go`, `adapter/osv/conformance_qualifiers.go`). The shared `adapter.CheckQualifiers` rule lets three kinds of qualifier through: one that only picks a file or build of the same release (`type`, `classifier`, `arch`, ...), a `repository_url` that names the default registry of the type, and one the provider really uses (for OSV: `distro` and `epoch` on `deb`, `apk`, and `rpm`, and `repository_url` on `vscode-extension`, see OSV-1). Any other qualifier is refused with `unsupported_artifact_input`. The OSS Index adapter uses the same rule (OSSI-1).
+- **What SCINTX does** (`adapter/purl_qualifiers.go`, `adapter/osv/conformance.go`). The shared `adapter.CheckQualifiers` rule lets three kinds of qualifier through: one that only picks a file or build of the same release (`type`, `classifier`, `arch`, ...), a `repository_url` that names the default registry of the type, and one the provider really uses (for OSV: `distro` and `epoch` on `deb`, `apk`, and `rpm`, and `repository_url` on `vscode-extension`, see OSV-1). Any other qualifier is refused with `unsupported_artifact_input`. The OSS Index adapter uses the same rule (OSSI-1).
 
 ```bash
 # Returns the advisories of the public lodash package, although the PURL names another registry.
@@ -213,7 +213,7 @@ Suggested fix for OSV.dev: Return no match, or an error, when a PURL carries a `
 
 - **What the specification says.** `deb-definition.json` leaves the `distro` value open. Many tools write `distro=debian-11`.
 - **What OSV does.** Checked on 2026-11-28 with `pkg:deb/debian/curl@7.74.0-1.3`: `?distro=bullseye` and `?distro=11` return 8 advisories. `?distro=debian-11` returns none, so a vulnerable package looks clean.
-- **What SCINTX does** (`adapter/osv/conformance_qualifiers.go`). It rewrites `debian-<n>` to `<n>` in the PURL it sends. Every other value is sent unchanged. The PURL that was sent is recorded as `queryPurl` in the report's `responseMetadata`.
+- **What SCINTX does** (`adapter/osv/conformance.go`). It rewrites `debian-<n>` to `<n>` in the PURL it sends. Every other value is sent unchanged. The PURL that was sent is recorded as `queryPurl` in the report's `responseMetadata`.
 
 ```bash
 # 1. Bare release number: returns 8 advisories.

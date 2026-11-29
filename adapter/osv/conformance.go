@@ -5,6 +5,7 @@
 package osv
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
@@ -16,16 +17,18 @@ import (
 // Architectural boundary:
 //   - Canonical PURL parsing, validation, and qualifier semantics live in the
 //     shared adapter package (adapter/ecosystems.go and adapter/purl.go).
-//   - This file (together with conformance_vscode.go) isolates every place where
-//     OSV.dev's /v1/query endpoint deviates from the canonical PURL
-//     specification (OSV-1 through OSV-7 in docs/CONFORMANCE.md).
-//     OSV-6 and OSV-7 are in conformance_qualifiers.go.
+//   - This file holds every OSV.dev /v1/query deviation except VS Code
+//     (OSV-3 through OSV-7 in docs/CONFORMANCE.md), including every distro
+//     rule. VS Code (OSV-1, OSV-2) is in conformance_vscode.go.
 //   - evaluate.go calls adaptPURL, and query_plan.go executes the returned
 //     osvQueryPlan. Neither holds a provider-specific PURL workaround.
 
 const (
 	goOSVEcosystem           = "Go"
 	alpineOSVEcosystemPrefix = "Alpine:"
+	// debianDistroPrefix is the "<distro name>-" prefix many tools put in front
+	// of the Debian release number ("debian-11"). OSV only matches the number.
+	debianDistroPrefix = "debian-"
 )
 
 // osvQueryPlan describes the queries needed to evaluate a canonical PURL
@@ -89,6 +92,49 @@ func normalizeOSVDistroPURL(cp adapter.CanonicalPURL) adapter.CanonicalPURL {
 		cloned.Namespace = std.namespace + "/" + ns
 	}
 	return adapter.CanonicalPURL{Parsed: &cloned, String: cloned.String()}
+}
+
+// normalizeDebianDistro rewrites "?distro=debian-11" to "?distro=11" on a
+// Debian PURL (OSV-7). Both name the same release. OSV only knows the second
+// form. Any other distro value is sent unchanged.
+func normalizeDebianDistro(cp adapter.CanonicalPURL) adapter.CanonicalPURL {
+	if cp.Ecosystem() != adapter.EcosystemDeb || cp.Namespace() != "debian" {
+		return cp
+	}
+	distro := strings.ToLower(cp.Qualifier(adapter.PURLQualifierDistro))
+	release, ok := strings.CutPrefix(distro, debianDistroPrefix)
+	if !ok || release == "" || release[0] < '0' || release[0] > '9' {
+		return cp
+	}
+	// Copy before changing: cp.Parsed is shared with the caller.
+	cloned := *cp.Parsed
+	cloned.Qualifiers = maps.Clone(cp.Parsed.Qualifiers)
+	cloned.Qualifiers[adapter.PURLQualifierDistro] = release
+	return adapter.CanonicalPURL{Parsed: &cloned, String: cloned.String()}
+}
+
+// osvHonoursQualifier reports the qualifiers that OSV.dev takes into account
+// for the type of cp, or that this adapter handles itself.
+//
+// OSV ignores repository_url on every type except VS Code. A PURL for a
+// private registry would get the findings of the public package (OSV-6).
+func osvHonoursQualifier(cp adapter.CanonicalPURL) func(key string) bool {
+	eco := cp.Ecosystem()
+	return func(key string) bool {
+		switch eco {
+		case adapter.EcosystemDeb, adapter.EcosystemAPK, adapter.EcosystemRPM:
+			// distro names the release. epoch is part of the version.
+			// Debian and Alpine use distro (OSV-4, OSV-7). On Ubuntu and
+			// RPM distros OSV reads neither and reports for all releases.
+			// That is more findings, never fewer, so it is not refused.
+			// See "Known limits" in docs/CONFORMANCE.md.
+			return key == adapter.PURLQualifierDistro || key == "epoch"
+		case adapter.EcosystemVSCodeExtension:
+			// validateVSCodeRepository checks this one (OSV-1).
+			return key == adapter.PURLQualifierRepositoryURL
+		}
+		return false
+	}
 }
 
 // validateOSVConformance fails closed on PURLs that OSV.dev cannot answer
