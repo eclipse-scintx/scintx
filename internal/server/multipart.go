@@ -17,11 +17,15 @@ import (
 
 // This file parses multipart/form-data submissions.
 
-// maxTextFieldBytes caps the "purl" and "digest" text fields. It is 1 MiB,
-// the same size the JSON body may have (see parseJSONSubmission), so both
-// request forms accept the same Package URLs. A Package URL has no length
-// limit of its own.
-const maxTextFieldBytes = 1 << 20
+// maxTextFieldBytes caps the "purl" and "digest" text fields. A text field
+// may be as large as a JSON body, so both request forms accept the same
+// Package URLs. A Package URL has no length limit of its own.
+const maxTextFieldBytes = maxJSONBodyBytes
+
+// multipartFramingBytes is the room a multipart body gets on top of the
+// file limit, for the part headers and boundaries. The sum is a hard cap on
+// the whole request body.
+const multipartFramingBytes = 1 << 20
 
 // parseMultipartSubmission reads a multipart/form-data submission as a stream.
 //
@@ -41,8 +45,7 @@ const maxTextFieldBytes = 1 << 20
 // adapter can read it later.
 func (s *Server) parseMultipartSubmission(w http.ResponseWriter, r *http.Request) (createSubmissionRequest, error) {
 	maxBytes := s.cfg.Gateway.MaxContentBytes
-	// Hard cap on the whole body: the file limit plus 1 MiB for the framing.
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+multipartFramingBytes)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return createSubmissionRequest{}, err

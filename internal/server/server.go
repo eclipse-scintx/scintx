@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -34,6 +35,19 @@ const (
 // (about 1.7 Mbit/s) while still cutting off a client that stalls.
 const uploadReadTimeout = 5 * time.Minute
 
+// The timeouts below, like uploadReadTimeout, stop a slow client from
+// holding a connection open forever.
+const (
+	// readHeaderTimeout bounds how long the request headers may take.
+	// Headers are small, so a slow sender here is stalling.
+	readHeaderTimeout = 10 * time.Second
+	// writeTimeoutMargin is the time left to write the response after an
+	// upload that used the whole uploadReadTimeout.
+	writeTimeoutMargin = 30 * time.Second
+	// idleTimeout closes a keep-alive connection that sends no new request.
+	idleTimeout = 2 * time.Minute
+)
+
 // Server wraps the HTTP mux, configuration, store, orchestrator, and server
 // lifecycle state machine.
 type Server struct {
@@ -55,13 +69,10 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 	s.httpServer = &http.Server{
 		Addr:              cfg.Gateway.ListenAddr,
 		Handler:           s.Routes(),
-		ReadHeaderTimeout: 10 * time.Second,
-		// The three timeouts below stop a slow client from holding a
-		// connection open forever. Without ReadTimeout, a client could
-		// trickle an upload body with no time limit.
-		ReadTimeout:  uploadReadTimeout,
-		WriteTimeout: uploadReadTimeout + 30*time.Second,
-		IdleTimeout:  2 * time.Minute,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       uploadReadTimeout,
+		WriteTimeout:      uploadReadTimeout + writeTimeoutMargin,
+		IdleTimeout:       idleTimeout,
 	}
 	return s
 }
@@ -118,4 +129,28 @@ func writeProblem(w http.ResponseWriter, status int, title, detail string) {
 		Status: status,
 		Detail: detail,
 	})
+}
+
+// problem is a problem response with a fixed, public detail text.
+type problem struct {
+	status int
+	title  string
+	detail string
+}
+
+// storageError is the 500 problem for a failed read or write of our own
+// storage.
+func storageError(detail string) problem {
+	return problem{http.StatusInternalServerError, "storage_error", detail}
+}
+
+// writeHiddenError logs the real error and sends the caller the fixed
+// problem p. A storage error can name hosts, users, databases, and file
+// paths, and one endpoint that reports them (/readyz) needs no login. So
+// the real error goes to the log only.
+//
+// logAttrs are extra key-value pairs for the log line.
+func writeHiddenError(w http.ResponseWriter, level slog.Level, logMsg string, err error, p problem, logAttrs ...any) {
+	slog.Log(context.Background(), level, logMsg, append(logAttrs, "error", err)...)
+	writeProblem(w, p.status, p.title, p.detail)
 }
