@@ -181,12 +181,12 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 		t.Fatalf("expected the version to be sent unchanged, got %v", gotReq.Coordinates)
 	}
 
-	// Verify exact pre-release version containing '~' and '+incompatible' build metadata are mapped cleanly.
+	// Verify exact pre-release version containing '~' is accepted and Go '+incompatible' suffix is stripped (OSSI-3).
 	if _, coord, err := validateAndMapPURL("pkg:rpm/fedora/openssl@3.0.8~rc1"); err != nil || coord != "pkg:rpm/fedora/openssl@3.0.8~rc1" {
 		t.Fatalf("expected exact '~rc1' version to be accepted, got coord=%q err=%v", coord, err)
 	}
-	if _, coord, err := validateAndMapPURL("pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible"); err != nil || coord != "pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible" {
-		t.Fatalf("expected 'v' kept and '+' sent literally in coordinate, got coord=%q err=%v", coord, err)
+	if _, coord, err := validateAndMapPURL("pkg:golang/github.com/syncthing/syncthing@v1.6.1+incompatible"); err != nil || coord != "pkg:golang/github.com/syncthing/syncthing@v1.6.1" {
+		t.Fatalf("expected Go '+incompatible' suffix stripped in coordinate, got coord=%q err=%v", coord, err)
 	}
 	// Composer versions must keep their 'v'. OSS Index matches the version
 	// exactly as Packagist lists it: "laravel/framework@v8.0.0" has advisories

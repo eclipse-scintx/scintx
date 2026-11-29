@@ -161,7 +161,7 @@ Endpoint: `POST /api/v3/component-report` on `https://api.guide.sonatype.com`. A
 | :--- | :--- | :--- |
 | **OSSI-1** | Qualifiers and subpath | A coordinate that carries `?qualifiers` or `#subpath` does not match its component. |
 | **OSSI-2** | `pkg:composer` versions | A version matches only in the exact form Packagist lists it, with or without a leading `v`. |
-| **OSSI-3** | Percent-encoded `+` in versions | Not reproduced. For Go, `%2B` and `+` give the same result. |
+| **OSSI-3** | `pkg:golang` `+incompatible` versions | Go module versions carrying `+incompatible` (`%2Bincompatible`) do not match because OSS Index indexes Go versions by their raw Git tag without `+incompatible`. |
 
 The entries below were checked against the live Sonatype Guide API on 2026-11-28. The legacy endpoint (`https://ossindex.sonatype.org`) was not checked and may behave differently.
 
@@ -214,16 +214,31 @@ curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
   -d '{"coordinates":["pkg:composer/laravel/framework@8.0.0"]}'
 ```
 
-### OSSI-3: `%2B` in the version (not reproduced)
+### OSSI-3: `pkg:golang` `+incompatible` versions do not match
 
-- **What the specification says.** A `+` in a version is percent-encoded as `%2B` in the canonical form, for example `v3.2.0%2Bincompatible`.
-- **What OSS Index does.** For Go, the live API gives the same result for `%2B` and for a literal `+`. It echoes the coordinate back with `%2B`. An earlier note in this project said that only the literal `+` matches and that `jwt-go@3.2.0+incompatible` returns CVE-2020-26160. Neither could be reproduced: every form of that coordinate returned no vulnerabilities. Other ecosystems were not checked.
-- **What SCINTX does** (`adapter/ossindex/evaluate.go`). It still sends `+` instead of `%2B` in the version. This is harmless for Go and is kept as the safer form for ecosystems that were not checked.
+- **What the specification says.** Go module PURLs record the Go module version (`go.mod` / `proxy.golang.org`), which appends `+incompatible` (percent-encoded as `%2Bincompatible` in a canonical PURL) to pre-module or major-v2+ tags of repositories without a `go.mod` file.
+- **What OSS Index does.** OSS Index indexes Go modules by their raw Git tag without `+incompatible`. When a coordinate carries `+incompatible` or `%2Bincompatible`, OSS Index returns `description: null` and no vulnerabilities. (By contrast, in ecosystems where `+` is part of the upstream registry version itself—such as Cargo's `pkg:cargo/openssl-src@111.15.0%2B1.1.1k`—OSS Index matches `%2B` natively and echoes the coordinate with `%2B`.)
+- **What SCINTX does** (`adapter/ossindex/conformance.go`). For `pkg:golang`, `formatOSSIndexCoordinate` strips the trailing `%2Bincompatible` suffix before querying OSS Index while keeping canonical `%2B` intact for all other ecosystems (such as Cargo).
+
+Reproducer against `api.guide.sonatype.com`:
+
+```bash
+# 1. Go coordinate with %2Bincompatible (or +incompatible): returns 0 advisories (description: null).
+curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
+  https://api.guide.sonatype.com/api/v3/component-report \
+  -d '{"coordinates":["pkg:golang/github.com/syncthing/syncthing@v1.6.1%2Bincompatible"]}'
+
+# 2. Same Go release without %2Bincompatible: returns CVE-2021-21404 and CVE-2022-46165.
+curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
+  https://api.guide.sonatype.com/api/v3/component-report \
+  -d '{"coordinates":["pkg:golang/github.com/syncthing/syncthing@v1.6.1"]}'
+```
 
 Suggested fixes for Sonatype OSS Index:
 
 1. Ignore qualifiers that do not identify the package, and the subpath, when looking up a component.
 2. Match Composer versions with or without a leading `v`, as it already does for Go.
+3. Strip or normalize the Go module `+incompatible` (`%2Bincompatible`) suffix when matching `pkg:golang` coordinates against Git-tag-indexed versions.
 
 ---
 

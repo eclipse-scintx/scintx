@@ -26,9 +26,16 @@ import (
 //          repository_url values are stripped; package-identifying qualifiers
 //          ("epoch", "distro", "channel", or non-default registries) fail
 //          closed with unsupported_artifact_input.
-//       2. OSS Index matches versions as listed by upstream registries (OSSI-2)
-//          and expects literal '+' rather than '%2B' in version build metadata
-//          (OSSI-3).
+//       2. OSS Index matches Composer versions only in the exact form
+//          Packagist lists them, with or without a leading 'v' (OSSI-2).
+//       3. OSS Index indexes Go module versions by their Git tag without the
+//          Go module resolver's '+incompatible' suffix, so a Go coordinate
+//          carrying '+incompatible' ('%2Bincompatible') matches nothing unless
+//          the suffix is stripped (OSSI-3).
+
+// goIncompatibleSuffix is the canonical percent-encoded form of Go's
+// "+incompatible" module version suffix (#96).
+const goIncompatibleSuffix = "%2Bincompatible"
 
 // adaptPURL validates that cp's qualifiers can be safely represented on OSS
 // Index and returns the minimized coordinate string expected by
@@ -75,12 +82,21 @@ func checkOSSIndexQualifiers(cp adapter.CanonicalPURL) error {
 const ErrUnsupportedInputCode = adapter.ErrUnsupportedInput
 
 // formatOSSIndexCoordinate strips qualifiers and subpath via cp.BaseCoordinate()
-// (OSSI-1) and restores percent-encoded '%2B' to literal '+' in the version
-// segment (OSSI-3) while keeping leading 'v' prefixes intact (OSSI-2) (#96).
+// (OSSI-1), keeps leading 'v' prefixes intact (OSSI-2), and strips Go's
+// '+incompatible' ('%2Bincompatible') version suffix so Go module coordinates
+// match OSS Index's Git-tag-indexed records (OSSI-3). Canonical '%2B' in other
+// ecosystems (such as Cargo '+<lib-version>' build tags) is preserved as-is
+// because OSS Index matches and echoes '%2B' natively (#96).
 func formatOSSIndexCoordinate(cp adapter.CanonicalPURL) string {
 	base := cp.BaseCoordinate()
-	if at := strings.LastIndexByte(base, '@'); at >= 0 {
-		return base[:at+1] + strings.ReplaceAll(base[at+1:], "%2B", "+")
+	if cp.Ecosystem() == adapter.EcosystemGolang {
+		if at := strings.LastIndexByte(base, '@'); at >= 0 {
+			ver := base[at+1:]
+			if len(ver) > len(goIncompatibleSuffix) &&
+				strings.EqualFold(ver[len(ver)-len(goIncompatibleSuffix):], goIncompatibleSuffix) {
+				return base[:len(base)-len(goIncompatibleSuffix)]
+			}
+		}
 	}
 	return base
 }

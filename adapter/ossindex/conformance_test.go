@@ -40,11 +40,16 @@ func TestOSSIndexPURLConformanceMatrix(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:golang/golang.org/x/text@v0.3.7","vulnerabilities":[{"id":"CVE-2022-32149","cvssScore":7.5}]}]`))
 		case "pkg:composer/laravel/framework@v8.0.0":
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:composer/laravel/framework@v8.0.0","vulnerabilities":[{"id":"CVE-2021-21263","cvssScore":7.5}]}]`))
+		case "pkg:golang/github.com/syncthing/syncthing@v1.6.1":
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:golang/github.com/syncthing/syncthing@v1.6.1","vulnerabilities":[{"id":"CVE-2021-21404","cvssScore":7.5}]}]`))
+		case "pkg:cargo/openssl-src@111.15.0%2B1.1.1k":
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:cargo/openssl-src@111.15.0%2B1.1.1k","vulnerabilities":[{"id":"CVE-2021-3711","cvssScore":9.8}]}]`))
 		case "pkg:cargo/v8@v8":
 			_, _ = w.Write([]byte(`[{"coordinates":"pkg:cargo/v8@v8","vulnerabilities":[{"id":"SONATYPE-V8","cvssScore":5.0}]}]`))
 		default:
-			// Everything else, including "laravel/framework@8.0.0" and any
-			// coordinate with qualifiers, matches nothing.
+			// Everything else, including "laravel/framework@8.0.0",
+			// unstripped "+incompatible" Go versions, and any coordinate with
+			// qualifiers, matches nothing.
 			_, _ = w.Write([]byte(`[{"coordinates":"` + coord + `","vulnerabilities":[]}]`))
 		}
 	}))
@@ -78,9 +83,16 @@ func TestOSSIndexPURLConformanceMatrix(t *testing.T) {
 			wantFinding: "CVE-2022-32149",
 		},
 		{
-			id:        "OSSI-3 (send %2B in the version as a literal '+')",
-			purl:      "pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0%2Bincompatible",
-			wantCoord: "pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible",
+			id:          "OSSI-3 (strip Go +incompatible suffix so Git-tag version matches)",
+			purl:        "pkg:golang/github.com/syncthing/syncthing@v1.6.1+incompatible",
+			wantCoord:   "pkg:golang/github.com/syncthing/syncthing@v1.6.1",
+			wantFinding: "CVE-2021-21404",
+		},
+		{
+			id:          "Cargo %2B build version is preserved in canonical form",
+			purl:        "pkg:cargo/openssl-src@111.15.0+1.1.1k",
+			wantCoord:   "pkg:cargo/openssl-src@111.15.0%2B1.1.1k",
+			wantFinding: "CVE-2021-3711",
 		},
 		{
 			id:          "Cargo @v8 version is sent unchanged",
