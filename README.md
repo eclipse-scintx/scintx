@@ -10,6 +10,8 @@
 
 The Eclipse SCINTX gateway provides a containerized HTTP service for artifact submission, validation (`purl`, cryptographic `digest`, or raw `content` bytes), persistent status tracking, and health probing.
 
+[docs/PHILOSOPHY.md](docs/PHILOSOPHY.md) explains why SCINTX exists. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes its parts, and [docs/PRINCIPLES.md](docs/PRINCIPLES.md) describes how we build them.
+
 ---
 
 ## Quick Start (Local Binary)
