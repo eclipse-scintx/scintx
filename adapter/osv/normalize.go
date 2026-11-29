@@ -10,10 +10,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file maps OSV records into normalized SCINTX Findings while preserving
-// identifiers, relationships, affected package context, and provider provenance
-// (#94, #98).
-
 // normalizeFinding converts a full OSV Vulnerability record into a normalized
 // SCINTX adapter.Finding for the submitted artifact PURL.
 func normalizeFinding(v Vulnerability, artifactPURL string, isMalware bool) adapter.Finding {

@@ -12,8 +12,7 @@ import (
 	"mime"
 )
 
-// This file holds everything about uploaded file content. It was split out of
-// types.go to keep each file small.
+// This file holds everything about uploaded file content.
 
 // MaxFilenameLength and MaxMediaTypeLength bound untrusted multipart headers.
 const (
@@ -31,9 +30,8 @@ type ContentMetadata struct {
 
 // HashContent streams r through SHA-256 and returns the hex digest and size.
 //
-// It never holds the upload in memory. The old code read the whole file into
-// a byte slice first (up to 64 MiB per request) and then threw it away, which
-// made a cheap memory exhaustion attack possible.
+// It never holds the upload in memory. Buffering a whole file (up to 64 MiB
+// per request) would make a cheap memory exhaustion attack possible.
 //
 // It reads at most maxBytes+1 bytes. The one extra byte is how it notices an
 // oversized upload without reading all of it. An oversized upload returns an

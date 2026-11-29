@@ -156,7 +156,8 @@ func buildConformanceFallbacks(cp adapter.CanonicalPURL) []QueryRequest {
 	}
 }
 
-// Helper wrappers preserving direct unit-test entry points in purl_test.go.
+// mapOSVQueryPURL returns the PURL string OSV indexes for canonicalPURL
+// (see normalizeOSVDistroPURL). An unparsable input is returned unchanged.
 func mapOSVQueryPURL(canonicalPURL string) string {
 	p, err := api.ParsePurl(canonicalPURL)
 	if err != nil {
@@ -165,6 +166,7 @@ func mapOSVQueryPURL(canonicalPURL string) string {
 	return normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}).String
 }
 
+// validateOSVQueryPURL runs validateOSVConformance on a PURL string. Only tests call it.
 func validateOSVQueryPURL(queryPURL string) error {
 	p, err := api.ParsePurl(queryPURL)
 	if err != nil {
@@ -173,6 +175,7 @@ func validateOSVQueryPURL(queryPURL string) error {
 	return validateOSVConformance(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
 }
 
+// buildFallbackQueries runs buildConformanceFallbacks on a PURL string. Only tests call it.
 func buildFallbackQueries(queryPURL string) []QueryRequest {
 	p, err := api.ParsePurl(queryPURL)
 	if err != nil {

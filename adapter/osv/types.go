@@ -14,10 +14,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file defines the wire structures used by the OSV.dev HTTP v1 API
-// (POST /v1/query and GET /v1/vulns/{id}) so the adapter can query package
-// advisories and retrieve full records for normalization (#94).
-
 // QueryRequest is the JSON request body sent to POST /v1/query.
 type QueryRequest struct {
 	Package   *PackageQuery `json:"package,omitempty"`

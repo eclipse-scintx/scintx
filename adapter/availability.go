@@ -15,10 +15,6 @@ import (
 	"time"
 )
 
-// This file defines shared availability states, standardized selection and
-// exclusion reason codes (#71, #73, #74), and shared HTTP status and transport
-// error classifiers used across provider adapters.
-
 // AvailabilityState describes the operational readiness of a provider adapter.
 type AvailabilityState string
 

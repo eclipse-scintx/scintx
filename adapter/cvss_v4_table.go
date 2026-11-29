@@ -4,9 +4,10 @@
 
 package adapter
 
-// This file holds the official FIRST.org CVSS v4.0 MacroVector lookup table
-// (Section 8.2, Table 30), maximal vector sets per Equivalence Class, and
-// metric level rankings used by cvssV4BaseScore in cvss_v4.go (#94, #98).
+// This file holds the data of the official FIRST.org CVSS v4.0 specification
+// that cvssV4Score in cvss_v4.go reads (#94, #98): the vector string grammar,
+// the MacroVector lookup table (Section 8.2, Table 30), the maximal vectors
+// of each Equivalence Class, and the metric level rankings.
 
 // cvssV4Grammar is the vector string of CVSS v4.0 (section 7, Table 23). The
 // first eleven metrics are the Base metrics. The order is fixed: the
@@ -83,7 +84,12 @@ var cvssV4Lookup = map[string]float64{
 	"212201": 1.0, "212211": 0.3, "212221": 0.1,
 }
 
-// cvssV4MaxComposed holds the highest-severity vectors for each Equivalence Class.
+// Severity distance tables of CVSS v4.0.
+//
+// The cvssV4MaxEQ* maps hold the highest-severity vectors of each
+// Equivalence Class level. The cvssV4MaxDepthEQ* maps hold the depth of each
+// level: the divisor that turns a severity distance into a proportion.
+// cvssV4Levels ranks the values of each metric. A lower rank is more severe.
 var (
 	cvssV4MaxEQ1 = map[int][]string{
 		0: {"AV:N/PR:N/UI:N"},

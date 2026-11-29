@@ -37,7 +37,6 @@ func TestSQLStoreLeaseRecoveryAndAttemptCap(t *testing.T) {
 		t.Fatalf("PutSubmission(inFlight) failed: %v", err)
 	}
 
-	// Duplicate creation with the same ID must fail closed instead of overwriting.
 	if err := store1.PutSubmission(ctx, inFlight); err == nil {
 		t.Fatal("expected duplicate submission ID creation to fail closed")
 	}
@@ -51,7 +50,6 @@ func TestSQLStoreLeaseRecoveryAndAttemptCap(t *testing.T) {
 		t.Fatalf("expected running with attempts=1, got %+v", claimed)
 	}
 
-	// While lease is still active (now + 2ms), another claim must NOT steal it.
 	if _, ok, err := store1.ClaimNextSubmission(ctx, now.Add(2*time.Millisecond), 10*time.Millisecond, 3); err != nil || ok {
 		t.Fatalf("expected active lease to prevent premature claim, got ok=%v err=%v", ok, err)
 	}
@@ -124,7 +122,6 @@ func TestLeaseHeartbeatAndAttemptFencing(t *testing.T) {
 		t.Fatalf("expected ErrStaleAttempt on stale PutSubmission, got %v", err)
 	}
 
-	// Worker 2 (attempt=2) succeeds.
 	if err := worker2Claim.TransitionTo(api.SubmissionCompleted, "", now.Add(20*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +142,6 @@ func TestLeaseHeartbeatAndAttemptFencing(t *testing.T) {
 			return execCtx.Err()
 		}
 	}
-	// Settings go in before the workers start (see withTestSettings).
 	orch := newOrchestrator(config.Default(), store, withTestSettings(150*time.Millisecond, 0, hook))
 	defer orch.Shutdown()
 
@@ -180,7 +176,6 @@ func TestConcurrentLongAndShortTasksAndRetryableError(t *testing.T) {
 		close(fastDone)
 		return nil
 	}
-	// Settings go in before the workers start (see withTestSettings).
 	// The retry backoff is cut to 5ms so the test does not wait 5 seconds.
 	orch := newOrchestrator(cfg, store, withTestSettings(0, 0, hook), withRetryBackoff(5*time.Millisecond))
 	defer orch.Shutdown()

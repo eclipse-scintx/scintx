@@ -12,11 +12,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file implements the canonical OSS Index v3 evaluation flow against
-// Sonatype Guide's Compatibility API (#95, #96, #98).
-// All Sonatype OSS Index deviations from the canonical PURL specification are
-// isolated behind adaptPURL in conformance.go.
-
 // Evaluate validates the submitted PURL against the canonical PURL
 // specification, adapts the coordinate across OSS Index's PURL conformance
 // boundary, queries POST /api/v3/component-report, and normalizes any returned
@@ -99,7 +94,8 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 	}, nil
 }
 
-// validateAndMapPURL preserves the direct unit-test entry point in ossindex_test.go.
+// validateAndMapPURL returns the canonical PURL and the OSS Index coordinate
+// for rawPURL. Only tests call it.
 func validateAndMapPURL(rawPURL string) (canonicalPURL, queryCoord string, err error) {
 	cp, err := adapter.ParseVersionedPURL(AdapterSlug, rawPURL, supportedPURLTypes)
 	if err != nil {

@@ -11,9 +11,7 @@ import (
 )
 
 // fileUpload is an upload being written to a staging file.
-//
-// It lives in its own file to keep file_store.go small. FileStore.NewUpload
-// creates it.
+// FileStore.NewUpload creates it.
 type fileUpload struct {
 	store *FileStore
 	file  *os.File

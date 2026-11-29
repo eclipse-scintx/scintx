@@ -57,8 +57,8 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 		Handler:           s.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// The three timeouts below stop a slow client from holding a
-		// connection open forever. Before, only the header read was bounded,
-		// so a client could trickle an upload body with no time limit.
+		// connection open forever. Without ReadTimeout, a client could
+		// trickle an upload body with no time limit.
 		ReadTimeout:  uploadReadTimeout,
 		WriteTimeout: uploadReadTimeout + 30*time.Second,
 		IdleTimeout:  2 * time.Minute,

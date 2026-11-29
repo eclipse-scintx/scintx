@@ -26,7 +26,7 @@ import (
 //   - completed: every provider adapter that ran produced a report.
 //   - partial: at least one adapter produced a report and at least one failed.
 //     The failed adapter's report has the status "errored" and names the
-//     reason. It was added so that one failing provider does not throw away
+//     reason. It exists so that one failing provider does not throw away
 //     the result of another, and so that a client can see at the top level
 //     that the result is not complete.
 //   - failed: no adapter produced a report. Nothing scanned the artifact.
@@ -106,7 +106,7 @@ type Submission struct {
 // Attempts is also the fencing token, so it must only ever go up. That is why
 // a shutdown does not hand an attempt back by lowering Attempts. Instead the
 // shutdown adds one to Interruptions, and the budget check subtracts it here.
-// Before this, three deploys during one long scan failed the scan for good.
+// Without it, three deploys during one long scan would fail the scan for good.
 func (s Submission) AttemptsExhausted(maxAttempts int) bool {
 	return s.Attempts-s.Interruptions >= maxAttempts
 }

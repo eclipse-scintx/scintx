@@ -37,18 +37,17 @@ func TestCanonicalPurl_DecodesAndFoldsCase(t *testing.T) {
 		// PyPI package names fold case and collapse runs of '_' and '-' (#96).
 		"pkg:pypi/Django_Debug_Toolbar@3.2": "pkg:pypi/django-debug-toolbar@3.2",
 		"pkg:pypi/My__Custom---Pkg@1.0.0":   "pkg:pypi/my-custom-pkg@1.0.0",
-		// "." is a separator too, as the pypi type definition says. It used
-		// to be kept. That was a deviation from the specification.
+		// "." is a separator too, as the pypi type definition says.
 		"pkg:pypi/zope.interface@6.0": "pkg:pypi/zope-interface@6.0",
 		// "+" is not unreserved, so the canonical form encodes it.
 		"pkg:npm/foo@1.0.0+build": "pkg:npm/foo@1.0.0%2Bbuild",
-		// ":" is never percent-encoded (clause 5.4). It used to become "%3A".
+		// ":" is never percent-encoded (clause 5.4).
 		"pkg:deb/debian/attr@1%3A2.4.47-2": "pkg:deb/debian/attr@1:2.4.47-2",
-		// npm names are case sensitive. They used to be lowercased.
+		// npm names are case sensitive.
 		"pkg:npm/@Angular/Core@1.0.0": "pkg:npm/%40Angular/Core@1.0.0",
 		// vscode-extension is not case sensitive.
 		"pkg:vscode-extension/Acme/Theme-Pro@1.0.0": "pkg:vscode-extension/acme/theme-pro@1.0.0",
-		// A space is written as "%20". It used to be refused.
+		// A space is written as "%20".
 		"pkg:nuget/Foo@1.0.0%20Final": "pkg:nuget/Foo@1.0.0%20Final",
 		// The version starts at the last "@". An "@" in the name is encoded.
 		"pkg:npm/lodash@1.0.0@2.0.0": "pkg:npm/lodash%401.0.0@2.0.0",
@@ -108,10 +107,9 @@ func TestCanonicalPurl_RejectsMaliciousInputs(t *testing.T) {
 }
 
 // TestCanonicalPurl_AcceptsWhatTheSpecificationAllows pins inputs that look
-// odd but are valid Package URLs. SCINTX used to refuse them with its own
-// input limits (a 2048-byte length cap, no control characters, no "." or
-// ".." segments). The specification has none of these limits, so the parser
-// has none either.
+// odd but are valid Package URLs. The specification has no length cap, allows
+// percent-encoded control characters, and allows "." and ".." segments
+// outside the subpath. The parser sets no limits of its own.
 func TestCanonicalPurl_AcceptsWhatTheSpecificationAllows(t *testing.T) {
 	long := "pkg:generic/" + strings.Repeat("a", 5000) + "@1.0.0"
 	cases := map[string]string{

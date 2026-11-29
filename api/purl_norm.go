@@ -16,8 +16,7 @@ import (
 //
 // Kept as is: ASCII letters, digits, "-", ".", "_", "~", and ":".
 // The specification says the colon "shall not be percent-encoded", so a
-// Debian epoch stays "1:2.4" and a digest stays "sha256:ab12". This function
-// used to write "%3A". That was a deviation and is fixed.
+// Debian epoch stays "1:2.4" and a digest stays "sha256:ab12".
 //
 // Slash is not left raw: callers encode one path segment at a time and join
 // the segments with "/" themselves.
@@ -58,16 +57,13 @@ func hasControl(s string) bool {
 // fail closed.
 //
 // A decoded space is allowed. The specification says a space is written as
-// "%20", and real versions use it ("1.0.0%20Final"). This function used to
-// refuse it. That was a deviation and is fixed.
+// "%20", and real versions use it ("1.0.0%20Final").
 //
 // A decoded control character (tab, newline, NUL, ...) is allowed too. The
 // specification says a component "may contain any Unicode character", and
-// its grammar lists %00 to %1F. (This function used to refuse them, to keep
-// line breaks out of logs and reports. That was stricter than the
-// specification.) The decoded text is safe to carry: the canonical PURL
-// writes the character percent-encoded again, JSON output escapes it, and
-// the log handler quotes it.
+// its grammar lists %00 to %1F. The decoded text is safe to carry: the
+// canonical PURL writes the character percent-encoded again, JSON output
+// escapes it, and the log handler quotes it.
 //
 // The decoded bytes must be valid UTF-8 (clause 5.4). Bytes that are not,
 // such as "%FF", are no Unicode character and fail closed.

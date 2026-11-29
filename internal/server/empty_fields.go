@@ -19,8 +19,8 @@ import (
 // An artifact must have exactly one of purl, digest, or content. The check
 // for that is api.ValidateAndNormalizeArtifact. But that function gets a Go
 // struct, and in a Go struct an empty purl looks the same as no purl at all.
-// So a request with an empty purl AND a digest passed as "digest only". The
-// same happened with a JSON null in place of any of the three fields.
+// So a request with an empty purl AND a digest would pass as "digest only".
+// The same goes for a JSON null in place of any of the three fields.
 //
 // Only the parser still knows what the client really sent. So the parser
 // rejects an empty field, before validation runs. This fails closed: the

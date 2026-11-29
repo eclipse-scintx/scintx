@@ -16,8 +16,8 @@ import (
 // This file holds helpers for the adapter execution tests (#97).
 
 // mustSubmit submits an artifact and stops the test when the submit fails.
-// The tests used to drop this error. A failed submit then showed up later as
-// a confusing status timeout on an empty submission ID.
+// A dropped submit error would show up later as a confusing status timeout
+// on an empty submission ID.
 func mustSubmit(t *testing.T, orch *Orchestrator, artifact api.ArtifactInput) api.Submission {
 	t.Helper()
 	sub, err := orch.Submit(context.Background(), artifact)

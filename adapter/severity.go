@@ -16,11 +16,6 @@ import (
 // ("NaN", "Inf", "1e1", "0x1p3", "-0") are not scores and are refused.
 var cvssNumberRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
-// This file provides shared severity normalization and string deduplication
-// helpers so all provider adapters map upstream severity labels, numeric CVSS
-// base scores (0.0–10.0), and CVSS v3/v4 vector strings onto the standardized
-// SCINTX Severity scale (#72, #98).
-
 // ParseSeverityLabel maps common upstream severity and Linux distribution
 // urgency strings ("CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW",
 // "NEGLIGIBLE", "UNIMPORTANT", "INFO", "INFORMATIONAL", "NONE") to Severity.
@@ -42,7 +37,8 @@ func ParseSeverityLabel(raw string) (Severity, bool) {
 }
 
 // SeverityFromCVSSScore maps a numeric CVSS base score string in [0.0, 10.0],
-// a CVSS v3.0/v3.1/v4.0 vector string, or a qualitative label to Severity.
+// a CVSS v3.0/v3.1/v4.0 vector string, or a qualitative label to Severity,
+// so all provider adapters rate findings on one scale (#72, #98).
 //
 // It also reads CVSS v2.0 vectors, with or without the "CVSS:2.0/" prefix.
 // CVSS v2.0 defines no qualitative ratings of its own, so a v2.0 score is

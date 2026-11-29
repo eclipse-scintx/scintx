@@ -80,8 +80,6 @@ func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, lease
 //     caller should look at the next row. That happens when the candidate
 //     was out of attempts (it is marked failed here) or when another worker
 //     changed the row first (the guarded UPDATE touched no row).
-//     Before, this flag was called "exhausted" and was also set for the lost
-//     race, which was misleading.
 //   - found: false when no row is claimable at all,
 //   - an error.
 func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, bool, error) {

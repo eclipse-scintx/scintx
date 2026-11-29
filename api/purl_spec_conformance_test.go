@@ -15,11 +15,9 @@ import (
 
 // This test runs the official Package URL test vectors (#96).
 //
-// It used to be a list of 21 hand-written cases, three of which were SCINTX
-// exceptions to the specification. The name "official conformance suite" was
-// not true for that list. Now the test reads the real vectors, copied
-// unchanged from package-url/purl-spec (see testdata/purl-spec/README.md),
-// and there are no exceptions left.
+// It reads the real vectors, copied unchanged from package-url/purl-spec
+// (see testdata/purl-spec/README.md). SCINTX makes no exceptions to the
+// specification.
 
 // specVector is one official test vector. Input and ExpectedOutput are a
 // string or a component object, depending on TestType.

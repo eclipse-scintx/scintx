@@ -15,8 +15,7 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 )
 
-// This file holds the lease heartbeat. It was split out of execution.go to
-// keep each file small.
+// This file holds the lease heartbeat.
 
 // leaseDeadlineReached reports whether this worker must stop.
 //
@@ -70,9 +69,8 @@ func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec c
 		// database. If it were, this worker could keep running after another
 		// worker was already allowed to claim the submission.
 		//
-		// So it starts from claimedAt, not from "now". The old code used the
-		// time this goroutine started, which is later by however long the
-		// claim query took.
+		// So it starts from claimedAt, not from "now". This goroutine starts
+		// later than the claim, by however long the claim query took.
 		//
 		// The rule "at most one worker holds an unexpired lease" depends
 		// on this. It breaks if the deadline is taken from a fresh clock
@@ -106,8 +104,8 @@ func (o *Orchestrator) startLeaseHeartbeat(execCtx context.Context, cancelExec c
 				if err == nil {
 					// Same rule as above. The store set the lease to
 					// now + leaseDuration, with "now" taken BEFORE the call.
-					// The old code took a fresh time after the call, which
-					// was later by the round-trip time of the renewal.
+					// A fresh time taken after the call would be later by
+					// the round-trip time of the renewal.
 					leaseDeadline = now.Add(o.leaseDuration)
 					continue
 				}

@@ -12,10 +12,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file implements the canonical OSV v1 evaluation flow (#94, #96, #98).
-// All OSV.dev deviations from the canonical PURL specification are isolated
-// behind adaptPURL in conformance.go and conformance_vscode.go.
-
 // malwareIDPrefix identifies OSV malicious-package advisories (MAL-*).
 const malwareIDPrefix = "MAL-"
 

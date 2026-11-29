@@ -10,18 +10,14 @@ import (
 	"strings"
 )
 
-// This file implements the official FIRST.org CVSS v4.0 scoring algorithm
-// (Section 8: MacroVector Equivalence Classes and severity distance
-// interpolation) so CVSS:4.0/... vectors produce exact standard scores and
-// qualitative ratings rather than heuristic approximations (#94, #98).
-
-// requiredCVSSV4BaseMetrics lists the 11 mandatory CVSS v4.0 base metrics.
 var requiredCVSSV4BaseMetrics = []string{
 	"AV", "AC", "AT", "PR", "UI", "VC", "VI", "VA", "SC", "SI", "SA",
 }
 
 // cvssV4Score computes the official FIRST.org CVSS v4.0 numeric score in
-// [0.0, 10.0] from a "CVSS:4.0/..." vector string.
+// [0.0, 10.0] from a "CVSS:4.0/..." vector string (#94, #98). It follows
+// section 8 of the specification: MacroVector Equivalence Classes and
+// severity distance interpolation. The result is the exact standard score.
 //
 // The score includes the Threat and Environmental metrics when the vector
 // has them (CVSS-BT, CVSS-BE, CVSS-BTE in the words of the specification).

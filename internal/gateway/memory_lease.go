@@ -12,8 +12,7 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 )
 
-// This file holds the lease methods of the memory store. They were split out
-// of memory_store.go to keep each file small.
+// This file holds the lease methods of the memory store.
 
 // updateLease changes the lease of a "running" submission that the given
 // attempt owns. Every other caller is fenced with ErrStaleAttempt.

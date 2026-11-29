@@ -20,9 +20,8 @@ var postgresKeywordDSN = regexp.MustCompile(`(^|\s)(host|hostaddr|port|dbname|us
 // isPostgresDSN reports whether dsn points at PostgreSQL.
 //
 // It accepts the URL style ("postgres://...") and the keyword/value style.
-// Before, only the URL style was detected. A keyword/value DSN was then
-// treated as a SQLite file name, which created a file whose name contained
-// the database password.
+// A keyword/value DSN must not be treated as a SQLite file name. That would
+// create a file whose name contains the database password.
 func isPostgresDSN(dsn string) bool {
 	lower := strings.ToLower(strings.TrimSpace(dsn))
 	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") {
@@ -57,9 +56,9 @@ const sqlitePragmaQuery = "_txlock=immediate" +
 // sqliteDSNWithPragmas adds the pragmas above to dsn as "_pragma" query
 // parameters. The SQLite driver then runs them on EVERY new connection.
 //
-// Before, the pragmas were run once with a single Exec after opening. Most
-// of them only last for one connection. So if database/sql ever replaced the
-// connection, the busy timeout and the other settings were silently lost.
+// Most pragmas only last for one connection. A single Exec after opening
+// is not enough: if database/sql ever replaces the connection, the busy
+// timeout and the other settings would be silently lost.
 //
 // Our pragmas go first and the caller's own query string goes last, so a
 // "_pragma" the operator sets in the DSN still wins.

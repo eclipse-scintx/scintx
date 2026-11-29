@@ -90,7 +90,7 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		// An oversized upload is found while the body streams by. It is a
-		// validation failure (422), the same as before streaming was added.
+		// validation failure (422).
 		if errors.Is(err, api.ErrValidation) {
 			writeProblem(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 			return

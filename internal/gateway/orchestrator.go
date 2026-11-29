@@ -69,8 +69,7 @@ func NewOrchestrator(cfg *config.Config, store Store) *Orchestrator {
 }
 
 // NewOrchestratorWithBlobs is NewOrchestrator plus a blob store, which turns
-// on content uploads. It is a second constructor so the many callers that
-// never upload content did not have to change. The serve command uses it.
+// on content uploads. The serve command uses it.
 func NewOrchestratorWithBlobs(cfg *config.Config, store Store, blobs blob.Store) *Orchestrator {
 	return newOrchestrator(cfg, store, withBlobs(blobs))
 }
@@ -92,8 +91,7 @@ func NewOrchestratorWithExecutor(cfg *config.Config, store Store, blobs blob.Sto
 
 // newOrchestrator builds the orchestrator, applies opts, and only then starts
 // the workers. Settings must never change after the workers start: the
-// workers read them without a lock, so a later write is a data race. (Tests
-// used to set fields after construction, which the race detector caught.)
+// workers read them without a lock, so a later write is a data race.
 func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption) *Orchestrator {
 	if cfg == nil {
 		cfg = config.Default()
@@ -121,7 +119,6 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		idleNotify:           make(chan struct{}, 1),
 		stopCh:               make(chan struct{}),
 	}
-	// Apply options BEFORE starting any goroutine that reads these fields.
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -141,8 +138,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 	return o
 }
 
-// Submit and SubmitWithContent now live in submit.go. They moved there when
-// blob storage was added, to keep this file small.
+// Submit and SubmitWithContent are in submit.go.
 
 // DrainUntilIdle claims and executes all claimable submissions and waits for
 // all concurrent in-flight worker executions to finish.

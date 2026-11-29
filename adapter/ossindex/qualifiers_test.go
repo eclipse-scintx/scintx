@@ -35,8 +35,8 @@ func TestQualifiersSafeToRemove(t *testing.T) {
 }
 
 // TestQualifiersThatIdentifyAPackageFailClosed verifies that the adapter does
-// not remove a qualifier that says which package or version is meant. It used
-// to remove all of them, so OSS Index answered for a different package (#96).
+// not remove a qualifier that says which package or version is meant.
+// Removing it would make OSS Index answer for a different package (#96).
 func TestQualifiersThatIdentifyAPackageFailClosed(t *testing.T) {
 	for _, purl := range []string{
 		// Another registry: public or private, OSS Index does not index it.

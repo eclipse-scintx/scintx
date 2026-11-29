@@ -46,15 +46,14 @@ type ArtifactInput struct {
 	// Upload holds what the server measured while streaming an uploaded file
 	// (see HashContent). It is tagged json:"-" so a client can never set it.
 	//
-	// It replaces the old Content []byte, Filename, and MediaType fields. Those
-	// forced the whole upload into memory just to hash it. Only the hash and
-	// size were ever kept, so the bytes are no longer buffered at all.
+	// It holds no file bytes. Only the hash and size are kept, so the upload
+	// is never buffered in memory.
 	Upload *ContentMetadata `json:"-"`
 
 	// ContentMeta is the validated, public form of Upload. Only the server
 	// fills it in. It keeps its JSON tag because stored submissions are read
 	// back through it, but it is rejected when a client sends it.
-	// Updated from json:"content" to json:"contentMeta" to match #70.
+	// The JSON name "contentMeta" follows #70.
 	ContentMeta *ContentMetadata `json:"contentMeta,omitempty"`
 
 	// OpenContent opens a read stream to the uploaded artifact bytes when
@@ -99,8 +98,8 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 		maxBytes = DefaultMaxContentBytes
 	}
 	// A client must not hand us "contentMeta" metadata in JSON. The server
-	// computes it from real bytes. Before this check the object was silently
-	// dropped, so a request could look like it carried content when it did not.
+	// computes it from real bytes. Dropping the object silently would let a
+	// request look like it carried content when it did not.
 	if in.ContentMeta != nil {
 		return ArtifactInput{}, fmt.Errorf("%w: content metadata is computed by the server; upload the file with multipart/form-data", ErrValidation)
 	}
@@ -117,7 +116,6 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 		providedCount++
 	}
 	if in.Digest != nil {
-		// Normalize both algorithm and hex value to lowercase and trim whitespace.
 		out.Digest = &Digest{
 			Algorithm: strings.ToLower(strings.TrimSpace(in.Digest.Algorithm)),
 			Value:     strings.ToLower(strings.TrimSpace(in.Digest.Value)),

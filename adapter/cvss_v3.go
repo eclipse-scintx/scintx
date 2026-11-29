@@ -103,8 +103,8 @@ func cvssV3Scores(vector string) (base, temporal, environmental float64, ok bool
 			(1-cvssV3Requirement[m["AR"]]*cvssV3Impact[mod("A")]))
 	modImpact := 6.42 * miss
 	if mod("S") == "C" {
-		// CVSS v3.1 changed this one term. CVSS v3.0 uses (MISS - 0.02)^15.
-		// CVSS v3.1 uses (MISS * 0.9731 - 0.02)^13.
+		// The two versions differ in this one term. CVSS v3.0 uses
+		// (MISS - 0.02)^15. CVSS v3.1 uses (MISS * 0.9731 - 0.02)^13.
 		term := math.Pow(miss-0.02, 15)
 		if strings.HasPrefix(vector, "CVSS:3.1/") {
 			term = math.Pow(miss*0.9731-0.02, 13)

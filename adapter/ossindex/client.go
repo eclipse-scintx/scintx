@@ -15,10 +15,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file implements the HTTP client for Sonatype Guide's OSS Index
-// Compatibility API (POST /api/v3/component-report), including preemptive Basic
-// authentication and error classification (#95, #97).
-
 const (
 	// componentReportEndpoint is the OSS Index v3 component-report path supported
 	// by Sonatype Guide's OSS Index Compatibility API (#95).

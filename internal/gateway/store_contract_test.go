@@ -17,9 +17,8 @@ import (
 
 // The store contract is one set of checks that every Store must pass. It runs
 // against the memory store, SQLite, and (see postgres_test.go) PostgreSQL.
-// One shared contract keeps the backends from drifting apart. That drift is
-// how the SQL store came to allow "running -> accepted" while the memory
-// store refused it.
+// One shared contract keeps the backends from drifting apart, for example
+// one store allowing "running -> accepted" while another refuses it.
 
 func TestStoreContractMemory(t *testing.T) { runStoreContract(t, NewMemoryStore()) }
 

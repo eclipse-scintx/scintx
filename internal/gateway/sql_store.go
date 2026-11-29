@@ -53,12 +53,8 @@ func OpenSQLStore(dsn string) (*SQLStore, error) {
 	if !isPostgres {
 		// SQLite allows one writer at a time, so one connection is enough.
 		//
-		// This is also why SQLite is for ONE gateway process only. A claim
-		// opens a normal (deferred) transaction that reads first and writes
-		// second. When a second process holds the write lock in between,
-		// SQLite refuses the upgrade at once with SQLITE_BUSY, and the busy
-		// timeout does not help. Several gateway instances must share a
-		// PostgreSQL database instead (see the README).
+		// SQLite is supported for ONE gateway process only. Several gateway
+		// instances must share a PostgreSQL database instead (see the README).
 		db.SetMaxOpenConns(1)
 	} else {
 		db.SetMaxOpenConns(32)
@@ -100,21 +96,17 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	}
 	// "accepted" is only ever the first state. A submission that has been
 	// claimed (attempts > 0) must never go back to it. Without this check the
-	// generic UPDATE below moved a running row back to "accepted", which the
-	// state machine forbids and which MemoryStore already refused.
+	// generic UPDATE below would move a running row back to "accepted", which
+	// the state machine forbids and which MemoryStore refuses.
 	if sub.Status == api.SubmissionAccepted {
 		return fmt.Errorf("invalid submission state transition for %s: a claimed submission cannot return to %q", sub.ID, sub.Status)
 	}
 
-	// Fast path 2: Atomic fenced UPDATE enforcing both state machine and attempt token.
 	return s.execFencedTransition(ctx, sub, completedAt, string(payload))
 }
 
 func (s *SQLStore) execFencedTransition(ctx context.Context, sub api.Submission, completedAt sql.NullString, payload string) error {
 	var query string
-	// A switch on the status, one case per target state. It used to be an
-	// if / else-if chain. The behaviour is the same. The switch reads better
-	// and is what the linter asks for (staticcheck QF1003).
 	switch sub.Status {
 	case api.SubmissionCompleted, api.SubmissionPartial:
 		// Completed transitions are only valid from "running" and clear lease_until.

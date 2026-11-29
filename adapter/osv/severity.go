@@ -11,10 +11,6 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 )
 
-// This file extracts normalized SCINTX adapter.Severity values from OSV
-// advisory records using the shared canonical adapter severity and package
-// coordinate matching helpers (#94, #98).
-
 // metaKeyUrgency is used by Debian, Ubuntu, and Alpine OSV advisories under
 // affected[].ecosystem_specific to record qualitative urgency ratings.
 const metaKeyUrgency = "urgency"

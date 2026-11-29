@@ -73,7 +73,7 @@ func streamUpload(handler http.Handler, size int64) (int, string) {
 //
 // With streaming, each upload needs only a few small buffers, so the total
 // stays far below the size of even ONE file. If anyone ever buffers an
-// upload in memory again (io.ReadAll, ParseMultipartForm, ...), the total
+// upload in memory (io.ReadAll, ParseMultipartForm, ...), the total
 // jumps past 128 MiB and this test fails.
 func TestConcurrentUploadsDoNotGrowMemory(t *testing.T) {
 	if testing.Short() {

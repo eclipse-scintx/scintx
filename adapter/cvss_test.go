@@ -6,9 +6,6 @@ package adapter
 
 import "testing"
 
-// This file tests the CVSS v2.0 and v3.x scores and the strict vector
-// reader. The CVSS v4.0 scores are tested in cvss_v4_test.go.
-
 // TestCVSSV2Scores checks the three worked examples of the CVSS v2.0
 // specification (section 3.3). Each example gives a Base, a Temporal, and an
 // Environmental score.
@@ -91,7 +88,7 @@ func TestSeverityUsesTheMostRefinedScore(t *testing.T) {
 		// v4.0: Base 9.3 is critical. With E:U it is high.
 		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", SeverityCritical},
 		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:U", SeverityHigh},
-		// Plain numbers and labels still work.
+		// Plain numbers and labels are rated too.
 		{"9.8", SeverityCritical},
 		{" 7 ", SeverityHigh},
 		{"0.0", SeverityInfo},

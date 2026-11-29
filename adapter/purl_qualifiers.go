@@ -22,9 +22,9 @@ import "fmt"
 //
 // Any other qualifier fails closed with ErrUnsupportedInput.
 //
-// This logic used to live only in the OSS Index adapter. OSV.dev ignores
-// unknown qualifiers in the same way (it returned public npm findings for a
-// PURL that named a private registry), so the rule is shared now.
+// The rule is shared because more than one provider ignores unknown
+// qualifiers. OSS Index does, and so does OSV.dev: it returns public npm
+// findings for a PURL that names a private registry.
 func CheckQualifiers(providerSlug string, cp CanonicalPURL, honoured func(key string) bool) error {
 	eco := cp.Ecosystem()
 	for key, value := range cp.DecodedQualifiers() {

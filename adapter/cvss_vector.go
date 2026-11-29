@@ -92,7 +92,6 @@ func (g cvssGrammar) parse(vector string) (map[string]string, bool) {
 	return out, true
 }
 
-// hasPrefix reports whether segment is one of the allowed prefixes.
 func (g cvssGrammar) hasPrefix(segment string) bool {
 	return contains(g.prefixes, segment)
 }
@@ -107,7 +106,6 @@ func (g cvssGrammar) indexOf(key string) int {
 	return -1
 }
 
-// contains reports whether list holds want.
 func contains(list []string, want string) bool {
 	for _, item := range list {
 		if item == want {

@@ -14,7 +14,7 @@ import (
 )
 
 // readyzURL turns the listen address (the SCINTX_ADDR value) into the URL of
-// the local /readyz endpoint. It was split out of runHealth so a test can
+// the local /readyz endpoint. It is separate from runHealth so a test can
 // call it without a running server.
 func readyzURL(addr string) string {
 	addr = strings.TrimSpace(addr)

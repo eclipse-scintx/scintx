@@ -13,8 +13,7 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/blob"
 )
 
-// This file holds the two ways to create a submission. Submit moved here
-// from orchestrator.go when blob storage was added.
+// This file holds the two ways to create a submission.
 
 // Submit validates an artifact, persists a Submission in "accepted" state,
 // and wakes an idle worker to claim and execute it immediately.

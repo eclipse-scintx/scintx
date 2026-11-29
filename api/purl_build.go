@@ -86,7 +86,6 @@ func BuildPurl(in PurlComponents) (*ParsedPurl, error) {
 	return p, nil
 }
 
-// splitSegments splits on "/" and drops empty segments.
 // dropDotSegments returns segments without the "." and ".." entries.
 func dropDotSegments(segments []string) []string {
 	var out []string
@@ -98,6 +97,7 @@ func dropDotSegments(segments []string) []string {
 	return out
 }
 
+// splitSegments splits on "/" and drops empty segments.
 func splitSegments(s string) []string {
 	var out []string
 	for _, seg := range strings.Split(s, "/") {

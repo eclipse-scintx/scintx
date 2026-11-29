@@ -33,8 +33,8 @@ const DefaultMaxExecutionDuration = 15 * time.Minute
 
 // DefaultRetryBackoff is the wait before the first retry of an attempt that
 // failed with ErrRetryable. Each later retry waits twice as long (5s, 10s,
-// and so on). Before this existed a retry ran at once, so a provider that
-// answered "429 too many requests" used up every attempt within a millisecond.
+// and so on). Without a backoff, a provider that answers "429 too many
+// requests" would use up every attempt within a millisecond.
 const DefaultRetryBackoff = 5 * time.Second
 
 // ErrStaleAttempt is returned when a worker attempts to renew a lease or write
@@ -67,14 +67,12 @@ type Store interface {
 	// submission owned by the given attempt number.
 	//
 	// It only ever moves the lease FORWARD: the new lease is the later of
-	// the stored lease and now + leaseDuration. It used to set the lease to
-	// now + leaseDuration in every case. That had a flaw:
-	// an old renewal that arrived after a newer one moved the lease back,
-	// and a second worker could then claim the row too early.
+	// the stored lease and now + leaseDuration. Otherwise an old renewal
+	// that arrives after a newer one would move the lease back, and a
+	// second worker could then claim the row too early.
 	//
-	// (The orchestrator used to call this to delay a retry as well. A retry
-	// delay can be shorter than the current lease, so it now has its own
-	// method, DelayRetry.)
+	// A retry delay can be shorter than the current lease, so it has its
+	// own method, DelayRetry.
 	RenewLease(ctx context.Context, id string, attempt int, now time.Time, leaseDuration time.Duration) error
 	// DelayRetry sets lease_until to now + delay for a "running" submission
 	// owned by the given attempt number. A lease in the future stops any
@@ -84,8 +82,8 @@ type Store interface {
 	DelayRetry(ctx context.Context, id string, attempt int, now time.Time, delay time.Duration) error
 	// ReleaseLease clears the active lease_until timestamp for an in-flight
 	// "running" submission when a worker is interrupted by shutdown. The row
-	// can then be claimed again at once. (Retryable failures no longer use
-	// this. They wait out a backoff through DelayRetry instead.)
+	// can then be claimed again at once. Retryable failures do not use this.
+	// They wait out a backoff through DelayRetry.
 	ReleaseLease(ctx context.Context, id string, attempt int) error
 	// GetSubmission retrieves a submission by ID.
 	GetSubmission(ctx context.Context, id string) (api.Submission, bool, error)

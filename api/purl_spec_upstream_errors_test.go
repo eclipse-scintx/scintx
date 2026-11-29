@@ -16,13 +16,10 @@ package api_test
 var upstreamVectorErrors = map[string]string{
 	// The same input has two vectors. This "parse" vector wants an error
 	// because the key is not lowercase. The "validate" vector wants the key
-	// lowercased. Clause 5.6.6 and "How to parse" say to lowercase the key,
-	// so SCINTX passes the "validate" vector.
-	//
-	// More exactly: clause 5.6.6 says a key is made of lowercase letters,
-	// and "How to parse a PURL" says "the key is the lowercase left side".
-	// So a parser lowercases the key. One parser cannot both refuse this
-	// input and normalize it, and the two vectors ask for exactly that.
+	// lowercased. Clause 5.6.6 says a key is made of lowercase letters, and
+	// "How to parse a PURL" says "the key is the lowercase left side". So a
+	// parser lowercases the key, and SCINTX passes the "validate" vector.
+	// One parser cannot both refuse this input and normalize it.
 	`types/gem-test.json parse "pkg:gem/jruby-launcher@1.1.2?Platform=java"`:                   "contradicts the validate vector for the same input and clause 5.6.6",
 	`types/rpm-test.json parse "pkg:Rpm/fedora/curl@7.50.3-1.fc25?Arch=i386&Distro=fedora-25"`: "contradicts the validate vector for the same input and clause 5.6.6",
 	// The git definition marks namespace and name as case sensitive. This

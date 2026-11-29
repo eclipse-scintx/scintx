@@ -26,10 +26,10 @@ const publicFailureReason = "submission execution failed"
 // ErrNoExecutor is the outcome of running a submission when no execution hook
 // (no provider adapter) is installed.
 //
-// This is a fail-closed rule. Before, such a submission was marked
-// "completed" although nothing had checked the artifact, and a client could
-// read that as "clean". Now it is marked "failed" with noExecutorReason, so
-// no artifact is ever reported as done without a real scan.
+// This is a fail-closed rule. A client could read "completed" as "clean"
+// although nothing checked the artifact. So the submission is marked
+// "failed" with noExecutorReason, and no artifact is ever reported as done
+// without a real scan.
 var ErrNoExecutor = errors.New("no provider adapters are configured")
 
 // noExecutorReason is the public "error" text for ErrNoExecutor. It names no
@@ -45,8 +45,8 @@ const noExecutorReason = "no provider adapters are configured; the artifact was 
 //     abort immediately without touching storage.
 //  2. The hook returned nil: the work is done, so record "completed". This
 //     comes before the shutdown and timeout checks on purpose. A run that
-//     finished right at the deadline, or right as a shutdown began, used to
-//     be thrown away or marked failed.
+//     finished right at the deadline, or right as a shutdown began, must
+//     not be thrown away or marked failed.
 //     With no hook installed at all, the submission is failed instead
 //     (ErrNoExecutor), because nothing scanned it.
 //  3. Parent context canceled (graceful shutdown timeout):
@@ -78,7 +78,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	defer func() {
 		if r := recover(); r != nil {
 			stopHeartbeat()
-			// Always log a panic. It used to vanish when the lease was lost.
+			// Always log a panic, even when the lease is lost.
 			// The panic value stays out of the public error field.
 			log.Error("submission execution panicked", "panic", r, "stack", string(debug.Stack()))
 			if !leaseLost.Load() {
@@ -113,7 +113,6 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	// After this call leaseLost can no longer change.
 	stopHeartbeat()
 
-	// partial is true when some adapter succeeded and some adapter failed.
 	partial := isPartialResult(hookErr)
 	switch {
 	case leaseLost.Load() || errors.Is(hookErr, ErrStaleAttempt):

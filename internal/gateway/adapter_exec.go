@@ -69,8 +69,7 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		// Record provenance for every registered adapter explaining that none
 		// supported the submitted artifact input or PURL ecosystem before failing closed (#97, #98).
 		// what names the unsupported input. Both messages below are built from
-		// it. The old code cut the second message out of the first by length,
-		// which broke silently if the wording of the first one changed.
+		// it.
 		what := fmt.Sprintf("%s artifacts", inputType)
 		if inputType == adapter.InputTypePURL {
 			if purlType, pErr := api.PurlType(artIn.PURL); pErr == nil && purlType != "" {
@@ -163,8 +162,8 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 			panic(p)
 		}
 	}
-	// Log every adapter failure here. A permanent failure of one adapter no
-	// longer fails the submission when another adapter answered (see
+	// Log every adapter failure here. A permanent failure of one adapter
+	// does not fail the submission when another adapter answered (see
 	// selectAdapterError in adapter_errors.go), so this log line and the
 	// errored report are the only places where it shows up.
 	for i, err := range errs {

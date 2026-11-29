@@ -38,7 +38,6 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		},
 		{
 			// PR:L with full vulnerable + subsequent impact (MacroVector 100100 = 9.4 Critical).
-			// Previously misclassified as High by the heuristic.
 			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H",
 			wantScore: 9.4,
 			wantSev:   SeverityCritical,
@@ -64,14 +63,12 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		{
 			// Physical attack with high complexity, requirements, privileges, active UI,
 			// and single high confidentiality impact (MacroVector 211200 = 4.1 Medium).
-			// Previously misclassified as High by the heuristic.
 			vector:    "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
 			wantScore: 4.1,
 			wantSev:   SeverityMedium,
 		},
 		{
 			// Same physical attack with Unreported exploit maturity E:U (MacroVector 211220 = 0.6 Low).
-			// Previously misclassified as High by the heuristic.
 			vector:    "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:U",
 			wantScore: 0.6,
 			wantSev:   SeverityLow,

@@ -43,9 +43,8 @@ func TestSQLiteDSNWithPragmas(t *testing.T) {
 	}
 }
 
-// TestSQLitePragmasApplyToEveryConnection is the regression test for pragmas
-// that were set once on the first connection. The test throws that connection
-// away and checks that a brand-new one still has the settings.
+// TestSQLitePragmasApplyToEveryConnection throws the first connection away
+// and checks that a brand-new one still has the pragmas.
 func TestSQLitePragmasApplyToEveryConnection(t *testing.T) {
 	store, err := OpenSQLStore("file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "pragma.db")))
 	if err != nil {
@@ -75,8 +74,8 @@ func TestSQLitePragmasApplyToEveryConnection(t *testing.T) {
 }
 
 // TestSQLiteClaimQueryUsesQueueIndex checks the query plan of the claim
-// query. With the old index SQLite had to sort the whole backlog on every
-// claim, which shows up in the plan as "USE TEMP B-TREE FOR ORDER BY".
+// query. A claim that sorts the whole backlog shows up in the plan as
+// "USE TEMP B-TREE FOR ORDER BY".
 func TestSQLiteClaimQueryUsesQueueIndex(t *testing.T) {
 	store, err := OpenSQLStore("file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "plan.db")))
 	if err != nil {

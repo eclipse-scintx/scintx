@@ -14,11 +14,7 @@ import (
 // ECMA-427 clause 5 (package-url/purl-spec, docs/specification/standard) and
 // the registered type definitions (see purl_types.go).
 //
-// The parser used to differ from the specification on purpose in three
-// places (golang, vscode-extension, pypi), and by accident in several more
-// (":" was percent-encoded, a subpath with a leading "/" was refused, an
-// encoded space was refused, type rules were missing). All of that is gone.
-// The canonical form is now exactly the one the specification gives.
+// The canonical form is exactly the one the specification gives.
 // TestPurlSpecOfficialVectors runs the official test vectors to prove it.
 //
 // A provider that needs something else, such as the exact letter case a
@@ -26,15 +22,14 @@ import (
 // conformance.go). See SubmittedNamespace below.
 
 // There is no length limit on a Package URL. The specification sets none, so
-// the parser sets none either. (A MaxPurlLength of 2048 bytes used to be
-// enforced here. It refused PURLs that the specification allows.) What
-// bounds the input is the size limit of the HTTP request, in
-// internal/server. That is a limit of the transport, and it answers as one.
+// the parser sets none either. What bounds the input is the size limit of
+// the HTTP request, in internal/server. That is a limit of the transport,
+// and it answers as one.
 
 var (
 	// purlTypeRe is the type rule of clause 5.6.2: ASCII letters, digits,
-	// "." and "-", starting with a letter. "+" used to be allowed here. The
-	// specification does not allow it.
+	// "." and "-", starting with a letter. The specification does not allow
+	// "+".
 	purlTypeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9.-]*$`)
 	// qualifierKeyRe is the key rule of clause 5.6.6. It is matched after the
 	// key was lowercased.

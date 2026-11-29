@@ -11,8 +11,7 @@ import (
 )
 
 // This file holds the lease methods of the SQL store, and the rule for which
-// clock a lease uses. The methods were split out of sql_claim.go to keep
-// each file small.
+// clock a lease uses.
 
 // Which clock does a lease use?
 //

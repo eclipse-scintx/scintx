@@ -12,12 +12,9 @@
 #   6. Restarts the gateway and verifies submission persistence across restart
 #   7. Demonstrates a validation failure (HTTP 422)
 #
-# This demo is no longer offline. The gateway now runs the OSV provider
-# adapter, so step 4 needs network access to the OSV API (https://api.osv.dev,
-# or the mirror set in SCINTX_OSV_BASE_URL). No credentials are needed.
-# The old demo expected every submission to fail with "no provider adapters".
-# That stopped being true once the OSV adapter was wired in, and the demo
-# failed on every run.
+# This demo needs network access. The gateway runs the OSV provider adapter,
+# so step 4 calls the OSV API (https://api.osv.dev, or the mirror set in
+# SCINTX_OSV_BASE_URL). No credentials are needed.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -89,9 +86,9 @@ SUB_ID="$(printf '%s' "${SUB_JSON}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
 # The wait is up to 40 seconds. A provider call that fails with a retryable
 # error is retried after 5s and then 10s, so a final "failed" can take a while.
 #
-# The status is read from the start of the JSON only. The response now also
+# The status is read from the start of the JSON only. The response also
 # holds provider reports, and each check inside a report has its own "status"
-# field. The old pattern matched the last one ("evaluated"), not the
+# field. A looser pattern would match the last one ("evaluated"), not the
 # submission's own status.
 STATUS=""
 for _ in $(seq 1 200); do

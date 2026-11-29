@@ -91,7 +91,6 @@ func TestMaxExecutionDurationTimeout(t *testing.T) {
 		<-execCtx.Done()
 		return execCtx.Err()
 	}
-	// Settings go in before the workers start (see withTestSettings).
 	orch := newOrchestrator(config.Default(), store, withTestSettings(10*time.Millisecond, 25*time.Millisecond, hook))
 	defer orch.Shutdown()
 
@@ -138,7 +137,6 @@ func TestHeartbeatLocalLeaseExpiryOnDBPartition(t *testing.T) {
 		}
 		return nil
 	}
-	// Settings go in before the workers start (see withTestSettings).
 	orch := newOrchestrator(config.Default(), ps, withTestSettings(12*time.Millisecond, 5*time.Second, hook))
 	defer orch.Shutdown()
 
@@ -171,7 +169,6 @@ func TestShutdownReleasesActiveLeaseImmediately(t *testing.T) {
 		<-execCtx.Done()
 		return execCtx.Err()
 	}
-	// Settings go in before the workers start (see withTestSettings).
 	orch := newOrchestrator(config.Default(), store, withTestSettings(30*time.Second, 0, hook))
 
 	sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})

@@ -22,8 +22,9 @@ import (
 // shutdown, retried after a backoff, or saved as completed.
 
 // TestGracefulShutdownsDoNotConsumeAttempts restarts the gateway four times
-// in the middle of a long scan. Before the fix, the third restart used up the
-// last attempt and the scan failed with "exceeded maximum execution attempts".
+// in the middle of a long scan. If interrupted attempts counted toward the
+// cap, the third restart would use up the last attempt and the scan would
+// fail with "exceeded maximum execution attempts".
 func TestGracefulShutdownsDoNotConsumeAttempts(t *testing.T) {
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "deploys.db"))
 	ctx := context.Background()

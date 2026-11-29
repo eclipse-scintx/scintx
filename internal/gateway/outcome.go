@@ -15,7 +15,7 @@ import (
 
 // This file holds the final storage writes of one execution attempt:
 // completed, failed, retry later, and released for shutdown. Every write
-// logs its error. They used to be dropped, which hid storage problems.
+// logs its error, so storage problems stay visible.
 
 // finalWriteTimeout bounds each of those final writes.
 const finalWriteTimeout = 10 * time.Second
@@ -55,9 +55,9 @@ func (o *Orchestrator) completeSubmission(sub api.Submission, status api.Submiss
 		log.Warn("completed result discarded: a newer attempt owns this submission")
 	default:
 		// Do NOT mark the submission failed here. The work succeeded and only
-		// the save failed. The old code turned one brief database error into
-		// a permanent "failed". Now the row stays "running", its lease runs
-		// out, and a worker runs it again.
+		// the save failed. One brief database error must not become a
+		// permanent "failed". The row stays "running", its lease runs out,
+		// and a worker runs it again.
 		log.Error("saving the completed result failed; the submission will run again after its lease expires", "error", err)
 	}
 }
@@ -82,7 +82,6 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
 		// this submission (or the newer attempt that owns it) still runs.
 		return
 	}
-	// The failed state is saved and final. Delete the uploaded bytes now.
 	o.deleteContent(*sub)
 }
 
@@ -95,12 +94,12 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
 // (see pollLoop in worker.go), so the retry starts up to one second after
 // the delay has run out.
 //
-// The old code cleared the lease instead. The retry then ran at once, and a
-// provider answering "429" used up every attempt within a millisecond.
+// Clearing the lease instead would run the retry at once, and a provider
+// answering "429" would use up every attempt within a millisecond.
 //
-// This used to call RenewLease. RenewLease now only moves a lease forward
-// (see the Store interface), and a retry delay is often shorter than the
-// lease that is left. So the delay has its own store method.
+// RenewLease cannot set the delay. It only moves a lease forward (see the
+// Store interface), and a retry delay is often shorter than the lease that
+// is left. So the delay has its own store method.
 func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
 	delay := o.retryDelay(sub)
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
@@ -115,7 +114,6 @@ func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
 		}
 	}
 	if err := o.store.DelayRetry(ctx, sub.ID, sub.Attempts, time.Now(), delay); err != nil {
-		// Nothing more to do. The current lease still runs out by itself.
 		log.Error("scheduling the retry failed; it will run when the current lease expires", "error", err)
 	}
 }
@@ -124,13 +122,13 @@ func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
 // attempt short. It does two things:
 //
 //  1. It adds one to Interruptions, so this attempt does not count toward
-//     the attempt cap. Before, each deploy during a long scan used up one
-//     attempt, and the third deploy failed the scan for good.
+//     the attempt cap. Otherwise each deploy during a long scan would use
+//     up one attempt, and the third deploy would fail the scan for good.
 //  2. It clears the lease, so the next gateway instance can claim the
 //     submission with no wait.
 //
-// These are two writes. If the first fails, the attempt simply counts as
-// before. If the second fails, the lease runs out by itself.
+// These are two writes. If the first fails, the attempt counts toward the
+// cap. If the second fails, the lease runs out by itself.
 func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	ctx, cancel := finalWriteContext()

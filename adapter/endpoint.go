@@ -9,10 +9,8 @@ import (
 	"strings"
 )
 
-// This file keeps secrets out of the provider endpoint recorded in
+// RedactEndpoint returns rawURL in a form that is safe to store in
 // ProviderReport.ResponseMetadata (#98).
-
-// RedactEndpoint returns rawURL in a form that is safe to store in a report.
 // It keeps the scheme, host, and path. It drops the user info, the query, and
 // the fragment.
 //

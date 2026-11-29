@@ -112,7 +112,7 @@ func TestAlpineRequiresDistroQualifier(t *testing.T) {
 
 // TestFallbackNamesArePercentDecoded verifies that fallback queries send the
 // plain package name to OSV. The canonical PURL encodes "+" as "%2B". Sending
-// the encoded name matched nothing and reported the package as clean (#96).
+// the encoded name matches nothing and reports the package as clean (#96).
 func TestFallbackNamesArePercentDecoded(t *testing.T) {
 	for _, tc := range []struct {
 		purl, ecosystem, name, version string

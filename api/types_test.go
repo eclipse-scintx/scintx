@@ -113,8 +113,7 @@ func TestValidateAndNormalizeArtifact(t *testing.T) {
 	}
 }
 
-// TestValidateUploadedContent covers the streamed upload path. It was split
-// from the test above when uploads stopped being buffered in memory.
+// TestValidateUploadedContent covers the streamed upload path.
 func TestValidateUploadedContent(t *testing.T) {
 	validDigest := &Digest{Algorithm: "sha256", Value: strings.Repeat("a", 64)}
 	contentBytes := []byte("hello world")
@@ -185,8 +184,7 @@ func TestValidateUploadedContent(t *testing.T) {
 		t.Fatal("expected error for an empty upload")
 	}
 
-	// A client must not supply server-computed content metadata. Before the
-	// fix this object was silently dropped and the request was accepted.
+	// A client must not supply server-computed content metadata.
 	if _, err := ValidateAndNormalizeArtifact(ArtifactInput{
 		PURL:        "pkg:npm/lodash@4.17.20",
 		ContentMeta: &ContentMetadata{SHA256: expectedHex, SizeBytes: 11},

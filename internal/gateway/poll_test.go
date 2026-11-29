@@ -15,15 +15,8 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/config"
 )
 
-// These tests cover the poll timer (pollLoop in worker.go).
-//
-// Before, every worker had its own 100 millisecond ticker. An idle gateway
-// then ran (workers x 10) empty claim transactions per second. Now there is
-// one timer for the whole gateway. The tests check three things:
-//
-//  1. An idle gateway claims at most once per tick.
-//  2. Work that turns up without a wake signal is still found.
-//  3. One wake is enough to start several workers.
+// These tests cover the poll timer (pollLoop in worker.go). There is one
+// timer for the whole gateway, not one per worker.
 
 // countingStore counts the claim calls that have returned.
 type countingStore struct {
@@ -95,8 +88,8 @@ func TestIdleGatewayClaimsAtMostOncePerTick(t *testing.T) {
 	got := store.claims.Load()
 	elapsed := time.Since(start)
 	ticks := int64(elapsed / poll)
-	// One claim per tick, plus the startup claims. The old code made one
-	// claim per tick PER WORKER, which is about eight times this limit.
+	// One claim per tick, plus the startup claims. One claim per tick PER
+	// WORKER would be about eight times this limit.
 	if limit := startupClaims + ticks; got > limit {
 		t.Fatalf("idle gateway made %d claims in %v; want at most %d (one per %v tick)", got, elapsed, limit, poll)
 	}

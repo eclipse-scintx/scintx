@@ -25,7 +25,7 @@ import (
 )
 
 // warnAboutRiskyDefaults logs a warning for each default that is fine for a
-// local demo but unsafe or misleading in production. Both used to be silent.
+// local demo but unsafe or misleading in production.
 func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator) {
 	if cfg.Auth.BearerToken == "" {
 		slog.Warn("no bearer token is configured: anyone who can reach this address can create and read submissions; " +
@@ -58,8 +58,7 @@ func runServe() error {
 	// listener that fails to start). On a normal shutdown srv.Shutdown has
 	// already closed the store, and closing it a second time does nothing.
 	// The process is exiting and nothing can act on a close error, so the
-	// error is dropped on purpose. It was dropped before too, but silently.
-	// The linter (errcheck) flagged that, so it is now spelled out.
+	// error is dropped on purpose.
 	defer func() { _ = store.Close() }()
 
 	// Open the blob directory now, before serving. A missing or read-only
@@ -100,10 +99,9 @@ func runServe() error {
 			"instanceId", cfg.Gateway.InstanceID,
 			"version", cfg.Gateway.Version,
 			"listenAddr", cfg.Gateway.ListenAddr,
-			// The revision is a short hash of the resolved configuration. It
-			// was computed before but never shown. Logging it lets an
-			// operator see at a glance whether two instances run the same
-			// configuration.
+			// The revision is a short hash of the resolved configuration.
+			// Logging it lets an operator see at a glance whether two
+			// instances run the same configuration.
 			"configRevision", cfg.Revision,
 		)
 		if serveErr := srv.Start(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {

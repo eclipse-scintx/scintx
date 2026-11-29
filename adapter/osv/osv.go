@@ -26,7 +26,9 @@ const (
 	// AdapterVersion is the semantic version of this OSV adapter implementation.
 	AdapterVersion = "1.0.0"
 
-	// DefaultTimeout bounds each HTTP request when no custom http.Client is supplied.
+	// DefaultTimeout is the timeout of the http.Client that NewAdapter builds
+	// when none is supplied. Evaluate applies the client's timeout to the
+	// whole evaluation: every page, fallback query, and record fetch together.
 	DefaultTimeout = 30 * time.Second
 )
 

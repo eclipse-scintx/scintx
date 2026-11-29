@@ -15,34 +15,30 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/blob"
 )
 
-// This file parses multipart/form-data submissions. It was split out of
-// handlers.go to keep each file small.
+// This file parses multipart/form-data submissions.
 
 // maxTextFieldBytes caps the "purl" and "digest" text fields. It is 1 MiB,
 // the same size the JSON body may have (see parseJSONSubmission), so both
 // request forms accept the same Package URLs. A Package URL has no length
-// limit of its own. (This cap used to be 4096 bytes, sized for a 2048-byte
-// PURL limit that is gone.)
+// limit of its own.
 const maxTextFieldBytes = 1 << 20
 
 // parseMultipartSubmission reads a multipart/form-data submission as a stream.
 //
-// It replaces r.ParseMultipartForm, r.FormValue, and io.ReadAll. That older
-// approach had three problems:
+// It reads the parts one by one instead of calling r.ParseMultipartForm and
+// r.FormValue. That enforces three rules:
 //
-//  1. r.FormValue also reads the URL query string. So "?purl=..." overrode
-//     the body field and skipped the unknown-field check.
-//  2. A repeated "purl" field was accepted and the first value silently won.
-//  3. The whole upload was copied into memory (up to 64 MiB per request).
-//
-// Reading the parts one by one fixes all three. Only the request body is
-// read, each field may appear once, and the file is hashed as it streams by.
+//  1. Only the request body is read. r.FormValue also reads the URL query
+//     string, so "?purl=..." could override the body field and skip the
+//     unknown-field check.
+//  2. Each field may appear once. A repeated field is an error, so the
+//     gateway never guesses which value wins.
+//  3. The file is never held in memory. It is hashed as it streams by, and
+//     each upload uses one small copy buffer, however large the file is.
+//     That keeps memory flat when many uploads arrive at once.
 //
 // The file is also written to blob storage as it streams by, so a provider
-// adapter can read it later. (Before blob storage existed, the bytes were
-// only hashed and then dropped.) The file is still never held in memory:
-// each upload uses one small copy buffer, however large the file is. That
-// keeps memory flat when many uploads arrive at once.
+// adapter can read it later.
 func (s *Server) parseMultipartSubmission(w http.ResponseWriter, r *http.Request) (createSubmissionRequest, error) {
 	maxBytes := s.cfg.Gateway.MaxContentBytes
 	// Hard cap on the whole body: the file limit plus 1 MiB for the framing.
@@ -87,10 +83,9 @@ func (s *Server) parseMultipartSubmission(w http.ResponseWriter, r *http.Request
 		switch {
 		case name == "purl" && !isFile:
 			req.Artifact.PURL, err = readTextField(part, name)
-			// An empty purl field used to count as "no purl". Sent next to
-			// a digest or a file, it was dropped without a word. Now it is
-			// an error (see empty_fields.go). An empty digest field was
-			// already rejected: api.ParseDigest sees to that below.
+			// An empty purl field is an error (see empty_fields.go). An
+			// empty digest field is rejected too: api.ParseDigest sees to
+			// that below.
 			if err == nil && isBlank(req.Artifact.PURL) {
 				err = errEmptyField(name)
 			}
@@ -138,10 +133,9 @@ func readTextField(part *multipart.Part, name string) (string, error) {
 // was measured. The filename and media type are still untrusted here. They
 // are checked later by api.ValidateAndNormalizeArtifact.
 //
-// It was called hashUploadPart before blob storage was added. It now also
-// writes the file to staged. The TeeReader does this: every chunk that the
-// hash reads from the request is written to staged first. So the hash and
-// the stored bytes always match, and the file is read only once.
+// It also writes the file to staged. The TeeReader does this: every chunk
+// that the hash reads from the request is written to staged first. So the
+// hash and the stored bytes always match, and the file is read only once.
 //
 // HashContent stops reading at maxBytes+1, so an oversized upload can never
 // write more than that to disk.

@@ -18,8 +18,8 @@ import (
 )
 
 // These tests cover OSV-6 and OSV-7 in docs/CONFORMANCE.md, and the way the
-// client's spelling reaches the VS Code rules (OSV-2) now that the canonical
-// PURL of a vscode-extension is lowercase (#96).
+// client's spelling reaches the VS Code rules (OSV-2). The canonical PURL of
+// a vscode-extension is lowercase (#96).
 
 // TestOSVRefusesQualifiersItIgnores checks OSV-6: a qualifier that OSV.dev
 // does not read must stop the evaluation before any request is sent.

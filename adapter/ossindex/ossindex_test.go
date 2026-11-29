@@ -169,8 +169,8 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 		t.Fatalf("expected explicit Basic Auth user/token, got (%q, %q)", gotUser, gotPass)
 	}
 
-	// Verify the version is sent exactly as submitted. The 'v' prefix used to be
-	// stripped. A live check showed the API handles 'v' on Go by itself (#96).
+	// Verify the version is sent exactly as submitted. A live check showed the
+	// API handles 'v' on Go by itself (#96).
 	if _, err := basicAdapter.Evaluate(context.Background(), adapter.EvaluationRequest{
 		Artifact:              adapter.ArtifactInput{PURL: "pkg:golang/golang.org/x/text@v0.3.7"},
 		RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
@@ -190,7 +190,7 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 	}
 	// Composer versions must keep their 'v'. OSS Index matches the version
 	// exactly as Packagist lists it: "laravel/framework@v8.0.0" has advisories
-	// and "@8.0.0" has none. Stripping the 'v' reported it as clean (#96).
+	// and "@8.0.0" has none. Without the 'v' it would look clean (#96).
 	for _, purl := range []string{"pkg:composer/laravel/framework@v8.0.0", "pkg:composer/guzzlehttp/guzzle@7.4.0", "pkg:cargo/v8@v8"} {
 		if _, coord, err := validateAndMapPURL(purl); err != nil || coord != purl {
 			t.Fatalf("expected %q to be sent unchanged, got coord=%q err=%v", purl, coord, err)

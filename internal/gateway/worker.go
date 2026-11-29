@@ -11,16 +11,14 @@ import (
 	"time"
 )
 
-// This file holds the worker pool loop. It was split out of orchestrator.go
-// to keep each file small. The worker goroutines only READ orchestrator
-// settings (leaseDuration, maxAttempts, execHook). Those settings must be
-// final before the workers start, which newOrchestrator guarantees.
+// This file holds the worker pool loop. The worker goroutines only READ
+// orchestrator settings (leaseDuration, maxAttempts, execHook). Those
+// settings must be final before the workers start, which newOrchestrator
+// guarantees.
 
 // claimErrorLogInterval is the shortest gap between two "claim failed" log
 // lines. A claim is retried on every poll tick and on every new submission,
-// so an unthrottled log would flood during a database outage. (This comment
-// used to say "every idle worker retries about ten times per second". That
-// is no longer true: see pollLoop.)
+// so an unthrottled log would flood during a database outage.
 const claimErrorLogInterval = 5 * time.Second
 
 // defaultPollInterval is how often the gateway looks for work that became
@@ -32,10 +30,10 @@ const claimErrorLogInterval = 5 * time.Second
 //  3. A submission that another gateway accepted, when several gateways
 //     share one database.
 //
-// It used to be 100 milliseconds. One second is small next to the 5 and 30
-// seconds above, and it means ten times fewer empty claim transactions. The
-// price: work of these three kinds can start up to one second later. A new
-// submission on this gateway is not affected. Submit wakes a worker at once.
+// One second is small next to the 5 and 30 seconds above, and it keeps empty
+// claim transactions rare. The price: work of these three kinds can start up
+// to one second later. A new submission on this gateway is not affected.
+// Submit wakes a worker at once.
 const defaultPollInterval = time.Second
 
 // claimAndExecuteOne atomically claims a single eligible submission and executes
@@ -70,7 +68,7 @@ func (o *Orchestrator) claimAndExecuteOne(ctx context.Context, stopOnShutdown bo
 	claimedAt := time.Now()
 	sub, ok, err := o.store.ClaimNextSubmission(ctx, claimedAt, o.leaseDuration, o.maxAttempts)
 	if err != nil {
-		// This error used to be dropped, so a database outage was invisible.
+		// Without this log line a database outage is invisible.
 		o.logClaimError(err)
 		return false
 	}
@@ -113,10 +111,10 @@ func (o *Orchestrator) signalWake() {
 // signal. The signal comes from Submit (new work), from another worker that
 // just claimed something (there may be more), or from pollLoop (the timer).
 //
-// Each worker used to have its own poll ticker here. Then every idle worker
-// ran an empty claim transaction every 100 milliseconds: 160 per second on a
-// 16-worker gateway with nothing to do. Now one pollLoop ticks for the whole
-// gateway, and a worker only sleeps on wakeCh.
+// A worker has no poll ticker of its own. With one ticker per worker, an
+// idle gateway would run one empty claim transaction per worker on every
+// tick. One pollLoop ticks for the whole gateway, and a worker only sleeps
+// on wakeCh.
 func (o *Orchestrator) workerLoop() {
 	defer o.wg.Done()
 	for {

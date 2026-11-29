@@ -66,10 +66,6 @@ func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.Erro
 
 // TestPermanentAdapterFailureEndsAsPartial runs OSV and OSS Index where only
 // OSS Index fails with a permanent error: the provider refuses the token.
-//
-// This test used to send a PURL with a private repository_url, which only
-// OSS Index refused. OSV now refuses that PURL too (OSV-6), so that case
-// moved to TestPURLRefusedByEveryAdapterFails below.
 func TestPermanentAdapterFailureEndsAsPartial(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

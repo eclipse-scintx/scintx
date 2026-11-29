@@ -30,10 +30,9 @@ func (c *purlComponents) parsePath(path string) error {
 	// specification says "split once from right on '@'". Looking only at the
 	// last segment keeps the "@" of an npm scope ("@babel/core") out of it.
 	// A name may hold an unencoded "@" itself ("node@20@20.10.0" in brew).
-	// The old code refused a second "@".
 	if at := strings.LastIndexByte(path, '@'); at > strings.LastIndexByte(path, '/') {
 		// An "@" with nothing after it gives an empty version. That is the
-		// same as no version. The old code refused it.
+		// same as no version.
 		var err error
 		if c.version, err = decodePurlComponent(path[at+1:], "version"); err != nil {
 			return err
@@ -53,9 +52,8 @@ func (c *purlComponents) parsePath(path string) error {
 			return err
 		}
 		// A segment that is "." or ".." is kept as it is. The specification
-		// forbids these two only in the subpath (clause 5.6.7). They used to
-		// be refused here too. That was stricter than the specification.
-		// A PURL is not a file path: no code may resolve these segments.
+		// forbids these two only in the subpath (clause 5.6.7). A PURL is
+		// not a file path: no code may resolve these segments.
 		segments = append(segments, decoded)
 	}
 	if len(segments) == 0 {
@@ -90,8 +88,7 @@ func parseQualifiers(raw string) (map[string]string, error) {
 		if pair == "" {
 			continue
 		}
-		// Split once from the left. The value may hold "=" itself. The old
-		// code refused that.
+		// Split once from the left. The value may hold "=" itself.
 		rawKey, rawValue, found := strings.Cut(pair, "=")
 		key := strings.ToLower(rawKey)
 		if !found || !qualifierKeyRe.MatchString(key) {
@@ -104,8 +101,7 @@ func parseQualifiers(raw string) (map[string]string, error) {
 		if _, exists := out[key]; exists {
 			return nil, fmt.Errorf("duplicate purl qualifier %q", key)
 		}
-		// A pair with an empty value is the same as no pair at all. The old
-		// code refused it.
+		// A pair with an empty value is the same as no pair at all.
 		if value != "" {
 			out[key] = value
 		}
@@ -117,8 +113,7 @@ func parseQualifiers(raw string) (map[string]string, error) {
 func parseSubpath(raw string) ([]string, error) {
 	var out []string
 	for _, rawSeg := range strings.Split(raw, "/") {
-		// Leading, trailing, and doubled slashes are not significant. The
-		// old code refused them.
+		// Leading, trailing, and doubled slashes are not significant.
 		if rawSeg == "" {
 			continue
 		}
@@ -130,8 +125,7 @@ func parseSubpath(raw string) ([]string, error) {
 		// parse a PURL" says what a parser does with one: discard it, like
 		// an empty segment. The canonical subpath then has none. This also
 		// covers the encoded form "%2e%2e", because the segment is decoded
-		// first. (These segments used to be an error. Discarding follows
-		// the parsing steps of the specification exactly.)
+		// first.
 		if isDotSegment(seg) {
 			continue
 		}
