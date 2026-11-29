@@ -11,8 +11,9 @@ import (
 )
 
 // This file applies the rules of the registered types to a parsed PURL.
-// The table rules come from purl_types.go. The rules that the type
-// definitions only give as text are the small functions at the end.
+// The machine-readable rules come from the generated definitions, through
+// purl_types.go. The rules that the type definitions only give as text are
+// in applyTextRules.
 
 var (
 	// pypiSepRunRe matches a run of "-", "_", or ".". The pypi definition
@@ -20,10 +21,6 @@ var (
 	pypiSepRunRe = regexp.MustCompile(`[-_.]+`)
 	// pubInvalidRe matches every character a pub name may not hold.
 	pubInvalidRe = regexp.MustCompile(`[^a-z0-9_]`)
-	// The two chrome-extension patterns are "permitted_characters" in the
-	// type definition.
-	chromeNameRe    = regexp.MustCompile(`^[a-p]{32}$`)
-	chromeVersionRe = regexp.MustCompile(`^\d+(\.\d+){0,3}$`)
 )
 
 // applyTypeRules checks and normalizes c by the rules of its type.
@@ -32,13 +29,15 @@ func applyTypeRules(c *purlComponents) error {
 	rule := purlTypeRules[c.typ]
 
 	switch {
-	case rule.ns == nsRequired && len(c.namespace) == 0:
+	case rule.ns == PurlRequired && len(c.namespace) == 0:
 		return fmt.Errorf("invalid purl: type %q requires a namespace", c.typ)
-	case rule.ns == nsProhibited && len(c.namespace) > 0:
+	case rule.ns == PurlProhibited && len(c.namespace) > 0:
 		return fmt.Errorf("invalid purl: type %q does not allow a namespace", c.typ)
 	}
-	if q := rule.requiredQualifier; q != "" && c.qualifiers[q] == "" {
-		return fmt.Errorf("invalid purl: type %q requires the %q qualifier", c.typ, q)
+	for _, q := range rule.requiredQualifiers {
+		if c.qualifiers[q] == "" {
+			return fmt.Errorf("invalid purl: type %q requires the %q qualifier", c.typ, q)
+		}
 	}
 
 	if rule.lowerNS {
@@ -50,7 +49,26 @@ func applyTypeRules(c *purlComponents) error {
 	if rule.lowerVersion {
 		c.version = strings.ToLower(c.version)
 	}
-	return applyTextRules(c)
+	if err := applyTextRules(c); err != nil {
+		return err
+	}
+	return checkPermittedCharacters(c, rule)
+}
+
+// checkPermittedCharacters matches the name and the version against the
+// "permitted_characters" pattern of the type definition, when it has one.
+// It runs last, on the normalized values: the pattern describes the valid
+// form. The chrome-extension patterns used to be copied into this file by
+// hand. They are read from the definition now.
+func checkPermittedCharacters(c *purlComponents, rule purlTypeRule) error {
+	name := c.name[len(c.name)-1]
+	if re := rule.namePattern; re != nil && !re.MatchString(name) {
+		return fmt.Errorf("invalid purl: %s name %q does not match %s", c.typ, name, re)
+	}
+	if re := rule.versionPattern; re != nil && c.version != "" && !re.MatchString(c.version) {
+		return fmt.Errorf("invalid purl: %s version %q does not match %s", c.typ, c.version, re)
+	}
+	return nil
 }
 
 // lowerAll lowercases every segment in place.
@@ -91,13 +109,6 @@ func applyTextRules(c *purlComponents) error {
 		// the name is missing ("pkg:swift/github.com/Alamofire/@5.4.3").
 		if len(c.namespace) < 2 {
 			return fmt.Errorf("invalid purl: swift namespace must be the source host and the user or organization")
-		}
-	case "chrome-extension":
-		if !chromeNameRe.MatchString(name) {
-			return fmt.Errorf("invalid purl: chrome-extension name %q must be 32 letters a-p", name)
-		}
-		if c.version != "" && !chromeVersionRe.MatchString(c.version) {
-			return fmt.Errorf("invalid purl: chrome-extension version %q must be 1 to 4 numbers", c.version)
 		}
 	}
 	c.name[len(c.name)-1] = name

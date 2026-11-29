@@ -23,7 +23,7 @@ flowchart TD
 
 | Specification | Shared Specification Logic (`api/`, `adapter/`) | Adapter Conformance Logic (`adapter/<provider>/`) |
 | :--- | :--- | :--- |
-| **Package URL (`purl-spec`, ECMA-427)** | `api/purl.go`, `api/purl_parse.go`, `api/purl_norm.go`, `api/purl_types.go`, `api/purl_type_rules.go`, `api/purl_build.go`, `adapter/purl.go`, `adapter/purl_qualifiers.go`, `adapter/ecosystems.go` (validated by the official test vectors in `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/osv/conformance_qualifiers.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go` and `conformance_qualifiers_test.go`) |
+| **Package URL (`purl-spec`, ECMA-427)** | `api/purl.go`, `api/purl_parse.go`, `api/purl_norm.go`, `api/purl_typedef.go`, `api/purl_types_gen.go` (generated), `api/purl_types.go`, `api/purl_type_rules.go`, `api/purl_build.go`, `adapter/purl.go`, `adapter/purl_qualifiers.go`, `adapter/ecosystems.go` (validated by the official test vectors in `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/osv/conformance_qualifiers.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go` and `conformance_qualifiers_test.go`) |
 | **CVSS v3.0 / v3.1 / v4.0 & Severity** | `adapter/severity.go`, `adapter/cvss_v4.go`, `adapter/cvss_v4_table.go` (validated by `adapter/cvss_v4_test.go`) | `adapter/osv/severity.go`, `adapter/ossindex/normalize.go` (maps provider-specific fields, vector-only entries, and multi-package advisories to the shared scale) |
 | **Advisory & Report Provenance** | `adapter/report.go`, `adapter.MatchesPackageCoordinate` in `adapter/purl.go` | `adapter/osv/normalize.go`, `adapter/ossindex/normalize.go`, `adapter/ossindex/client.go` (filters withdrawn advisories, verifies coordinate alignment, and preserves provenance) |
 
@@ -38,7 +38,9 @@ Two rules hold across every conformance boundary:
 
 SCINTX parses and canonicalizes a PURL exactly as the specification says ([ECMA-427](https://github.com/package-url/purl-spec), clause 5, and the type definitions in `types/*-definition.json`). It has no deviations.
 
-**How this is proven.** `api/purl_spec_conformance_test.go` runs the official test vectors of `package-url/purl-spec`: the parse, validate, and build vectors for the core specification and for every registered type (592 in total). The vectors are stored unchanged in `api/testdata/purl-spec/` (see the `README.md` there for the source commit). The per-type rules are a table in `api/purl_types.go`, copied from the machine-readable fields of the type definitions.
+**How this is proven.** `api/purl_spec_conformance_test.go` runs the official test vectors of `package-url/purl-spec`: the parse, validate, and build vectors for the core specification and for every registered type (592 in total). The vectors are stored unchanged in `api/testdata/purl-spec/` (see the `README.md` there for the source commit). 
+
+**Where the per-type rules come from.** The type definitions are not copied by hand. `./scripts/gen-purl-types.sh` compiles `types/*-definition.json` of `package-url/purl-spec` into Go code (`api/purl_types_gen.go`), with every field and the same nesting as the source. The parser reads its rules from that code (`api/purl_types.go`). Tests check that the Go code matches the stored definition files and loses no data. `./scripts/gen-purl-types.sh --check` asks GitHub whether the definitions changed, and `--update` downloads them and regenerates.
 
 **Five official vectors are wrong and are not checked.** Each one contradicts the specification text, its own type definition, or another official vector for the same input. They are listed, with the reason, in `upstreamVectorErrors` in the test file:
 
