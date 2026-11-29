@@ -48,7 +48,7 @@ Endpoint: `POST /v1/query` on `https://api.osv.dev`. Adapter: `adapter/osv`.
 
 - **What the specification says.** A VS Code extension is `pkg:vscode-extension/<publisher>/<name>@<version>`. The registry is given by the optional `repository_url` qualifier.
 - **What OSV does.** Advisories in the `VSCode` and `VSCode:<registry-url>` ecosystems have no `package.purl`. The extension is stored as `<publisher>.<name>` in `package.name`. A PURL query for a VS Code extension therefore matches no record.
-- **What SCINTX does** (`adapter/osv/conformance_vscode.go`). It skips the PURL query and queries by ecosystem and name. It joins publisher and name with a dot. It maps `repository_url` to `VSCode:<url>`, and uses `VSCode` (the Visual Studio Marketplace) when the qualifier is absent. Every query sent is recorded under `fallbackQueries` in the report's `responseMetadata`.
+- **What SCINTX does** (`adapter/osv/conformance_vscode.go`). Because OSV does not populate `package.purl` on `VSCode` advisories, SCINTX converts the PURL directly into OSV's `{ecosystem, name, version}` query format instead of sending a `package.purl` request that would always return `{}`. It joins publisher and name with a dot, maps `repository_url` to `VSCode:<url>` (defaulting to `VSCode` for the Visual Studio Marketplace), and records every converted query under `fallbackQueries` in `responseMetadata`.
 
 ### OSV-2: `pkg:vscode-extension` names are matched case-sensitively
 

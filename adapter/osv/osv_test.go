@@ -164,7 +164,7 @@ func TestOpenVSXAndGolangFallbackMapping(t *testing.T) {
 			Artifact:              adapter.ArtifactInput{PURL: purl},
 			RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
 		})
-		// VS Code PURLs skip the PURL query, so at least one name query is sent.
+		// VS Code PURLs are converted directly into OSV ecosystem+name+version queries.
 		if err != nil || len(queries) < 1 || len(res.Report.Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Findings) != 1 ||
 			res.Report.ResponseMetadata[adapter.RespMetaKeyFallbackEcosystem] != openVSXEcosystem {
 			t.Fatalf("%s: err=%v queries=%d meta=%+v", purl, err, len(queries), res.Report.ResponseMetadata)

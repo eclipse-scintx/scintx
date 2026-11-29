@@ -32,8 +32,10 @@ const (
 type osvQueryPlan struct {
 	// QueryPURL is the PURL string mapped to OSV's expected PURL type/namespace.
 	QueryPURL string
-	// SendPURLQuery reports whether POST /v1/query supports querying QueryPURL
-	// via package.purl (false for pkg:vscode-extension under OSV-1).
+	// SendPURLQuery reports whether OSV indexes package.purl for this PURL type.
+	// When false (OSV-1 pkg:vscode-extension), the PURL is converted directly
+	// into FallbackQueries ({ecosystem, name, version}) without sending a
+	// redundant package.purl request first.
 	SendPURLQuery bool
 	// FallbackQueries lists ordered ecosystem+name+version fallback queries
 	// when OSV's PURL index misses valid canonical PURLs (OSV-1 through OSV-5).

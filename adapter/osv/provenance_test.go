@@ -54,9 +54,10 @@ func TestCleanReportProvenance(t *testing.T) {
 	if _, ok := meta[adapter.RespMetaKeyFallbackEcosystem]; ok {
 		t.Fatalf("unexpected fallbackEcosystem on a clean report: %+v", meta)
 	}
-	// VS Code extensions skip the PURL query, so queryPurl must not be recorded (#98).
+	// VS Code extensions convert the PURL directly into ecosystem+name+version
+	// queries (fallbackQueries) rather than sending package.purl (#98).
 	if _, ok := meta[adapter.RespMetaKeyQueryPURL]; ok {
-		t.Fatalf("unexpected queryPurl on VS Code report where PURL query was skipped: %+v", meta)
+		t.Fatalf("unexpected queryPurl on VS Code report converted to ecosystem+name queries: %+v", meta)
 	}
 }
 
