@@ -1,25 +1,40 @@
-# PURL Specification Conformance by Provider
+# Specification Conformance
 
-Eclipse SCINTX accepts Package URLs (PURLs) as defined by [`package-url/purl-spec`](https://github.com/package-url/purl-spec). Each provider adapter sends those PURLs to an upstream service. This document lists, provider by provider, where each service does not conform to the PURL specification, and what SCINTX does about it.
+Eclipse SCINTX follows a strict architectural principle for specification conformance:
 
-Each entry has a stable ID (`OSV-1`, `OSSI-1`, and so on). The conformance tests in `adapter/osv/conformance_test.go` and `adapter/ossindex/conformance_test.go` use the same IDs.
-
-## Overview
-
-SCINTX aims to follow the PURL specification. A client should be able to send any valid PURL and get a correct answer. Many providers do not follow the specification fully, so a valid PURL can match nothing, or match the wrong package. Each adapter therefore translates the PURL into the form its provider understands.
+1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
+2. **Adapter conformance logic is explicitly delineated.** Upstream providers frequently deviate from industry specifications in the inputs they accept or the responses they return. Rather than mixing provider quirks into shared packages or scattering workarounds across HTTP client code, each adapter isolates provider-specific logic in a dedicated conformance layer (`adapter/<provider>/conformance.go` and response normalizers) whose sole job is to **conform the adapter to the shared specification**.
 
 ```mermaid
 flowchart TD
-    A["Submitted PURL"] --> B["Shared Canonical Specification\nValidates & parses standard PURL once"]
-    B --> C{"Provider Conformance Boundary\nDoes the provider conform to the spec?"}
-    C -- "Yes (Conformant)" --> D["Query Provider Directly"]
-    C -- "No (Translate)" --> E["Translate to Provider Format\nRecord translation in report"]
-    C -- "No (Unsafe to guess)" --> F["Fail Closed\nReport exact conformance gap"]
-    D --> G["Normalized Provider Report"]
-    E --> G
+    A["Shared Specification Logic\n(api/, adapter/)"] --> B{"Adapter Conformance Boundary\n(adapter/<provider>/conformance.go)"}
+    B -- "Provider conforms to spec" --> C["Pass Through Directly"]
+    B -- "Provider deviates (safe to adapt)" --> D["Conform Provider to Spec\nRecord adaptation in report"]
+    B -- "Provider deviates (unsafe to guess)" --> E["Fail Closed\nReport exact conformance gap"]
+    C --> F["Spec-Conformant Output"]
+    D --> F
 ```
 
-These are the general cases and how SCINTX handles them. The numbered sections below give the details for each provider.
+## Architectural Delineation
+
+| Specification | Shared Specification Logic (`api/`, `adapter/`) | Adapter Conformance Logic (`adapter/<provider>/`) |
+| :--- | :--- | :--- |
+| **Package URL (`purl-spec`)** | `api/purl.go`, `api/purl_norm.go`, `adapter/purl.go`, `adapter/ecosystems.go` (validated by `api/purl_spec_conformance_test.go`) | `adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, `adapter/ossindex/conformance.go` (validated by `conformance_test.go`) |
+| **CVSS v3.0 / v3.1 / v4.0 & Severity** | `adapter/severity.go`, `adapter/cvss_v4.go`, `adapter/cvss_v4_table.go` (validated by `adapter/cvss_v4_test.go`) | `adapter/osv/severity.go`, `adapter/ossindex/normalize.go` (maps provider-specific fields, vector-only entries, and multi-package advisories to the shared scale) |
+| **Advisory & Report Provenance** | `adapter/report.go`, `adapter/types.go`, `adapter/CoordinateMatchesArtifact` | `adapter/osv/normalize.go`, `adapter/ossindex/normalize.go`, `adapter/ossindex/client.go` (filters withdrawn advisories, verifies coordinate alignment, and preserves provenance) |
+
+Two rules hold across every conformance boundary:
+
+- **SCINTX never guesses.** When an adapter cannot conform a provider's input or output to the specification safely, it fails closed. That adapter's report is marked `errored` with the reason. The submission ends as `partial` if another provider answered, and as `failed` if none did.
+- **Every adaptation is recorded.** Each report's `responseMetadata` records the exact query or coordinate adaptation sent to the provider.
+
+---
+
+## Package URL (`purl-spec`) Conformance by Provider
+
+A client should be able to send any valid PURL and get a correct answer. Many providers do not follow `package-url/purl-spec` fully, so a valid PURL can match nothing, or match the wrong package. Each adapter's `conformance.go` (`adaptPURL`) translates the canonical PURL into the form its provider understands, or fails closed when a safe translation is impossible.
+
+Each entry below has a stable ID (`OSV-1`, `OSSI-1`, and so on). The conformance tests in `adapter/osv/conformance_test.go` and `adapter/ossindex/conformance_test.go` use the same IDs.
 
 | Where a provider differs from the specification | What SCINTX does |
 |---|---|
@@ -29,11 +44,6 @@ These are the general cases and how SCINTX handles them. The numbered sections b
 | It does not know a PURL type, or uses its own name for the ecosystem. | The adapter maps the PURL to the provider's own ecosystem and package name, and queries by those. |
 | It compares names in a different letter case than the specification says. | SCINTX keeps the case as submitted. The adapter also tries the other spelling where needed. |
 | It compares the version as plain text. A prefix or percent-encoding changes the match. | SCINTX sends the version as submitted and decodes percent-encoding. Send the version as the registry lists it. |
-
-Two rules hold in every case:
-
-- **SCINTX never guesses.** When an adapter cannot translate a PURL safely, it refuses the PURL. That adapter's report is marked `errored` with the reason. The submission ends as `partial` if another provider answered, and as `failed` if none did.
-- **The translation is recorded.** Each report's `responseMetadata` shows what was really sent to the provider.
 
 ## Contents
 

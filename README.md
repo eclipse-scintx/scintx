@@ -97,13 +97,11 @@ Provider adapters are configured with environment variables only.
 - **OSS Index is off by default.** It runs only when a token or a base URL is set.
 - **Both adapters scan Package URLs only.** A PURL must carry an exact version.
 
-### Package URL conformance
+### Specification conformance
 
-The gateway aims to follow the [Package URL specification](https://github.com/package-url/purl-spec). A client should be able to send any valid PURL and get a correct answer.
+Specification logic (such as the [Package URL specification](https://github.com/package-url/purl-spec) and FIRST.org CVSS v3/v4) is implemented once in shared packages (`api/` and `adapter/`), while adapter-specific conformance logic (`adapter/<provider>/conformance.go`) is explicitly delineated to conform each provider to the specification. When a provider deviates from a specification and cannot be adapted safely, the adapter fails closed and reports why. It never guesses.
 
-Many providers do not follow the specification fully. A valid PURL can then match nothing, or match the wrong package. So each adapter translates the PURL into the form its provider understands. When it cannot do that safely, it refuses the PURL and reports why. It never guesses.
-
-[docs/PURL_CONFORMANCE.md](docs/PURL_CONFORMANCE.md) lists the cases and how each one is handled.
+[docs/CONFORMANCE.md](docs/CONFORMANCE.md) describes this boundary and lists the provider conformance rules.
 
 ---
 

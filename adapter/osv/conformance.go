@@ -18,7 +18,7 @@ import (
 //     shared adapter package (adapter/ecosystems.go and adapter/purl.go).
 //   - This file (together with conformance_vscode.go) isolates every place where
 //     OSV.dev's /v1/query endpoint deviates from the canonical PURL
-//     specification (OSV-1 through OSV-5 in docs/PURL_CONFORMANCE.md).
+//     specification (OSV-1 through OSV-5 in docs/CONFORMANCE.md).
 //   - evaluate.go calls adaptPURL and executes the returned osvQueryPlan
 //     without embedding provider-specific PURL workarounds.
 

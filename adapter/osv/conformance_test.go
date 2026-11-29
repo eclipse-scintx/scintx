@@ -18,7 +18,7 @@ import (
 
 // TestOSVPURLConformanceMatrix verifies how the OSV adapter handles every
 // place where OSV does not conform to the PURL specification, as documented in
-// docs/PURL_CONFORMANCE.md (OSV-1 through OSV-5), and that it records the fallback
+// docs/CONFORMANCE.md (OSV-1 through OSV-5), and that it records the fallback
 // query provenance in ProviderReport.ResponseMetadata (#96, #98).
 func TestOSVPURLConformanceMatrix(t *testing.T) {
 	// Simulate OSV.dev's real non-conforming behavior:

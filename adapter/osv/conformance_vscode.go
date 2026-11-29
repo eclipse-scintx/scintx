@@ -11,7 +11,7 @@ import (
 )
 
 // This file holds the VS Code / Open VSX conformance rules for OSV.dev
-// (OSV-1 and OSV-2 in docs/PURL_CONFORMANCE.md) (#96).
+// (OSV-1 and OSV-2 in docs/CONFORMANCE.md) (#96).
 //
 // OSV.dev deviates from the canonical pkg:vscode-extension PURL specification
 // in three ways:

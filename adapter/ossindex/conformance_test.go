@@ -15,7 +15,7 @@ import (
 )
 
 // TestOSSIndexPURLConformanceMatrix verifies how the OSS Index adapter handles
-// each entry documented in docs/PURL_CONFORMANCE.md (OSSI-1 through OSSI-3)
+// each entry documented in docs/CONFORMANCE.md (OSSI-1 through OSSI-3)
 // (#96, #98).
 //
 // The stub server below copies what the live Sonatype Guide API did when it

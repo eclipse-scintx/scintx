@@ -20,7 +20,7 @@ import (
 //     (adapter/ecosystems.go and adapter/purl.go).
 //   - This file isolates every place where Sonatype OSS Index's
 //     /api/v3/component-report endpoint deviates from the canonical PURL
-//     specification (OSSI-1 through OSSI-3 in docs/PURL_CONFORMANCE.md):
+//     specification (OSSI-1 through OSSI-3 in docs/CONFORMANCE.md):
 //       1. OSS Index fails to match coordinates containing ?qualifiers or
 //          #subpath (OSSI-1). Artifact-selection qualifiers and default
 //          repository_url values are stripped; package-identifying qualifiers
