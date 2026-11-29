@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+package gateway
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/adapter/ossindex"
+	"github.com/eclipse-scintx/scintx/adapter/osv"
+	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/config"
+)
+
+// These tests cover a submission where only some of the adapters fail.
+// The rule: the failure of one adapter is recorded in that adapter's report.
+// It does not fail the submission when another adapter answered. Such a
+// submission ends as "partial".
+
+// osvFindingJSON is the OSV answer the stub server gives in these tests.
+const osvFindingJSON = `{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","summary":"Command Injection","database_specific":{"severity":"HIGH"}}]}`
+
+// newPartialTestOrchestrator returns an orchestrator with the OSV and the
+// OSS Index adapter (in that order), both pointed at the stub server.
+func newPartialTestOrchestrator(store Store, srv *httptest.Server) *Orchestrator {
+	return newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+		o.adapters = []adapter.ProviderAdapter{
+			osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client()),
+			ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "guide-pat"}, srv.Client()),
+		}
+		o.retryBackoff = 0
+		o.pollInterval = 10 * time.Millisecond
+	})
+}
+
+// checkPartialReports checks the two reports of a partial submission: the OSV
+// finding is kept, and the OSS Index report names wantCode as the reason.
+func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.ErrorCode) {
+	t.Helper()
+	if len(got.Reports) != 2 {
+		t.Fatalf("expected 2 reports, got %d", len(got.Reports))
+	}
+	// Report 0 is OSV. Its finding must survive the OSS Index failure.
+	if ids := vulnFindingIDs(t, got.Reports[0]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
+		t.Fatalf("expected the OSV finding to be kept, got %v", ids)
+	}
+	// Report 1 is OSS Index. It must say that this adapter failed, and why.
+	ossReport := string(got.Reports[1])
+	if !strings.Contains(ossReport, `"provider":"ossindex"`) || !strings.Contains(ossReport, string(wantCode)) {
+		t.Fatalf("expected an errored ossindex report with %s, got %s", wantCode, ossReport)
+	}
+	// A partial submission is final, and it is not an error of the whole
+	// submission: the top-level error stays empty.
+	if got.CompletedAt == nil || got.Error != "" {
+		t.Fatalf("expected completedAt set and no top-level error, got completedAt=%v error=%q", got.CompletedAt, got.Error)
+	}
+}
+
+// TestPermanentAdapterFailureEndsAsPartial runs OSV and OSS Index where only
+// OSS Index fails with a permanent error: the provider refuses the token.
+//
+// This test used to send a PURL with a private repository_url, which only
+// OSS Index refused. OSV now refuses that PURL too (OSV-6), so that case
+// moved to TestPURLRefusedByEveryAdapterFails below.
+func TestPermanentAdapterFailureEndsAsPartial(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/query" {
+			_, _ = w.Write([]byte(osvFindingJSON))
+			return
+		}
+		// OSS Index: a rejected token is a permanent failure.
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	orch := newPartialTestOrchestrator(store, srv)
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
+	// A permanent error is not retried, so one attempt is enough.
+	if got.Attempts != 1 {
+		t.Fatalf("expected 1 attempt, got %d", got.Attempts)
+	}
+	checkPartialReports(t, got, adapter.ErrAuthFailed)
+}
+
+// TestPURLRefusedByEveryAdapterFails submits a PURL for a private registry.
+// Neither provider covers that registry, and neither may answer with the
+// findings of the public package of the same name. Both adapters refuse
+// without calling their provider, so the submission fails closed.
+func TestPURLRefusedByEveryAdapterFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected upstream call to %s", r.URL.Path)
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	orch := newPartialTestOrchestrator(store, srv)
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+	for i, report := range got.Reports {
+		if !strings.Contains(string(report), string(adapter.ErrUnsupportedInput)) {
+			t.Fatalf("report %d: expected %s, got %s", i, adapter.ErrUnsupportedInput, report)
+		}
+	}
+}
+
+// TestRetryableAdapterFailureEndsAsPartialAfterRetries lets OSS Index answer
+// 429 on every attempt while OSV answers. The submission is retried until the
+// attempts run out. It then ends as "partial", not "failed", because OSV did
+// scan the artifact.
+func TestRetryableAdapterFailureEndsAsPartialAfterRetries(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/query" {
+			_, _ = w.Write([]byte(osvFindingJSON))
+			return
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	orch := newPartialTestOrchestrator(store, srv)
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
+	if got.Attempts != DefaultMaxAttempts {
+		t.Fatalf("expected %d attempts before giving up on the 429, got %d", DefaultMaxAttempts, got.Attempts)
+	}
+	checkPartialReports(t, got, adapter.ErrRateLimited)
+}
+
+// TestSelectAdapterError checks each rule of selectAdapterError by itself.
+func TestSelectAdapterError(t *testing.T) {
+	permanent := errors.New("permanent")
+	retryable := fmt.Errorf("%w: rate limited", ErrRetryable)
+	stale := fmt.Errorf("fenced: %w", ErrStaleAttempt)
+
+	for _, tc := range []struct {
+		name        string
+		errs        []error
+		want        error
+		wantPartial bool
+	}{
+		{"all adapters succeeded", []error{nil, nil}, nil, false},
+		{"one permanent failure, one success: partial", []error{permanent, nil}, permanent, true},
+		{"every adapter failed permanently: fail closed", []error{permanent, permanent}, permanent, false},
+		{"retryable failure and a success: partial, still retryable", []error{nil, retryable}, retryable, true},
+		{"retryable and permanent failure, no success: retry", []error{permanent, retryable}, retryable, false},
+		{"retryable wins over permanent when one succeeded", []error{permanent, nil, retryable}, retryable, true},
+		{"a stale attempt wins over everything", []error{nil, retryable, stale}, stale, false},
+	} {
+		got := selectAdapterError(tc.errs)
+		if !errors.Is(got, tc.want) || (tc.want == nil && got != nil) {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+		if isPartialResult(got) != tc.wantPartial {
+			t.Fatalf("%s: isPartialResult = %v, want %v", tc.name, isPartialResult(got), tc.wantPartial)
+		}
+	}
+}

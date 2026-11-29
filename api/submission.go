@@ -16,31 +16,44 @@ import (
 //
 //	(new)     -> accepted
 //	accepted  -> running | failed
-//	running   -> running (re-claimed after lease expiry/restart) | completed | failed
+//	running   -> running (re-claimed after lease expiry/restart) | completed | partial | failed
 //	completed -> (terminal)
+//	partial   -> (terminal)
 //	failed    -> (terminal)
+//
+// What the three terminal states mean:
+//
+//   - completed: every provider adapter that ran produced a report.
+//   - partial: at least one adapter produced a report and at least one failed.
+//     The failed adapter's report has the status "errored" and names the
+//     reason. It was added so that one failing provider does not throw away
+//     the result of another, and so that a client can see at the top level
+//     that the result is not complete.
+//   - failed: no adapter produced a report. Nothing scanned the artifact.
 type SubmissionStatus string
 
 const (
 	SubmissionAccepted  SubmissionStatus = "accepted"
 	SubmissionRunning   SubmissionStatus = "running"
 	SubmissionCompleted SubmissionStatus = "completed"
+	SubmissionPartial   SubmissionStatus = "partial"
 	SubmissionFailed    SubmissionStatus = "failed"
 )
 
 // IsValid reports whether s is a known SubmissionStatus value.
 func (s SubmissionStatus) IsValid() bool {
 	switch s {
-	case SubmissionAccepted, SubmissionRunning, SubmissionCompleted, SubmissionFailed:
+	case SubmissionAccepted, SubmissionRunning, SubmissionCompleted, SubmissionPartial, SubmissionFailed:
 		return true
 	default:
 		return false
 	}
 }
 
-// IsTerminal reports whether s is a terminal submission state (completed or failed).
+// IsTerminal reports whether s is a terminal submission state (completed,
+// partial, or failed).
 func (s SubmissionStatus) IsTerminal() bool {
-	return s == SubmissionCompleted || s == SubmissionFailed
+	return s == SubmissionCompleted || s == SubmissionPartial || s == SubmissionFailed
 }
 
 // CanTransition reports whether a transition from current to next is permitted
@@ -59,8 +72,10 @@ func CanTransition(current, next SubmissionStatus) bool {
 	case SubmissionAccepted:
 		return next == SubmissionRunning || next == SubmissionFailed
 	case SubmissionRunning:
-		return next == SubmissionRunning || next == SubmissionCompleted || next == SubmissionFailed
-	case SubmissionCompleted, SubmissionFailed:
+		// "partial" is reachable from "running" only, like "completed":
+		// both need an adapter to have run.
+		return next == SubmissionRunning || next == SubmissionCompleted || next == SubmissionPartial || next == SubmissionFailed
+	case SubmissionCompleted, SubmissionPartial, SubmissionFailed:
 		return false
 	default:
 		return false

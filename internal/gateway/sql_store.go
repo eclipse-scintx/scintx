@@ -116,8 +116,10 @@ func (s *SQLStore) execFencedTransition(ctx context.Context, sub api.Submission,
 	// if / else-if chain. The behaviour is the same. The switch reads better
 	// and is what the linter asks for (staticcheck QF1003).
 	switch sub.Status {
-	case api.SubmissionCompleted:
+	case api.SubmissionCompleted, api.SubmissionPartial:
 		// Completed transitions are only valid from "running" and clear lease_until.
+		// "partial" follows the same rule: it is "completed" with at least
+		// one failed adapter.
 		query = `UPDATE submissions SET status = ?, attempts = ?, lease_until = '', completed_at = ?, payload_json = ? WHERE id = ? AND attempts = ? AND status = 'running'`
 		if s.postgres {
 			query = `UPDATE submissions SET status = $1, attempts = $2, lease_until = '', completed_at = $3, payload_json = $4 WHERE id = $5 AND attempts = $6 AND status = 'running'`

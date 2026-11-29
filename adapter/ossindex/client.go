@@ -79,6 +79,12 @@ func (a *Adapter) queryComponentReport(
 	}
 
 	for _, rep := range reports {
+		if !strings.EqualFold(strings.TrimSpace(rep.Coordinates), coordinate) {
+			return nil, nil, &adapter.AdapterError{
+				Code:    adapter.ErrMalformedResponse,
+				Message: "OSS Index component report coordinates do not match requested package coordinate",
+			}
+		}
 		for _, v := range rep.Vulnerabilities {
 			if strings.TrimSpace(v.ID) == "" {
 				return nil, nil, &adapter.AdapterError{

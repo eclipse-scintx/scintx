@@ -34,16 +34,40 @@ func normalizeFinding(comp ComponentReport, v Vulnerability, artifactPURL string
 		Artifact: &adapter.ArtifactInput{
 			PURL: artifactPURL,
 		},
-		Identifiers: adapter.DeduplicateStrings(v.ID, v.CVE, v.DisplayName),
+		Identifiers: collectOSSIndexIdentifiers(v),
 		Metadata:    buildFindingMetadata(comp, v),
 	}
 }
 
-// extractSeverity maps an OSS Index vulnerability's numeric cvssScore onto the
-// standardized SCINTX Severity scale using the shared adapter helper (#72, #98).
+// collectOSSIndexIdentifiers returns deduplicated advisory identifiers for v.
+// DisplayName is included only when it is a token-like identifier (no spaces)
+// rather than a prose description (#98).
+func collectOSSIndexIdentifiers(v Vulnerability) []string {
+	dn := strings.TrimSpace(v.DisplayName)
+	if strings.ContainsAny(dn, " \t\r\n") {
+		dn = ""
+	}
+	return adapter.DeduplicateStrings(v.ID, v.CVE, dn)
+}
+
+// extractSeverity maps an OSS Index vulnerability's numeric cvssScore (or
+// cvssVector when cvssScore is omitted) onto the standardized SCINTX Severity
+// scale using the shared adapter helpers (#72, #98).
+//
+// The score comes first for two reasons (see docs/CONFORMANCE.md):
+//   - OSSI-S1: the score and the vector of one entry can disagree. The score
+//     is the rating OSS Index itself shows.
+//   - OSSI-S2: some vectors are not valid vector strings, such as a CVSS v3
+//     vector without its "CVSS:3.x/" prefix. The shared reader refuses them,
+//     so such a vector gives no severity.
 func extractSeverity(v Vulnerability) adapter.Severity {
 	if v.CVSSScore != nil {
 		if sev, ok := adapter.SeverityFromCVSSFloat(*v.CVSSScore); ok {
+			return sev
+		}
+	}
+	if v.CVSSVector != "" {
+		if sev, ok := adapter.SeverityFromCVSSScore(v.CVSSVector); ok {
 			return sev
 		}
 	}

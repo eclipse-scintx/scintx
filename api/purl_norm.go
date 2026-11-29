@@ -10,15 +10,21 @@ import (
 	"strings"
 )
 
-// purlEncode percent-encodes every byte that is not unreserved (RFC 3986).
-// Hex digits are upper case, which is the Package URL canonical form.
+// purlEncode percent-encodes one component for the canonical form
+// (clause 5.4 of the specification). Hex digits are upper case.
+//
+// Kept as is: ASCII letters, digits, "-", ".", "_", "~", and ":".
+// The specification says the colon "shall not be percent-encoded", so a
+// Debian epoch stays "1:2.4" and a digest stays "sha256:ab12". This function
+// used to write "%3A". That was a deviation and is fixed.
+//
 // Slash is not left raw: callers encode one path segment at a time and join
 // the segments with "/" themselves.
 func purlEncode(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if isPurlUnreserved(c) {
+		if isPurlUnreserved(c) || c == ':' {
 			b.WriteByte(c)
 			continue
 		}
@@ -32,10 +38,15 @@ func isPurlUnreserved(c byte) bool {
 		c == '-' || c == '.' || c == '_' || c == '~'
 }
 
+// hasControlOrSpace reports a raw space or an ASCII control character.
 func hasControlOrSpace(s string) bool {
+	return strings.ContainsRune(s, ' ') || hasControl(s)
+}
+
+// hasControl reports an ASCII control character (below 0x20, or 0x7f).
+func hasControl(s string) bool {
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c <= 0x20 || c == 0x7f {
+		if s[i] < 0x20 || s[i] == 0x7f {
 			return true
 		}
 	}
@@ -43,8 +54,16 @@ func hasControlOrSpace(s string) bool {
 }
 
 // decodePurlComponent percent-decodes one purl component. Invalid escapes
-// fail closed. A decoded space or control character fails closed too: the
-// raw-string check cannot see one that was still percent-encoded.
+// fail closed.
+//
+// A decoded space is allowed. The specification says a space is written as
+// "%20", and real versions use it ("1.0.0%20Final"). This function used to
+// refuse it. That was a deviation and is fixed.
+//
+// A decoded control character (tab, newline, NUL, ...) still fails closed.
+// This is a gateway input limit, like MaxPurlLength. No package name or
+// version holds one, and letting one through would let a client put line
+// breaks into logs and reports.
 func decodePurlComponent(raw, what string) (string, error) {
 	if raw == "" {
 		return "", nil
@@ -53,47 +72,58 @@ func decodePurlComponent(raw, what string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid purl %s encoding: %w", what, err)
 	}
-	if hasControlOrSpace(decoded) {
-		return "", fmt.Errorf("invalid purl %s: contains whitespace or control characters", what)
+	if hasControl(decoded) {
+		return "", fmt.Errorf("invalid purl %s: contains control characters", what)
 	}
 	return decoded, nil
 }
 
-// normalizePurlToken decodes one value that is not a path (a version or a
-// qualifier) and writes it back in canonical encoding.
-func normalizePurlToken(raw, what string) (string, error) {
-	decoded, err := decodePurlComponent(raw, what)
+// PurlType returns the lowercase ecosystem type of a Package URL.
+func PurlType(purl string) (string, error) {
+	p, err := ParsePurl(purl)
 	if err != nil {
 		return "", err
 	}
-	return purlEncode(decoded), nil
+	return p.Type, nil
 }
 
-// normalizePurlPath decodes a namespace, name, or subpath. Each "/"-separated
-// segment is decoded on its own, so "%2F" is not a separator. "." and ".."
-// are rejected after decoding. That is what blocks "%2e%2e", which the raw
-// segment check treated as an ordinary name. lower folds the decoded text
-// for ecosystems that are not case sensitive.
-func normalizePurlPath(raw, what string, lower bool) (string, error) {
-	if raw == "" {
-		return "", nil
+// PurlVersion returns the version component of a Package URL and whether it is present.
+func PurlVersion(purl string) (string, bool, error) {
+	p, err := ParsePurl(purl)
+	if err != nil {
+		return "", false, err
 	}
-	parts := strings.Split(raw, "/")
-	out := make([]string, len(parts))
-	for i, part := range parts {
-		decoded, err := decodePurlComponent(part, what)
-		if err != nil {
-			return "", err
-		}
-		if lower {
-			decoded = strings.ToLower(decoded)
-		}
-		// A decoded slash would rebuild a segment the splitter did not see.
-		// ".." after decoding is the traversal form of "%2e%2e".
-		if decoded == "" || decoded == "." || decoded == ".." || strings.ContainsAny(decoded, `/\`) {
-			return "", fmt.Errorf("invalid purl %s segment %q", what, decoded)
-		}
-		out[i] = purlEncode(decoded)
+	return p.Version, p.Version != "", nil
+}
+
+// decodeSegments percent-decodes a canonical "/"-joined component. Each
+// segment is decoded on its own and they are joined with "/" again.
+func decodeSegments(canonical string) string {
+	val, _ := url.PathUnescape(canonical)
+	return val
+}
+
+// DecodedNamespace returns the percent-decoded namespace segment(s) of p.
+func (p *ParsedPurl) DecodedNamespace() string { return decodeSegments(p.Namespace) }
+
+// DecodedName returns the percent-decoded package name of p.
+func (p *ParsedPurl) DecodedName() string { return decodeSegments(p.Name) }
+
+// DecodedVersion returns the percent-decoded package version of p.
+func (p *ParsedPurl) DecodedVersion() string { return decodeSegments(p.Version) }
+
+// DecodedSubpath returns the percent-decoded subpath of p.
+func (p *ParsedPurl) DecodedSubpath() string { return decodeSegments(p.Subpath) }
+
+// DecodedQualifier returns the percent-decoded value for qualifier key.
+func (p *ParsedPurl) DecodedQualifier(key string) string {
+	raw, ok := p.Qualifiers[strings.ToLower(key)]
+	if !ok {
+		return ""
 	}
-	return strings.Join(out, "/"), nil
+	val, err := url.PathUnescape(raw)
+	if err != nil {
+		return raw
+	}
+	return strings.TrimSpace(val)
 }

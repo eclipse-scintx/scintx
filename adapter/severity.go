@@ -6,9 +6,15 @@ package adapter
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// cvssNumberRe matches a plain decimal number such as "7" or "9.8". A CVSS
+// score is written this way. Other spellings that Go can read as a number
+// ("NaN", "Inf", "1e1", "0x1p3", "-0") are not scores and are refused.
+var cvssNumberRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
 // This file provides shared severity normalization and string deduplication
 // helpers so all provider adapters map upstream severity labels, numeric CVSS
@@ -37,26 +43,47 @@ func ParseSeverityLabel(raw string) (Severity, bool) {
 
 // SeverityFromCVSSScore maps a numeric CVSS base score string in [0.0, 10.0],
 // a CVSS v3.0/v3.1/v4.0 vector string, or a qualitative label to Severity.
+//
+// It also reads CVSS v2.0 vectors, with or without the "CVSS:2.0/" prefix.
+// CVSS v2.0 defines no qualitative ratings of its own, so a v2.0 score is
+// rated on the same scale as v3 and v4 scores.
+//
+// A vector is read strictly (see cvss_vector.go). A vector that breaks the
+// rules of its version gives no severity. A vector with Temporal, Threat, or
+// Environmental metrics is rated by the score that includes them.
 func SeverityFromCVSSScore(score string) (Severity, bool) {
 	trimmed := strings.TrimSpace(score)
-	if val, err := strconv.ParseFloat(trimmed, 64); err == nil {
+	if cvssNumberRe.MatchString(trimmed) {
+		val, err := strconv.ParseFloat(trimmed, 64)
+		if err != nil {
+			return "", false
+		}
 		return SeverityFromCVSSFloat(val)
 	}
-	if strings.HasPrefix(trimmed, "CVSS:3.0/") || strings.HasPrefix(trimmed, "CVSS:3.1/") {
-		if base, ok := cvssV3BaseScore(trimmed); ok {
-			return SeverityFromCVSSFloat(base)
-		}
+	var scorer func(string) (float64, bool)
+	switch {
+	case strings.HasPrefix(trimmed, "CVSS:3.0/"), strings.HasPrefix(trimmed, "CVSS:3.1/"):
+		scorer = cvssV3Score
+	case strings.HasPrefix(trimmed, "CVSS:4.0/"):
+		scorer = cvssV4Score
+	case strings.HasPrefix(trimmed, "CVSS:2.0/"), strings.HasPrefix(trimmed, "AV:"):
+		scorer = cvssV2Score
+	default:
+		return ParseSeverityLabel(trimmed)
 	}
-	if strings.HasPrefix(trimmed, "CVSS:4.0/") {
-		return severityFromCVSSV4Vector(trimmed)
+	if val, ok := scorer(trimmed); ok {
+		return SeverityFromCVSSFloat(val)
 	}
-	return ParseSeverityLabel(trimmed)
+	return "", false
 }
 
 // SeverityFromCVSSFloat maps a numeric CVSS base score in [0.0, 10.0] to the
 // standard CVSS v3/v4 qualitative severity ratings.
+//
+// A value that is not a number (NaN) is refused. Every comparison with NaN is
+// false, so without this check it would fall through to the lowest rating.
 func SeverityFromCVSSFloat(val float64) (Severity, bool) {
-	if val < 0 || val > 10 {
+	if math.IsNaN(val) || val < 0 || val > 10 {
 		return "", false
 	}
 	switch {
@@ -70,6 +97,25 @@ func SeverityFromCVSSFloat(val float64) (Severity, bool) {
 		return SeverityLow, true
 	default:
 		return SeverityInfo, true
+	}
+}
+
+// SeverityRank returns an ordinal priority for s so adapters can select the
+// highest severity when an advisory provides multiple ratings (#94, #98).
+func SeverityRank(s Severity) int {
+	switch s {
+	case SeverityCritical:
+		return 5
+	case SeverityHigh:
+		return 4
+	case SeverityMedium:
+		return 3
+	case SeverityLow:
+		return 2
+	case SeverityInfo:
+		return 1
+	default:
+		return 0
 	}
 }
 
@@ -88,100 +134,6 @@ func DeduplicateStrings(values ...string) []string {
 		}
 		seen[trimmed] = struct{}{}
 		out = append(out, trimmed)
-	}
-	return out
-}
-
-// cvssV3BaseScore computes the standard FIRST.org CVSS v3.0/v3.1 base score
-// from a vector string (e.g. "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H").
-func cvssV3BaseScore(vector string) (float64, bool) {
-	m := parseCVSSVector(vector)
-	scope := m["S"]
-	if scope != "U" && scope != "C" {
-		return 0, false
-	}
-	av, ok1 := map[string]float64{"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}[m["AV"]]
-	ac, ok2 := map[string]float64{"L": 0.77, "H": 0.44}[m["AC"]]
-	ui, ok3 := map[string]float64{"N": 0.85, "R": 0.62}[m["UI"]]
-	cVal, ok4 := map[string]float64{"H": 0.56, "L": 0.22, "N": 0.0}[m["C"]]
-	iVal, ok5 := map[string]float64{"H": 0.56, "L": 0.22, "N": 0.0}[m["I"]]
-	aVal, ok6 := map[string]float64{"H": 0.56, "L": 0.22, "N": 0.0}[m["A"]]
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
-		return 0, false
-	}
-	var pr float64
-	switch m["PR"] {
-	case "N":
-		pr = 0.85
-	case "L":
-		pr = 0.62
-		if scope == "C" {
-			pr = 0.68
-		}
-	case "H":
-		pr = 0.27
-		if scope == "C" {
-			pr = 0.50
-		}
-	default:
-		return 0, false
-	}
-
-	iss := 1.0 - (1.0-cVal)*(1.0-iVal)*(1.0-aVal)
-	var impact float64
-	if scope == "U" {
-		impact = 6.42 * iss
-	} else {
-		impact = 7.52*(iss-0.029) - 3.25*math.Pow(iss-0.02, 15)
-	}
-	if impact <= 0 {
-		return 0.0, true
-	}
-	exploitability := 8.22 * av * ac * pr * ui
-	raw := impact + exploitability
-	if scope == "C" {
-		raw = 1.08 * raw
-	}
-	if raw > 10.0 {
-		raw = 10.0
-	}
-	return math.Ceil(math.Round(raw*100000.0)/10000.0) / 10.0, true
-}
-
-// severityFromCVSSV4Vector derives a qualitative Severity rating from a CVSS v4.0
-// vector string based on vulnerable/subsequent system impact and exploitability.
-func severityFromCVSSV4Vector(vector string) (Severity, bool) {
-	m := parseCVSSVector(vector)
-	vc, vi, va := m["VC"], m["VI"], m["VA"]
-	sc, si, sa := m["SC"], m["SI"], m["SA"]
-	if vc == "" || vi == "" || va == "" {
-		return "", false
-	}
-	hasHigh := vc == "H" || vi == "H" || va == "H" || sc == "H" || si == "H" || sa == "H"
-	hasLow := vc == "L" || vi == "L" || va == "L" || sc == "L" || si == "L" || sa == "L"
-	if !hasHigh && !hasLow {
-		return SeverityInfo, true
-	}
-	easyExploit := m["AV"] == "N" && m["AC"] == "L" && (m["AT"] == "" || m["AT"] == "N") && m["PR"] == "N" && m["UI"] == "N"
-	if hasHigh {
-		if easyExploit && (vc == "H" || vi == "H" || va == "H") {
-			return SeverityCritical, true
-		}
-		return SeverityHigh, true
-	}
-	if m["AV"] == "N" && m["AC"] == "L" {
-		return SeverityMedium, true
-	}
-	return SeverityLow, true
-}
-
-func parseCVSSVector(vector string) map[string]string {
-	parts := strings.Split(vector, "/")
-	out := make(map[string]string, len(parts))
-	for _, p := range parts[1:] {
-		if k, v, ok := strings.Cut(p, ":"); ok {
-			out[k] = v
-		}
 	}
 	return out
 }

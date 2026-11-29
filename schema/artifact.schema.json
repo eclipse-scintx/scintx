@@ -5,11 +5,19 @@
   "type": "object",
   "additionalProperties": false,
   "minProperties": 1,
-  "maxProperties": 1,
+  "maxProperties": 2,
+  "dependentRequired": {
+    "submittedPurl": ["purl"]
+  },
   "properties": {
     "purl": {
       "type": "string",
+      "description": "The Package URL in canonical form (ECMA-427).",
       "pattern": "^pkg:[a-zA-Z0-9._-]+/.+"
+    },
+    "submittedPurl": {
+      "type": "string",
+      "description": "The Package URL as the client wrote it. Set by the server, and only when it differs from the canonical purl. A create request must not send it."
     },
     "digest": {
       "type": "object",

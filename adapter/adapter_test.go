@@ -117,16 +117,25 @@ func TestAvailabilityAndErrorClassifiers(t *testing.T) {
 }
 
 func TestValidateVersionedPURL(t *testing.T) {
-	supported := []Ecosystem{EcosystemNPM, EcosystemMaven, EcosystemGolang, EcosystemRPM, EcosystemVSCodeExtension}
+	supported := []Ecosystem{EcosystemNPM, EcosystemPyPI, EcosystemCargo, EcosystemMaven, EcosystemGolang, EcosystemRPM, EcosystemVSCodeExtension}
 
 	for _, valid := range []string{
 		"pkg:npm/lodash@4.17.20",
+		"pkg:pypi/requests@2.31.0",
 		"pkg:rpm/fedora/openssl@3.0.8~rc1",
 		"pkg:golang/github.com/dgrijalva/jwt-go@v3.2.0+incompatible",
 	} {
 		if _, _, err := ValidateVersionedPURL("test", valid, supported); err != nil {
 			t.Fatalf("expected %q to be valid, got %v", valid, err)
 		}
+	}
+
+	cp, err := ParseVersionedPURL("test", "pkg:npm/%40angular/core@1.0.0?type=tgz&repository_url=https://registry.npmjs.org#dist", supported)
+	if err != nil || cp.Namespace() != "@angular" || cp.Name() != "core" || cp.FullName() != "@angular/core" ||
+		cp.Version() != "1.0.0" || cp.BaseCoordinate() != "pkg:npm/%40angular/core@1.0.0" ||
+		!IsArtifactSelectionQualifier("type") || !IsDefaultRegistryURL(EcosystemNPM, cp.Qualifier(PURLQualifierRepositoryURL)) ||
+		!MatchesPackageCoordinate(cp, "pkg:npm/%40angular/core", "") {
+		t.Fatalf("unexpected CanonicalPURL inspection: cp=%+v err=%v", cp, err)
 	}
 
 	for _, invalid := range []string{
@@ -136,6 +145,8 @@ func TestValidateVersionedPURL(t *testing.T) {
 		"pkg:maven/commons-text@1.9",
 		"pkg:rpm/openssl@3.0.8",
 		"pkg:vscode-extension/trivy@1.8.12",
+		"pkg:pypi/unexpected-ns/requests@2.31.0",
+		"pkg:cargo/unexpected-ns/serde@1.0.0",
 		"pkg:npm/lodash@^4.17.0",
 		"pkg:npm/lodash@~4.17.0",
 		"pkg:npm/lodash@>=4.0.0",

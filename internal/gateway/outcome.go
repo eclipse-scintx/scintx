@@ -30,12 +30,16 @@ func finalWriteContext() (context.Context, context.CancelFunc) {
 }
 
 // completeSubmission records a successful attempt as "completed".
-func (o *Orchestrator) completeSubmission(sub api.Submission) {
+//
+// status is api.SubmissionCompleted, or api.SubmissionPartial when at least
+// one adapter failed while another produced a report. Both are saved the same
+// way, so they share this function.
+func (o *Orchestrator) completeSubmission(sub api.Submission, status api.SubmissionStatus) {
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	// Transition a copy so sub stays "running" if the transition is refused.
 	completedSub := sub
-	if err := completedSub.TransitionTo(api.SubmissionCompleted, "", time.Now().UTC()); err != nil {
-		log.Error("cannot mark submission completed", "error", err)
+	if err := completedSub.TransitionTo(status, "", time.Now().UTC()); err != nil {
+		log.Error("cannot mark submission "+string(status), "error", err)
 		o.failSubmission(&sub, "internal execution error")
 		return
 	}

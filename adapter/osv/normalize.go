@@ -28,12 +28,12 @@ func normalizeFinding(v Vulnerability, artifactPURL string, isMalware bool) adap
 	return adapter.Finding{
 		ID:          v.ID,
 		Type:        findingType,
-		Severity:    extractSeverity(v),
+		Severity:    extractSeverity(v, artifactPURL),
 		Title:       title,
 		Description: v.Details,
 		Artifact:    &adapter.ArtifactInput{PURL: artifactPURL},
 		Identifiers: collectIdentifiers(v),
-		Metadata:    buildFindingMetadata(v),
+		Metadata:    buildFindingMetadata(v, artifactPURL),
 	}
 }
 
@@ -48,7 +48,7 @@ func collectIdentifiers(v Vulnerability) []string {
 // buildFindingMetadata preserves OSV relationships, timestamps, severity
 // vectors, affected package entries, references, and database_specific fields
 // using the shared adapter.MetaKey* constants (#98).
-func buildFindingMetadata(v Vulnerability) map[string]any {
+func buildFindingMetadata(v Vulnerability, artifactPURL ...string) map[string]any {
 	meta := make(map[string]any)
 	if v.SchemaVersion != "" {
 		meta[adapter.MetaKeySchemaVersion] = v.SchemaVersion
@@ -62,14 +62,21 @@ func buildFindingMetadata(v Vulnerability) map[string]any {
 	if v.Withdrawn != "" {
 		meta[adapter.MetaKeyWithdrawn] = v.Withdrawn
 	}
+	if len(v.Aliases) > 0 {
+		meta[adapter.MetaKeyAliases] = v.Aliases
+	}
 	if len(v.Related) > 0 {
 		meta[adapter.MetaKeyRelated] = v.Related
 	}
 	if len(v.Upstream) > 0 {
 		meta[adapter.MetaKeyUpstream] = v.Upstream
 	}
-	if len(v.Severity) > 0 {
-		meta[adapter.MetaKeySeverity] = v.Severity
+	targetPURL := ""
+	if len(artifactPURL) > 0 {
+		targetPURL = artifactPURL[0]
+	}
+	if sev := collectSeverityEntries(v, targetPURL); len(sev) > 0 {
+		meta[adapter.MetaKeySeverity] = sev
 	}
 	if len(v.Affected) > 0 {
 		meta[adapter.MetaKeyAffected] = v.Affected
@@ -84,4 +91,31 @@ func buildFindingMetadata(v Vulnerability) map[string]any {
 		return nil
 	}
 	return meta
+}
+
+// collectSeverityEntries combines top-level v.Severity and package-matched
+// affected[].severity entries (deduplicating identical type+score pairs) so
+// package-level CVSS vectors are never dropped when top-level entries also
+// exist (#98).
+func collectSeverityEntries(v Vulnerability, targetPURL string) []SeverityEntry {
+	seen := make(map[string]struct{})
+	var out []SeverityEntry
+	add := func(entries []SeverityEntry) {
+		for _, e := range entries {
+			if e.Type == "" && e.Score == "" {
+				continue
+			}
+			key := e.Type + "|" + e.Score
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, e)
+		}
+	}
+	add(v.Severity)
+	for _, aff := range filterMatchingAffected(v.Affected, targetPURL) {
+		add(aff.Severity)
+	}
+	return out
 }

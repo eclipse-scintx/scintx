@@ -28,6 +28,16 @@ const DefaultMaxContentBytes int64 = 64 * 1024 * 1024
 // (exclusive artifact types).
 type ArtifactInput struct {
 	PURL string `json:"purl,omitempty"`
+	// SubmittedPURL is the purl exactly as the client wrote it. Only the
+	// server sets it, and only when the canonical form in PURL is a
+	// different string. A client that sends it is rejected.
+	//
+	// It exists because canonical form can lose letter case: types such as
+	// vscode-extension are not case sensitive, so PURL is lowercase. Some
+	// providers still compare names case sensitively. Their conformance
+	// layer needs the spelling the client used (OSV-2 in
+	// docs/CONFORMANCE.md). Everything else must use PURL.
+	SubmittedPURL string `json:"submittedPurl,omitempty"`
 	// Digest holds a structured hash algorithm and hex value (#68, #70).
 	// Using a struct instead of a single "<algorithm>:<hex>" string lets
 	// policies and provider adapters inspect both fields without string parsing.
@@ -94,6 +104,10 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 	if in.ContentMeta != nil {
 		return ArtifactInput{}, fmt.Errorf("%w: content metadata is computed by the server; upload the file with multipart/form-data", ErrValidation)
 	}
+	// The same goes for "submittedPurl". The server derives it from "purl".
+	if in.SubmittedPURL != "" {
+		return ArtifactInput{}, fmt.Errorf("%w: submittedPurl is set by the server; send only purl", ErrValidation)
+	}
 	out := ArtifactInput{
 		PURL: strings.TrimSpace(in.PURL),
 	}
@@ -121,6 +135,11 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 		canonical, err := CanonicalPurl(out.PURL)
 		if err != nil {
 			return ArtifactInput{}, fmt.Errorf("%w: invalid purl: %w", ErrValidation, err)
+		}
+		// Keep the client's spelling next to the canonical form, but only
+		// when the two differ. See the SubmittedPURL field comment.
+		if canonical != out.PURL {
+			out.SubmittedPURL = out.PURL
 		}
 		out.PURL = canonical
 	}
