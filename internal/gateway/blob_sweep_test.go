@@ -141,3 +141,17 @@ func TestSweepLoopRunsInTheBackground(t *testing.T) {
 	commitBlob(t, blobs, api.NewID("submission"))
 	expectNoLeftovers(t, blobs)
 }
+
+func TestOrchestratorScalesUploadTimeoutsWithMaxContentBytes(t *testing.T) {
+	cfg := config.Default()
+	cfg.Gateway.MaxContentBytes = 1 << 30 // 1 GiB (16m UploadReadTimeout)
+	orch := newOrchestrator(cfg, NewMemoryStore())
+	defer orch.Shutdown()
+
+	if want := 16 * time.Minute; orch.maxExecutionDuration != want {
+		t.Fatalf("got maxExecutionDuration %s, want %s", orch.maxExecutionDuration, want)
+	}
+	if want := 48 * time.Minute; orch.staleUploadAge != want {
+		t.Fatalf("got staleUploadAge %s, want %s", orch.staleUploadAge, want)
+	}
+}

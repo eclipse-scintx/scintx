@@ -30,24 +30,19 @@ const (
 	StateStopped  LifecycleState = 3
 )
 
-// maxConcurrentUploads caps how many multipart requests may run at the same
+// MaxConcurrentUploads caps how many multipart requests may run at the same
 // time, so a burst of uploads cannot fill the blob directory with staging
 // files.
-const maxConcurrentUploads = 16
+const MaxConcurrentUploads = 16
 
-// uploadReadTimeout bounds how long one whole request, body included, may
-// take to arrive. Five minutes lets a 64 MiB upload finish on a slow link
-// (about 1.7 Mbit/s) while still cutting off a client that stalls.
-const uploadReadTimeout = 5 * time.Minute
-
-// The timeouts below, like uploadReadTimeout, stop a slow client from
-// holding a connection open forever.
+// The timeouts below, together with GatewaySettings.UploadReadTimeout, stop
+// a slow client from holding a connection open forever.
 const (
 	// readHeaderTimeout bounds how long the request headers may take.
 	// Headers are small, so a slow sender here is stalling.
 	readHeaderTimeout = 10 * time.Second
 	// writeTimeoutMargin is the time left to write the response after an
-	// upload that used the whole uploadReadTimeout.
+	// upload that used the whole UploadReadTimeout.
 	writeTimeoutMargin = 30 * time.Second
 	// idleTimeout closes a keep-alive connection that sends no new request.
 	idleTimeout = 2 * time.Minute
@@ -70,15 +65,16 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 		cfg:          cfg,
 		store:        store,
 		orchestrator: orch,
-		uploadSlots:  make(chan struct{}, maxConcurrentUploads),
+		uploadSlots:  make(chan struct{}, MaxConcurrentUploads),
 	}
 	s.state.Store(int32(StateReady))
+	readTimeout := cfg.Gateway.UploadReadTimeout()
 	s.httpServer = &http.Server{
 		Addr:              cfg.Gateway.ListenAddr,
 		Handler:           s.Routes(),
 		ReadHeaderTimeout: readHeaderTimeout,
-		ReadTimeout:       uploadReadTimeout,
-		WriteTimeout:      uploadReadTimeout + writeTimeoutMargin,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      readTimeout + writeTimeoutMargin,
 		IdleTimeout:       idleTimeout,
 	}
 	return s

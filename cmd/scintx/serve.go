@@ -12,21 +12,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/adapter/ossindex"
 	"github.com/eclipse-scintx/scintx/adapter/osv"
+	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
 	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
-// warnAboutRiskyDefaults logs a warning for each default that is fine for a
-// local demo but unsafe or misleading in production.
-func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator) {
+// warnAboutRiskyDefaults logs a warning for each default or setting that is
+// fine for a local demo but unsafe or incomplete in production.
+func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator, adapters []adapter.ProviderAdapter) {
 	if cfg.Auth.BearerToken == "" {
 		slog.Warn("no bearer token is configured: anyone who can reach this address can create and read submissions; " +
 			"set SCINTX_AUTH_BEARER_TOKEN or SCINTX_AUTH_BEARER_TOKEN_FILE")
@@ -34,6 +36,42 @@ func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator) {
 	if !orch.HasExecutor() {
 		slog.Warn("no provider adapters are configured: every submission will end as \"failed\" " +
 			"(fail closed), because nothing can scan the artifact")
+	}
+	warnAboutUploadLimit(cfg, adapters)
+}
+
+func warnAboutUploadLimit(cfg *config.Config, adapters []adapter.ProviderAdapter) {
+	if cfg.Gateway.MaxContentBytes > api.DefaultMaxContentBytes {
+		activeSlots := int64(server.MaxConcurrentUploads + cfg.Gateway.Workers)
+		slog.Warn("maxContentBytes is above the 64 MiB default: ensure blob storage and any reverse proxy are sized for it",
+			"maxContentBytes", cfg.Gateway.MaxContentBytes,
+			"blobDir", cfg.Storage.BlobDir,
+			"activeBlobBudgetBytes", activeSlots*cfg.Gateway.MaxContentBytes,
+			"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
+		)
+	}
+	hasContentAdapter := false
+	for _, prov := range adapters {
+		if prov == nil {
+			continue
+		}
+		desc := prov.Descriptor()
+		if !slices.Contains(desc.SupportedInputs.Types, adapter.InputTypeContent) {
+			continue
+		}
+		hasContentAdapter = true
+		if desc.SupportedInputs.MaxContentBytes > 0 && desc.SupportedInputs.MaxContentBytes < cfg.Gateway.MaxContentBytes {
+			slog.Warn("maxContentBytes exceeds provider adapter limit: uploads above the adapter limit will skip this provider",
+				"provider", desc.Slug,
+				"adapterMaxContentBytes", desc.SupportedInputs.MaxContentBytes,
+				"gatewayMaxContentBytes", cfg.Gateway.MaxContentBytes,
+			)
+		}
+	}
+	if cfg.Gateway.MaxContentBytes != api.DefaultMaxContentBytes && len(adapters) > 0 && !hasContentAdapter {
+		slog.Warn("maxContentBytes was customized, but no configured provider adapter supports content uploads: uploaded files will end as \"failed\" (fail closed)",
+			"maxContentBytes", cfg.Gateway.MaxContentBytes,
+		)
 	}
 }
 
@@ -82,7 +120,7 @@ func runServe() error {
 	}
 	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
 	srv := server.New(cfg, store, orch)
-	warnAboutRiskyDefaults(cfg, orch)
+	warnAboutRiskyDefaults(cfg, orch, adapters)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -93,6 +131,8 @@ func runServe() error {
 			"instanceId", cfg.Gateway.InstanceID,
 			"version", cfg.Gateway.Version,
 			"listenAddr", cfg.Gateway.ListenAddr,
+			"maxContentBytes", cfg.Gateway.MaxContentBytes,
+			"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
 			// The revision is a short hash of the resolved configuration.
 			// Logging it lets an operator see at a glance whether two
 			// instances run the same configuration.

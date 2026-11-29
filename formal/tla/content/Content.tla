@@ -121,7 +121,7 @@ FinishUpload ==
 \* file_upload.go:Commit syncs the staging file, sets its mtime to now, and
 \* renames it to the blob. Without the new mtime the blob may already be past
 \* orphanGrace: the client may send other fields after the file part until
-\* uploadReadTimeout, which equals defaultOrphanGrace.
+\* UploadReadTimeout, which is at least defaultOrphanGrace.
 CommitUpload ==
   /\ hpc = beforeCommit
   /\ hpc' = afterCommit
@@ -326,7 +326,7 @@ GraceElapses ==
   /\ blobOld' = TRUE
   /\ UNCHANGED <<hpc, staging, stagingStale, blob, row, counted, wpc, spc, openedMissing>>
 
-\* staleUploadAge is 3 x uploadReadTimeout, so only a staging file that no
+\* staleUploadAge is 3 x UploadReadTimeout, so only a staging file that no
 \* request writes any more can get that old.
 StagingGoesStale ==
   /\ staging /\ ~stagingStale

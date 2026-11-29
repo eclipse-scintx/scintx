@@ -103,7 +103,8 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 }
 
 // matchAdapters returns the registered adapters that support the artifact's
-// input type and, for a PURL, its ecosystem. Registration order is kept.
+// input type, ecosystem (for a PURL), and size limit (for uploaded content).
+// Registration order is kept.
 func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType) []adapter.ProviderAdapter {
 	matched := make([]adapter.ProviderAdapter, 0, len(o.adapters))
 	for _, prov := range o.adapters {
@@ -113,6 +114,11 @@ func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adap
 		}
 		if inputType == adapter.InputTypePURL && len(desc.SupportedInputs.Ecosystems) > 0 {
 			if purlType, pErr := api.PurlType(artIn.PURL); pErr != nil || !slices.Contains(desc.SupportedInputs.Ecosystems, adapter.Ecosystem(purlType)) {
+				continue
+			}
+		}
+		if inputType == adapter.InputTypeContent && desc.SupportedInputs.MaxContentBytes > 0 {
+			if artIn.ContentMeta == nil || artIn.ContentMeta.SizeBytes > desc.SupportedInputs.MaxContentBytes {
 				continue
 			}
 		}
@@ -130,6 +136,17 @@ func (o *Orchestrator) recordUnsupportedInput(sub *api.Submission, artIn adapter
 	if inputType == adapter.InputTypePURL {
 		if purlType, pErr := api.PurlType(artIn.PURL); pErr == nil && purlType != "" {
 			unsupportedInput = fmt.Sprintf("PURL ecosystem %q", purlType)
+		}
+	}
+	if inputType == adapter.InputTypeContent && artIn.ContentMeta != nil {
+		for _, prov := range o.adapters {
+			desc := prov.Descriptor()
+			if slices.Contains(desc.SupportedInputs.Types, adapter.InputTypeContent) &&
+				desc.SupportedInputs.MaxContentBytes > 0 &&
+				artIn.ContentMeta.SizeBytes > desc.SupportedInputs.MaxContentBytes {
+				unsupportedInput = fmt.Sprintf("content artifacts of %d bytes", artIn.ContentMeta.SizeBytes)
+				break
+			}
 		}
 	}
 	unmatchedErr := &adapter.AdapterError{Code: adapter.ErrUnsupportedInput, Message: "adapter does not support " + unsupportedInput}

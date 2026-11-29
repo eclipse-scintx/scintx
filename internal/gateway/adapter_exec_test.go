@@ -153,3 +153,56 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		}
 	})
 }
+
+type sizeCappedContentAdapter struct {
+	maxBytes int64
+}
+
+func (a sizeCappedContentAdapter) Descriptor() adapter.AdapterDescriptor {
+	return adapter.AdapterDescriptor{
+		Slug:                   "capped-scanner",
+		AdapterVersion:         "0.1.0",
+		SupportedSchemaVersion: api.SchemaVersionV1,
+		SupportedInputs: adapter.SupportedInputs{
+			Types:           []adapter.ArtifactInputType{adapter.InputTypeContent},
+			MaxContentBytes: a.maxBytes,
+		},
+		Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+			adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+		},
+	}
+}
+
+func (sizeCappedContentAdapter) CheckAvailability(context.Context) adapter.AvailabilityStatus {
+	return adapter.AvailabilityStatus{Available: true}
+}
+
+func (sizeCappedContentAdapter) Evaluate(_ context.Context, req adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
+	return &adapter.EvaluationResult{
+		Report: adapter.ProviderReport{
+			SchemaVersion: api.SchemaVersionV1,
+			Provider:      "capped-scanner",
+			ProviderRunID: req.ProviderRunID,
+			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
+				adapter.CapabilityVulnerabilities: adapter.NewCompletedCapabilityReport(adapter.CheckKnownVulnerabilities, nil),
+			},
+		},
+	}, nil
+}
+
+func TestContentAdapterMaxContentBytesMatching(t *testing.T) {
+	blobs, store := newTestBlobs(t), NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(config.Default(), store, blobs, sizeCappedContentAdapter{maxBytes: 8})
+	defer orch.Shutdown()
+
+	small := submitContent(t, orch, []byte("12345678"))
+	if got := waitForStatus(t, store, small.ID, api.SubmissionCompleted); len(got.Reports) != 1 {
+		t.Fatalf("expected 8-byte upload to match and complete, got %+v", got)
+	}
+
+	large := submitContent(t, orch, []byte("123456789"))
+	failed := waitForStatus(t, store, large.ID, api.SubmissionFailed)
+	if len(failed.Reports) != 1 || !strings.Contains(string(failed.Reports[0]), "content artifacts of 9 bytes") {
+		t.Fatalf("expected 9-byte upload to fail closed naming size, got %s", failed.Reports)
+	}
+}

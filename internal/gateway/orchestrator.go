@@ -101,18 +101,19 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		workers = config.DefaultWorkers()
 	}
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	uploadTimeout := cfg.Gateway.UploadReadTimeout()
 	o := &Orchestrator{
 		cfg:                  cfg,
 		store:                store,
 		workers:              workers,
 		leaseDuration:        DefaultLeaseDuration,
 		maxAttempts:          DefaultMaxAttempts,
-		maxExecutionDuration: DefaultMaxExecutionDuration,
+		maxExecutionDuration: max(DefaultMaxExecutionDuration, uploadTimeout),
 		pollInterval:         defaultPollInterval,
 		retryBackoff:         DefaultRetryBackoff,
 		sweepInterval:        defaultSweepInterval,
 		orphanGrace:          defaultOrphanGrace,
-		staleUploadAge:       defaultStaleUploadAge,
+		staleUploadAge:       staleUploadMultiplier * uploadTimeout,
 		workerCtx:            workerCtx,
 		cancelWorker:         cancelWorker,
 		wakeCh:               make(chan struct{}, workers),

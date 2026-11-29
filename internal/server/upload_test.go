@@ -168,12 +168,12 @@ func TestConcurrentUploadCapRejectsExcessAndRecovers(t *testing.T) {
 	blobs := newTestBlobs(t)
 	handler, orch := newUploadServer(t, blobs, 1<<20)
 
-	ready := make(chan struct{}, maxConcurrentUploads)
+	ready := make(chan struct{}, MaxConcurrentUploads)
 	unblock := make(chan struct{})
-	codes := make([]int, maxConcurrentUploads)
+	codes := make([]int, MaxConcurrentUploads)
 	var wg sync.WaitGroup
 
-	for i := 0; i < maxConcurrentUploads; i++ {
+	for i := 0; i < MaxConcurrentUploads; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -202,7 +202,7 @@ func TestConcurrentUploadCapRejectsExcessAndRecovers(t *testing.T) {
 		}(i)
 	}
 
-	for i := 0; i < maxConcurrentUploads; i++ {
+	for i := 0; i < MaxConcurrentUploads; i++ {
 		<-ready
 	}
 
@@ -212,7 +212,7 @@ func TestConcurrentUploadCapRejectsExcessAndRecovers(t *testing.T) {
 			_, _ = fw.Write([]byte("extra"))
 		})
 		if rec.Code != http.StatusTooManyRequests {
-			t.Fatalf("expected 429 when all %d upload slots are busy, got %d: %s", maxConcurrentUploads, rec.Code, rec.Body.String())
+			t.Fatalf("expected 429 when all %d upload slots are busy, got %d: %s", MaxConcurrentUploads, rec.Code, rec.Body.String())
 		}
 	})
 

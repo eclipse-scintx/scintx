@@ -33,14 +33,11 @@ const (
 	// within rowWriteTimeout. The grace period keeps the sweeper away from
 	// those in-flight uploads.
 	defaultOrphanGrace = 5 * time.Minute
-	// assumedUploadReadTimeout is the longest time one upload may take. It
-	// repeats uploadReadTimeout of the HTTP server (internal/server), which
-	// this package cannot import. Change the two together.
-	assumedUploadReadTimeout = 5 * time.Minute
-	// defaultStaleUploadAge is how long a staging file may sit unwritten
-	// before it is deleted. It must stay longer than the upload read
-	// timeout, or a slow upload could lose its file.
-	defaultStaleUploadAge = 3 * assumedUploadReadTimeout
+	// staleUploadMultiplier is how many UploadReadTimeout windows a staging
+	// file may sit unwritten before it is deleted. Keeping it above 1 means
+	// a slow upload can never lose its staging file while the HTTP server
+	// still allows the request to run.
+	staleUploadMultiplier = 3
 )
 
 // sweepLoop runs one sweep at startup and then one per sweepInterval, until
