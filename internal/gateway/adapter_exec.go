@@ -55,11 +55,28 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 
 	runs := make([]adapterRun, len(matched))
 	var wg sync.WaitGroup
-	wg.Add(len(matched))
 	for i, prov := range matched {
+		slug := prov.Descriptor().Slug
+		if prev, ok := o.settledRun(sub.ID, slug); ok {
+			runs[i] = prev
+			continue
+		}
+		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runs[i] = runAdapter(ctx, prov, sub.ID, sub.Attempts, artIn)
+			run := runAdapter(ctx, prov, sub.ID, sub.Attempts, artIn)
+			// Log every adapter failure here. A permanent failure of one
+			// adapter does not fail the submission when another adapter
+			// answered (see selectAdapterError in adapter_errors.go), so
+			// this log line and the errored report are the only places
+			// where it shows up.
+			if run.err != nil {
+				slog.Warn("provider adapter failed", "id", sub.ID, "attempt", sub.Attempts, "provider", slug, "error", run.err)
+			}
+			if run.settled(ctx) {
+				o.saveSettledRun(sub.ID, slug, run)
+			}
+			runs[i] = run
 		}()
 	}
 	wg.Wait()
@@ -68,20 +85,11 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 	// before re-panicking or returning an error so provenance is preserved on
 	// every failure and retry path (#98).
 	sub.Reports = make([]json.RawMessage, 0, len(runs))
-	for _, run := range runs {
-		if len(run.report) > 0 {
-			sub.Reports = append(sub.Reports, run.report)
-		}
-	}
-	// Log every adapter failure here. A permanent failure of one adapter
-	// does not fail the submission when another adapter answered (see
-	// selectAdapterError in adapter_errors.go), so this log line and the
-	// errored report are the only places where it shows up.
 	errs := make([]error, len(runs))
 	for i, run := range runs {
 		errs[i] = run.err
-		if run.err != nil {
-			slog.Warn("provider adapter failed", "id", sub.ID, "attempt", sub.Attempts, "provider", matched[i].Descriptor().Slug, "error", run.err)
+		if len(run.report) > 0 {
+			sub.Reports = append(sub.Reports, run.report)
 		}
 	}
 	aggErr := selectAdapterError(errs)
@@ -173,4 +181,35 @@ func (o *Orchestrator) prepareAdapterArtifact(sub *api.Submission) (adapter.Arti
 	default:
 		return art, adapter.InputTypePURL
 	}
+}
+
+func (o *Orchestrator) settledRun(submissionID, slug string) (adapterRun, bool) {
+	o.settledMu.Lock()
+	defer o.settledMu.Unlock()
+	bySlug := o.settledRuns[submissionID]
+	if bySlug == nil {
+		return adapterRun{}, false
+	}
+	run, ok := bySlug[slug]
+	return run, ok
+}
+
+func (o *Orchestrator) saveSettledRun(submissionID, slug string, run adapterRun) {
+	o.settledMu.Lock()
+	defer o.settledMu.Unlock()
+	if o.settledRuns == nil {
+		o.settledRuns = make(map[string]map[string]adapterRun)
+	}
+	bySlug := o.settledRuns[submissionID]
+	if bySlug == nil {
+		bySlug = make(map[string]adapterRun)
+		o.settledRuns[submissionID] = bySlug
+	}
+	bySlug[slug] = run
+}
+
+func (o *Orchestrator) clearSettledRuns(submissionID string) {
+	o.settledMu.Lock()
+	defer o.settledMu.Unlock()
+	delete(o.settledRuns, submissionID)
 }

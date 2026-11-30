@@ -32,8 +32,14 @@ func TestAdversarialAdapterFailures(t *testing.T) {
 		modeMalformed = "malformed"
 	)
 	var mode atomic.Value
+	var osvCalls, ossCalls atomic.Int32
 	mode.Store(modeAuthVs429)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/query" {
+			osvCalls.Add(1)
+		} else {
+			ossCalls.Add(1)
+		}
 		switch mode.Load().(string) {
 		case modeAuthVs429:
 			if r.URL.Path == "/v1/query" {
@@ -73,6 +79,9 @@ func TestAdversarialAdapterFailures(t *testing.T) {
 		got := submitAndFail(t, modeAuthVs429)
 		if got.Attempts != DefaultMaxAttempts || len(got.Reports) != 2 {
 			t.Fatalf("expected %d attempts and 2 reports on 402+429, got attempts=%d reports=%d", DefaultMaxAttempts, got.Attempts, len(got.Reports))
+		}
+		if osvCalls.Load() != DefaultMaxAttempts || ossCalls.Load() != 1 {
+			t.Fatalf("expected %d OSV calls and 1 OSS Index call, got osv=%d oss=%d", DefaultMaxAttempts, osvCalls.Load(), ossCalls.Load())
 		}
 	})
 
