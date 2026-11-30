@@ -28,6 +28,16 @@ type adapterRun struct {
 	panicValue any
 }
 
+// settled reports whether this run has a final answer for its provider:
+// either a completed report, or a non-retryable failure that was not caused
+// by ctx being canceled.
+func (r adapterRun) settled(ctx context.Context) bool {
+	if len(r.report) == 0 || r.panicValue != nil || errors.Is(r.err, ErrRetryable) {
+		return false
+	}
+	return r.err == nil || ctx.Err() == nil
+}
+
 // providerRunID names one run of one adapter for one attempt.
 func providerRunID(submissionID string, desc adapter.AdapterDescriptor, attempt int) string {
 	return fmt.Sprintf("%s-%s-%d", submissionID, desc.Slug, attempt)

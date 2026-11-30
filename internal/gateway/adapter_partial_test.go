@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,15 +116,27 @@ func TestPURLRefusedByEveryAdapterFails(t *testing.T) {
 	}
 }
 
-// TestRetryableAdapterFailureEndsAsPartialAfterRetries lets OSS Index answer
-// 429 on every attempt while OSV answers. The submission is retried until the
-// attempts run out. It then ends as "partial", not "failed", because OSV did
-// scan the artifact.
+// TestRetryableAdapterFailureEndsAsPartialAfterRetries lets one provider
+// fail with a retryable error on every attempt while the other answers on
+// attempt 1. Only the failing provider is retried; the settled provider is
+// called once, and the submission ends as "partial".
 func TestRetryableAdapterFailureEndsAsPartialAfterRetries(t *testing.T) {
+	var osvCalls, ossCalls atomic.Int32
+	var osv500Mode atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/query" {
+			osvCalls.Add(1)
+			if osv500Mode.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			_, _ = w.Write([]byte(osvFindingJSON))
+			return
+		}
+		ossCalls.Add(1)
+		if osv500Mode.Load() {
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[{"id":"sonatype-2021-0001","title":"Command Injection","cvssScore":7.4,"cve":"CVE-2021-23337"}]}]`))
 			return
 		}
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -134,12 +147,34 @@ func TestRetryableAdapterFailureEndsAsPartialAfterRetries(t *testing.T) {
 	orch := newPartialTestOrchestrator(store, srv)
 	defer orch.Shutdown()
 
-	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
-	got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
-	if got.Attempts != DefaultMaxAttempts {
-		t.Fatalf("expected %d attempts before giving up on the 429, got %d", DefaultMaxAttempts, got.Attempts)
-	}
-	checkPartialReports(t, got, adapter.ErrRateLimited)
+	t.Run("OSS Index 429 retries only OSS Index while keeping OSV", func(t *testing.T) {
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+		got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
+		if got.Attempts != DefaultMaxAttempts {
+			t.Fatalf("expected %d attempts before giving up on the 429, got %d", DefaultMaxAttempts, got.Attempts)
+		}
+		if osvCalls.Load() != 1 || ossCalls.Load() != DefaultMaxAttempts {
+			t.Fatalf("expected 1 OSV call and %d OSS Index calls, got osv=%d oss=%d", DefaultMaxAttempts, osvCalls.Load(), ossCalls.Load())
+		}
+		checkPartialReports(t, got, adapter.ErrRateLimited)
+	})
+
+	t.Run("OSV 500 retries only OSV while keeping OSS Index", func(t *testing.T) {
+		osvCalls.Store(0)
+		ossCalls.Store(0)
+		osv500Mode.Store(true)
+		defer osv500Mode.Store(false)
+
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+		got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
+		if got.Attempts != DefaultMaxAttempts || osvCalls.Load() != DefaultMaxAttempts || ossCalls.Load() != 1 {
+			t.Fatalf("expected %d attempts, %d OSV calls, and 1 OSS Index call, got attempts=%d osv=%d oss=%d",
+				DefaultMaxAttempts, DefaultMaxAttempts, got.Attempts, osvCalls.Load(), ossCalls.Load())
+		}
+		if ids := vulnFindingIDs(t, got.Reports[ossIndexReport]); len(ids) != 1 || ids[0] != "sonatype-2021-0001" {
+			t.Fatalf("expected OSS Index finding kept across OSV retries, got %v", ids)
+		}
+	})
 }
 
 // TestSelectAdapterError checks each rule of selectAdapterError by itself.

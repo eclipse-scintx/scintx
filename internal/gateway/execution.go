@@ -63,6 +63,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 			// The panic value stays out of the public error field.
 			log.Error("submission execution panicked", "panic", r, "stack", string(debug.Stack()))
 			if !leaseLost.Load() {
+				o.clearSettledRuns(sub.ID)
 				if o.execHook != nil {
 					sub.Reports = nil
 				}
@@ -97,6 +98,9 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		timedOut:          timedOut,
 		attemptsExhausted: sub.AttemptsExhausted(o.maxAttempts),
 	})
+	if outcome != outcomeRetry && outcome != outcomeShutdown && outcome != outcomeLeaseLost {
+		o.clearSettledRuns(sub.ID)
+	}
 	switch outcome {
 	case outcomeLeaseLost:
 		log.Warn("lease lost; abandoning this attempt without writing a result")

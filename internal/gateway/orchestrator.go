@@ -53,6 +53,8 @@ type Orchestrator struct {
 	wg              sync.WaitGroup
 	inFlight        atomic.Int32
 	lastClaimErrLog atomic.Int64
+	settledMu       sync.Mutex
+	settledRuns     map[string]map[string]adapterRun
 }
 
 // HasExecutor reports whether an execution hook or provider adapter is installed.
