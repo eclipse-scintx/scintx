@@ -134,7 +134,7 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
 // Store interface), and a retry delay is often shorter than the lease that
 // is left. So the delay has its own store method.
 func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
-	delay := o.retryDelay(sub)
+	delay := o.retryDelay(sub, cause)
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	log.Warn("attempt failed with a retryable error; retrying after backoff", "retryIn", delay.String(), "error", cause)
 	ctx, cancel := finalWriteContext()

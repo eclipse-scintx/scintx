@@ -71,6 +71,7 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 		Artifact: artIn, RequestedCapabilities: reqCaps,
 	})
 	if err != nil {
+		err = adapter.CapRetryAfter(ctx, err)
 		report := erroredReport(desc, runID, err)
 		var ae *adapter.AdapterError
 		if errors.As(err, &ae) && ae.Retryable {

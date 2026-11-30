@@ -4,7 +4,12 @@
 
 package gateway
 
-import "errors"
+import (
+	"errors"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/adapter"
+)
 
 // This file decides what one attempt returns after all adapters have run.
 
@@ -57,7 +62,7 @@ func selectAdapterError(errs []error) error {
 		case errors.Is(err, ErrStaleAttempt):
 			return err
 		case errors.Is(err, ErrRetryable):
-			if firstRetryable == nil {
+			if firstRetryable == nil || retryAfterOf(err) > retryAfterOf(firstRetryable) {
 				firstRetryable = err
 			}
 		case firstNonRetryable == nil:
@@ -75,4 +80,13 @@ func selectAdapterError(errs []error) error {
 		return &partialResultError{cause: picked}
 	}
 	return picked
+}
+
+// retryAfterOf returns the upstream Retry-After duration carried by err, or 0.
+func retryAfterOf(err error) time.Duration {
+	var ae *adapter.AdapterError
+	if errors.As(err, &ae) && ae.RetryAfter > 0 {
+		return ae.RetryAfter
+	}
+	return 0
 }

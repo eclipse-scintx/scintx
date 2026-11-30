@@ -108,7 +108,7 @@ func (a *Adapter) doJSONRequest(
 	httpReq, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
-		a.cfg.BaseURL+endpoint,
+		adapter.EndpointURL(a.cfg.BaseURL, endpoint),
 		bytes.NewReader(reqBody),
 	)
 	if err != nil {
@@ -132,7 +132,7 @@ func (a *Adapter) doJSONRequest(
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, adapter.ClassifyHTTPStatusError("OSS Index", endpoint, resp.StatusCode)
+		return nil, adapter.ClassifyHTTPStatusError("OSS Index", endpoint, resp.StatusCode, resp.Header)
 	}
 	return rawBody, nil
 }

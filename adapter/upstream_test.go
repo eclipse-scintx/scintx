@@ -50,3 +50,18 @@ func TestReadLimitedBody(t *testing.T) {
 		}
 	})
 }
+
+func TestCapRetryAfter(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	fits := &AdapterError{Code: ErrRateLimited, Message: "slow down", Retryable: true, RetryAfter: 2 * time.Second}
+	if _ = CapRetryAfter(ctx, fits); !fits.Retryable {
+		t.Fatal("expected RetryAfter within deadline to stay retryable")
+	}
+
+	exceeds := &AdapterError{Code: ErrRateLimited, Message: "come back later", Retryable: true, RetryAfter: 30 * time.Second}
+	if _ = CapRetryAfter(ctx, exceeds); exceeds.Retryable {
+		t.Fatal("expected RetryAfter exceeding deadline to become non-retryable")
+	}
+}

@@ -146,7 +146,7 @@ func (a *Adapter) doJSONRequest(
 		bodyReader = bytes.NewReader(reqBody)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, method, a.cfg.BaseURL+endpoint, bodyReader)
+	httpReq, err := http.NewRequestWithContext(ctx, method, adapter.EndpointURL(a.cfg.BaseURL, endpoint), bodyReader)
 	if err != nil {
 		return nil, &adapter.AdapterError{
 			Code:    adapter.ErrUpstreamUnavailable,
@@ -172,7 +172,7 @@ func (a *Adapter) doJSONRequest(
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, adapter.ClassifyHTTPStatusError("OSV", endpoint, resp.StatusCode)
+		return nil, adapter.ClassifyHTTPStatusError("OSV", endpoint, resp.StatusCode, resp.Header)
 	}
 	return rawBody, nil
 }

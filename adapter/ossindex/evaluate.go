@@ -38,12 +38,12 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 	}
 
-	ctx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
+	evalCtx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
 	defer cancel()
 
-	reports, rawBody, err := a.queryComponentReport(ctx, queryCoord)
+	reports, rawBody, err := a.queryComponentReport(evalCtx, queryCoord)
 	if err != nil {
-		return nil, err
+		return nil, adapter.CapRetryAfter(ctx, err)
 	}
 
 	findings := make([]adapter.Finding, 0)

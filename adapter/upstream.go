@@ -6,8 +6,10 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"time"
 )
 
 // This file holds the limits that every provider adapter puts on a call to
@@ -50,4 +52,17 @@ func ReadLimitedBody(providerName, endpoint string, body io.Reader) ([]byte, err
 		}
 	}
 	return raw, nil
+}
+
+// CapRetryAfter marks a retryable AdapterError as non-retryable when its
+// RetryAfter wait would exceed the deadline of ctx (#74).
+func CapRetryAfter(ctx context.Context, err error) error {
+	var ae *AdapterError
+	if !errors.As(err, &ae) || ae == nil || !ae.Retryable || ae.RetryAfter <= 0 {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Now().Add(ae.RetryAfter).After(deadline) {
+		ae.Retryable = false
+	}
+	return err
 }

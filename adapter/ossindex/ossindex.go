@@ -165,7 +165,7 @@ func (a *Adapter) CheckAvailability(ctx context.Context) adapter.AvailabilitySta
 		)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.BaseURL+versionEndpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, adapter.EndpointURL(a.cfg.BaseURL, versionEndpoint), nil)
 	if err != nil {
 		return adapter.NewUnconfiguredStatus(
 			adapter.ReasonInvalidConfiguration,
