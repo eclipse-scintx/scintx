@@ -129,9 +129,10 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 const maxBackoffDoublings = 6
 
 // retryDelay returns how long to wait before the next retry. The first
-// counted attempt waits retryBackoff, the second twice that, and so on.
-// Attempts cut short by a shutdown are not counted.
-func (o *Orchestrator) retryDelay(sub api.Submission) time.Duration {
+// counted attempt waits retryBackoff, the second twice that, and so on, or
+// the upstream Retry-After duration when it is longer (#74). Attempts cut
+// short by a shutdown are not counted.
+func (o *Orchestrator) retryDelay(sub api.Submission, cause error) time.Duration {
 	doublings := sub.Attempts - sub.Interruptions - 1
 	if doublings < 0 {
 		doublings = 0
@@ -139,5 +140,5 @@ func (o *Orchestrator) retryDelay(sub api.Submission) time.Duration {
 	if doublings > maxBackoffDoublings {
 		doublings = maxBackoffDoublings
 	}
-	return o.retryBackoff << doublings
+	return max(o.retryBackoff<<doublings, retryAfterOf(cause))
 }

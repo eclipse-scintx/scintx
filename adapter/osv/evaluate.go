@@ -44,16 +44,16 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		return nil, err
 	}
 
-	ctx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
+	evalCtx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
 	defer cancel()
 
-	answer, err := a.runQueryPlan(ctx, plan)
+	answer, err := a.runQueryPlan(evalCtx, plan)
 	if err != nil {
-		return nil, err
+		return nil, adapter.CapRetryAfter(ctx, err)
 	}
-	records, fetchedRaw, err := a.hydrateRecords(ctx, answer.vulns)
+	records, fetchedRaw, err := a.hydrateRecords(evalCtx, answer.vulns)
 	if err != nil {
-		return nil, err
+		return nil, adapter.CapRetryAfter(ctx, err)
 	}
 
 	vulnFindings, threatFindings := partitionFindings(records, canonical.String, wantVulns, wantThreats)

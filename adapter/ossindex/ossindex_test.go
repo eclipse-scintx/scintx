@@ -145,8 +145,16 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
 		gotUser, gotPass, _ = r.BasicAuth()
-		if r.URL.Path == versionEndpoint {
+		if r.URL.RawQuery != "view=summary" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/mirror"+versionEndpoint {
 			_, _ = w.Write([]byte(`{"version":"1-SNAPSHOT"}`))
+			return
+		}
+		if r.URL.Path != "/mirror"+componentReportEndpoint {
+			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
@@ -155,15 +163,15 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 	defer srv.Close()
 
 	basicAdapter := NewAdapter(Config{
-		BaseURL:  srv.URL,
+		BaseURL:  srv.URL + "/mirror?view=summary",
 		Username: "dev@example.com",
 		Token:    "legacy-or-pat-token",
 	}, srv.Client())
 	if st := basicAdapter.CheckAvailability(context.Background()); st.State != adapter.StateReady || !st.Available {
 		t.Fatalf("expected ready with Username+Token, got %+v", st)
 	}
-	if gotMethod != http.MethodGet || gotPath != versionEndpoint {
-		t.Fatalf("expected CheckAvailability to probe GET %s, got %s %s", versionEndpoint, gotMethod, gotPath)
+	if gotMethod != http.MethodGet || gotPath != "/mirror"+versionEndpoint {
+		t.Fatalf("expected CheckAvailability to probe GET /mirror%s, got %s %s", versionEndpoint, gotMethod, gotPath)
 	}
 	if gotUser != "dev@example.com" || gotPass != "legacy-or-pat-token" {
 		t.Fatalf("expected explicit Basic Auth user/token, got (%q, %q)", gotUser, gotPass)

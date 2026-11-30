@@ -52,8 +52,15 @@ func TestQueryPaginationAndStubHydration(t *testing.T) {
 			http.Error(w, "missing bearer token", http.StatusUnauthorized)
 			return
 		}
+		if r.URL.RawQuery != "view=summary" {
+			http.NotFound(w, r)
+			return
+		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == queryEndpoint:
+		case r.Method == http.MethodPost && r.URL.Path == "/mirror"+queryBatchEndpoint:
+			_, _ = w.Write([]byte(`{"results":[]}`))
+			return
+		case r.Method == http.MethodPost && r.URL.Path == "/mirror"+queryEndpoint:
 			var q QueryRequest
 			_ = json.NewDecoder(r.Body).Decode(&q)
 			if q.PageToken == "" {
@@ -77,7 +84,7 @@ func TestQueryPaginationAndStubHydration(t *testing.T) {
 				_, _ = w.Write([]byte(`{"vulns":[{"id":"MAL-2026-0001","modified":"2026-11-24T00:00:00Z"}]}`))
 				return
 			}
-		case r.Method == http.MethodGet && r.URL.Path == vulnsEndpointPrefix+"MAL-2026-0001":
+		case r.Method == http.MethodGet && r.URL.Path == "/mirror"+vulnsEndpointPrefix+"MAL-2026-0001":
 			vulnEndpointCalled = true
 			_, _ = w.Write([]byte(`{"schema_version":"1.6.0","id":"MAL-2026-0001","summary":"Malicious code in package","details":"Exfiltrates environment variables on install.","aliases":["GHSA-malw-0001-0001"]}`))
 			return
@@ -86,7 +93,10 @@ func TestQueryPaginationAndStubHydration(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	a := NewAdapter(Config{BaseURL: srv.URL, RequireAuth: true, BearerToken: "test-mirror-token"}, srv.Client())
+	a := NewAdapter(Config{BaseURL: srv.URL + "/mirror?view=summary", RequireAuth: true, BearerToken: "test-mirror-token"}, srv.Client())
+	if st := a.CheckAvailability(context.Background()); !st.Available || st.State != adapter.StateReady {
+		t.Fatalf("expected mirror with query parameter to be available, got %+v", st)
+	}
 
 	res, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
 		SubmissionID: "sub-1", ProviderRunID: "run-1",

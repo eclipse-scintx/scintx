@@ -138,7 +138,7 @@ func (a *Adapter) CheckAvailability(ctx context.Context) adapter.AvailabilitySta
 	}
 
 	probeBody := []byte(`{"queries":[]}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.BaseURL+queryBatchEndpoint, bytes.NewReader(probeBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, adapter.EndpointURL(a.cfg.BaseURL, queryBatchEndpoint), bytes.NewReader(probeBody))
 	if err != nil {
 		return adapter.NewUnconfiguredStatus(
 			adapter.ReasonInvalidConfiguration,

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -205,4 +206,91 @@ func TestContentAdapterMaxContentBytesMatching(t *testing.T) {
 	if len(failed.Reports) != 1 || !strings.Contains(string(failed.Reports[0]), "content artifacts of 9 bytes") {
 		t.Fatalf("expected 9-byte upload to fail closed naming size, got %s", failed.Reports)
 	}
+}
+
+func TestOrchestratorRespectsRetryAfterAndDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		headerFunc func() string
+	}{
+		{"seconds", func() string { return "1" }},
+		{"http-date", func() string { return time.Now().UTC().Add(time.Second).Format(http.TimeFormat) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []time.Time
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				calls = append(calls, time.Now())
+				n := len(calls)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				if n == 1 {
+					w.Header().Set("Retry-After", tc.headerFunc())
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+
+			store := NewMemoryStore()
+			osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+			orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+				o.adapters = []adapter.ProviderAdapter{osvAdapter}
+				o.retryBackoff = 10 * time.Millisecond
+				o.pollInterval = 5 * time.Millisecond
+			})
+			defer orch.Shutdown()
+
+			sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+			got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(calls) != 2 || got.Attempts != 2 {
+				t.Fatalf("expected 2 calls and 2 attempts, got calls=%d attempts=%d", len(calls), got.Attempts)
+			}
+			if gap := calls[1].Sub(calls[0]); gap < time.Second {
+				t.Fatalf("expected at least 1s between calls for %s, got %s", tc.name, gap)
+			}
+		})
+	}
+
+	t.Run("wait exceeding remaining deadline finishes provider as rate_limited", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+		}))
+		defer srv.Close()
+
+		store := NewMemoryStore()
+		osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+		orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+			o.adapters = []adapter.ProviderAdapter{osvAdapter}
+			o.maxExecutionDuration = 2 * time.Second
+			o.retryBackoff = 10 * time.Millisecond
+			o.pollInterval = 5 * time.Millisecond
+		})
+		defer orch.Shutdown()
+
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+		if got.Attempts != 1 || calls.Load() != 1 || len(got.Reports) != 1 {
+			t.Fatalf("expected 1 attempt, 1 call, and 1 report when Retry-After exceeds deadline, got attempts=%d calls=%d reports=%d",
+				got.Attempts, calls.Load(), len(got.Reports))
+		}
+		var rep adapter.ProviderReport
+		if err := json.Unmarshal(got.Reports[0], &rep); err != nil {
+			t.Fatalf("unmarshal report: %v", err)
+		}
+		chk := rep.Capabilities[adapter.CapabilityVulnerabilities].Checks[adapter.CheckKnownVulnerabilities]
+		if chk.Status != adapter.CheckStatusErrored || chk.Error == nil ||
+			chk.Error.Code != adapter.ErrRateLimited || chk.Error.Retryable {
+			t.Fatalf("expected non-retryable rate_limited check report, got %+v (error=%+v)", chk, chk.Error)
+		}
+	})
 }

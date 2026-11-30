@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 )
 
 type timeoutNetError struct{}
@@ -89,10 +90,30 @@ func TestClassifyHTTPStatusError(t *testing.T) {
 		{http.StatusBadGateway, ErrUpstreamUnavailable, true},
 		{http.StatusServiceUnavailable, ErrUpstreamUnavailable, true},
 	} {
-		ae := ClassifyHTTPStatusError("OSV", "/v1/query", tc.status)
-		if ae.Code != tc.code || ae.Retryable != tc.retry {
-			t.Fatalf("HTTP %d: got (%s, retry=%v), want (%s, retry=%v)", tc.status, ae.Code, ae.Retryable, tc.code, tc.retry)
+		ae := ClassifyHTTPStatusError("OSV", "/v1/query", tc.status, nil)
+		if ae.Code != tc.code || ae.Retryable != tc.retry || ae.RetryAfter != 0 {
+			t.Fatalf("HTTP %d: got (%s, retry=%v, retryAfter=%s), want (%s, retry=%v, 0)", tc.status, ae.Code, ae.Retryable, ae.RetryAfter, tc.code, tc.retry)
 		}
+	}
+
+	now := time.Date(2026, 11, 30, 12, 0, 0, 800_000_000, time.UTC)
+	date60 := now.Add(60 * time.Second).UTC().Format(http.TimeFormat)
+	for name, val := range map[string]string{"seconds": "60", "http-date": date60} {
+		if got := ParseRetryAfter(val, now); got != 60*time.Second {
+			t.Fatalf("ParseRetryAfter(%s=%q) = %s, want 60s", name, val, got)
+		}
+	}
+	for _, bad := range []string{"", "0", "-5", "not-a-date", now.Add(-10 * time.Second).UTC().Format(http.TimeFormat)} {
+		if got := ParseRetryAfter(bad, now); got != 0 {
+			t.Fatalf("ParseRetryAfter(%q) = %s, want 0", bad, got)
+		}
+	}
+	hdr := http.Header{"Retry-After": []string{"60"}}
+	if ae := ClassifyHTTPStatusError("OSV", "/v1/query", http.StatusTooManyRequests, hdr); ae.RetryAfter != 60*time.Second {
+		t.Fatalf("expected 60s RetryAfter on 429, got %s", ae.RetryAfter)
+	}
+	if ae := ClassifyHTTPStatusError("OSV", "/v1/query", http.StatusBadRequest, hdr); ae.RetryAfter != 0 {
+		t.Fatalf("expected 0 RetryAfter on non-retryable 400, got %s", ae.RetryAfter)
 	}
 }
 
