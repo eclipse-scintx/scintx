@@ -9,6 +9,7 @@ import (
 )
 
 func main() {
+	setupLogger()
 	args := os.Args[1:]
 	if len(args) == 0 {
 		if err := runServe(); err != nil {

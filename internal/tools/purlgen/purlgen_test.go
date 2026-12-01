@@ -26,6 +26,13 @@ const repoRoot = "../../.."
 // onlineEnv turns on the test that talks to GitHub.
 const onlineEnv = "SCINTX_PURL_SPEC_ONLINE"
 
+// minExpectedTypes guards against an emptied definitions directory. The
+// spec has dozens of types, so fewer than this means files are missing.
+const minExpectedTypes = 40
+
+// gitCommitHashLen is the length of a full SHA-1 git commit hash in hex.
+const gitCommitHashLen = 40
+
 // unix removes carriage returns, so a Windows checkout compares equal.
 func unix(b []byte) []byte { return bytes.ReplaceAll(b, []byte("\r"), nil) }
 
@@ -38,8 +45,7 @@ func TestGeneratedFileIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Guard against an emptied directory: the spec has dozens of types.
-	if len(defs) < 40 || len(commit) != 40 {
+	if len(defs) < minExpectedTypes || len(commit) != gitCommitHashLen {
 		t.Fatalf("stored definitions look incomplete: %d types, commit %q", len(defs), commit)
 	}
 	want, err := renderGo(defs, commit)

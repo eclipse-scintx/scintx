@@ -18,6 +18,7 @@ func TestRedactEndpoint(t *testing.T) {
 		"https://mirror.example:8443/osv":                "https://mirror.example:8443/osv",
 		"https://user:token@mirror.example/osv":          "https://mirror.example/osv",
 		"https://mirror.example/osv?api_key=secret#frag": "https://mirror.example/osv",
+		"https://mirror.example/osv/?api_key=secret":     "https://mirror.example/osv",
 		" https://user@mirror.example ":                  "https://mirror.example",
 		"ftp://user:secret@mirror.example":               "",
 		"://bad":                                         "",
@@ -50,5 +51,24 @@ func TestCredentialRedactionInValidationAndTransportErrors(t *testing.T) {
 	}
 	if NewProviderReportID("osv", "") != "" {
 		t.Fatalf("expected empty report ID when providerRunID is empty, got %q", NewProviderReportID("osv", ""))
+	}
+}
+
+func TestEndpointURLPreservesQueryAndPath(t *testing.T) {
+	for _, tc := range []struct {
+		baseURL  string
+		endpoint string
+		want     string
+	}{
+		{"https://api.osv.dev", "/v1/query", "https://api.osv.dev/v1/query"},
+		{"https://mirror.example/mirror", "/v1/query", "https://mirror.example/mirror/v1/query"},
+		{"https://mirror.example/mirror?view=summary", "/v1/query", "https://mirror.example/mirror/v1/query?view=summary"},
+		{"https://mirror.example/mirror/?view=summary#frag", "/v1/query", "https://mirror.example/mirror/v1/query?view=summary"},
+		{"https://mirror.example/mirror?view=summary", "/api/v3/component-report", "https://mirror.example/mirror/api/v3/component-report?view=summary"},
+		{"https://mirror.example/mirror?view=summary", "/v1/vulns/GHSA-1%2F2", "https://mirror.example/mirror/v1/vulns/GHSA-1%2F2?view=summary"},
+	} {
+		if got := EndpointURL(tc.baseURL, tc.endpoint); got != tc.want {
+			t.Fatalf("EndpointURL(%q, %q) = %q, want %q", tc.baseURL, tc.endpoint, got, tc.want)
+		}
 	}
 }

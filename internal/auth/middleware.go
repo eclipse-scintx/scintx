@@ -36,9 +36,8 @@ func Middleware(expectedToken string, next http.Handler) http.Handler {
 		}
 
 		// The auth scheme name is case-insensitive (RFC 7235, section 2.1),
-		// so "bearer x" and "BEARER x" are valid. Before, only the exact
-		// text "Bearer " was accepted and other clients were refused.
-		// The token itself is still compared exactly.
+		// so "bearer x" and "BEARER x" are valid. The token itself is
+		// compared exactly.
 		hdr := strings.TrimSpace(r.Header.Get("Authorization"))
 		scheme, rest, found := strings.Cut(hdr, " ")
 		if !found || !strings.EqualFold(scheme, "Bearer") {

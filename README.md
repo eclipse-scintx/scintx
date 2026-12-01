@@ -10,6 +10,8 @@
 
 The Eclipse SCINTX gateway provides a containerized HTTP service for artifact submission, validation (`purl`, cryptographic `digest`, or raw `content` bytes), persistent status tracking, and health probing.
 
+[docs/PHILOSOPHY.md](docs/PHILOSOPHY.md) explains why SCINTX exists. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes its parts, and [docs/PRINCIPLES.md](docs/PRINCIPLES.md) describes how we build them.
+
 ---
 
 ## Quick Start (Local Binary)
@@ -21,7 +23,7 @@ make build
 ./bin/scintx serve
 ```
 
-The gateway listens on `:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
+The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
 Or run the demonstration. It needs no provider credentials, but it does need network access to the OSV API (`https://api.osv.dev`):
 
@@ -75,7 +77,7 @@ The gateway exposes HTTP health endpoints and a built-in CLI probe subcommand (`
 
 Configuration values resolve in precedence order (highest to lowest):
 
-1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
+1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_TLS_CERT_FILE`, `SCINTX_TLS_KEY_FILE`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
 2. **Gateway configuration file** (`gateway.yaml` or `SCINTX_CONFIG`)
 3. **Built-in defaults**
 
@@ -166,11 +168,12 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
 - **Deployment limitations:**
   - Embedded SQLite supports a single gateway container instance; multi-replica deployments require PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`).
   - Multi-replica deployments must also mount one shared volume as the blob directory on every replica. Otherwise a worker on one replica cannot read a file that another replica received.
-  - The blob directory has no size quota. Plan disk space for the largest upload (`gateway.maxContentBytes`, 64 MiB by default) times the number of submissions that can be queued or running at once.
+  - The blob directory has no size quota. Raising `SCINTX_MAX_CONTENT_BYTES` (or `gateway.maxContentBytes`, 64 MiB by default) automatically scales HTTP upload timeouts, worker execution timeouts, and stale-upload cleanup windows; plan disk space on `SCINTX_BLOB_DIR` and upstream reverse-proxy body/timeout limits to match (the gateway logs the active blob budget and derived timeout at startup when `maxContentBytes` exceeds 64 MiB).
   - Aggregation across providers and policy evaluation are staged in subsequent releases. A report lists each provider's findings; the gateway does not yet turn them into one verdict.
   - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. An error from one provider does not fail the submission when another provider answered: the submission ends as `partial`, and that provider's report is marked `errored`. A `completed` status never appears for an artifact nobody checked, and never when a provider failed.
   - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.
+  - **The gateway serves plain HTTP by default.** The bearer token, uploaded files, and scan results then cross the network unencrypted. Before exposing the gateway beyond loopback, either end TLS at a reverse proxy or ingress, or set `SCINTX_TLS_CERT_FILE` and `SCINTX_TLS_KEY_FILE` (or `gateway.tlsCertFile` and `gateway.tlsKeyFile`) to PEM files so the gateway serves HTTPS itself. The key pair loads once at startup, so restart the gateway after you renew the certificate. `scintx health` reads only the environment, so set the TLS variables there, not only in `gateway.yaml`, when the container health check must use HTTPS.
 
 ---
 

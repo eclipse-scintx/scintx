@@ -29,6 +29,7 @@ short and imperative.
 
 ## Pull requests
 
-Keep pull requests small. Describe the change and the reason for it. Link the
+Keep pull requests small. Describe the change and the reason for it. Changes
+are reviewed against the principles in [docs/PRINCIPLES.md](docs/PRINCIPLES.md). Link the
 related issue in the pull request description. Do not report security
 vulnerabilities through pull requests. See the [security policy](.github/SECURITY.md).

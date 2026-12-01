@@ -15,11 +15,9 @@ import (
 
 // This test runs the official Package URL test vectors (#96).
 //
-// It used to be a list of 21 hand-written cases, three of which were SCINTX
-// exceptions to the specification. The name "official conformance suite" was
-// not true for that list. Now the test reads the real vectors, copied
-// unchanged from package-url/purl-spec (see testdata/purl-spec/README.md),
-// and there are no exceptions left.
+// It reads the real vectors, copied unchanged from package-url/purl-spec
+// (see testdata/purl-spec/README.md). SCINTX makes no exceptions to the
+// specification.
 
 // specVector is one official test vector. Input and ExpectedOutput are a
 // string or a component object, depending on TestType.
@@ -32,6 +30,15 @@ type specVector struct {
 	ExpectedFailure bool            `json:"expected_failure"`
 	File            string          `json:"file"`
 }
+
+// key identifies the vector in upstreamVectorErrors.
+func (v specVector) key() string {
+	return v.File + " " + v.TestType + " " + string(v.Input)
+}
+
+// minOfficialVectors guards against a truncated or emptied data file. The
+// official set is at least this large.
+const minOfficialVectors = 590
 
 // specComponents is the component object of a vector. Values are plain text
 // (not percent-encoded). A missing component is JSON null.
@@ -132,8 +139,7 @@ func TestPurlSpecOfficialVectors(t *testing.T) {
 	if err := json.Unmarshal(data, &vectors); err != nil {
 		t.Fatal(err)
 	}
-	// Guard against a truncated or emptied data file.
-	if len(vectors) < 590 {
+	if len(vectors) < minOfficialVectors {
 		t.Fatalf("only %d vectors loaded, want the full official set", len(vectors))
 	}
 
@@ -147,7 +153,7 @@ func TestPurlSpecOfficialVectors(t *testing.T) {
 	}()
 
 	for _, v := range vectors {
-		if key := v.File + " " + v.TestType + " " + string(v.Input); upstreamVectorErrors[key] != "" {
+		if key := v.key(); upstreamVectorErrors[key] != "" {
 			skipped[key] = true
 			continue
 		}

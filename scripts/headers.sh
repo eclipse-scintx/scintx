@@ -23,12 +23,17 @@ excluded() {
 
 fail=0
 
-# Go sources (build-tag files carry the tag on line 1, so scan the first 5 lines).
+# HEADER_SCAN_LINES is how many lines at the top of a Go file may hold the
+# header. A file with a build tag carries the tag on line 1, so the header
+# starts lower.
+HEADER_SCAN_LINES=5
+
+# Go sources.
 while IFS= read -r f; do
   if excluded "${f}"; then
     continue
   fi
-  if ! awk 'NR<=5 && /^\/\/ SPDX-License-Identifier: EPL-2\.0$/ {found=1} END {exit !found}' "$f"; then
+  if ! awk -v max="${HEADER_SCAN_LINES}" 'NR<=max && /^\/\/ SPDX-License-Identifier: EPL-2\.0$/ {found=1} END {exit !found}' "$f"; then
     printf 'missing SPDX header: %s\n' "$f" >&2
     fail=1
   fi

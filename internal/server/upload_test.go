@@ -163,3 +163,84 @@ func TestRejectedUploadLeavesNothingOnDisk(t *testing.T) {
 	}
 	expectNothingOnDisk(t, blobs, "truncated upload")
 }
+
+func TestConcurrentUploadCapRejectsExcessAndRecovers(t *testing.T) {
+	blobs := newTestBlobs(t)
+	handler, orch := newUploadServer(t, blobs, 1<<20)
+
+	ready := make(chan struct{}, MaxConcurrentUploads)
+	unblock := make(chan struct{})
+	codes := make([]int, MaxConcurrentUploads)
+	var wg sync.WaitGroup
+
+	for i := 0; i < MaxConcurrentUploads; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			pr, pw := io.Pipe()
+			defer pr.Close()
+			mw := multipart.NewWriter(pw)
+			go func() {
+				fw, err := mw.CreateFormFile("content", "pkg.tgz")
+				if err == nil {
+					// io.Pipe is unbuffered, so Write returns only after the
+					// handler has acquired its upload slot and begun reading.
+					_, err = fw.Write([]byte("held-upload"))
+				}
+				ready <- struct{}{}
+				<-unblock
+				if err == nil {
+					err = mw.Close()
+				}
+				_ = pw.CloseWithError(err)
+			}()
+			req := httptest.NewRequest(http.MethodPost, "/v1/submissions", pr)
+			req.Header.Set("Content-Type", mw.FormDataContentType())
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			codes[idx] = rec.Code
+		}(i)
+	}
+
+	for i := 0; i < MaxConcurrentUploads; i++ {
+		<-ready
+	}
+
+	t.Run("excess multipart upload is rejected with 429", func(t *testing.T) {
+		rec := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) {
+			fw, _ := mw.CreateFormFile("content", "extra.tgz")
+			_, _ = fw.Write([]byte("extra"))
+		})
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429 when all %d upload slots are busy, got %d: %s", MaxConcurrentUploads, rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("JSON submissions still succeed while upload slots are full", func(t *testing.T) {
+		rec := postJSON(handler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 for JSON submission during upload saturation, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	close(unblock)
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusAccepted {
+			t.Fatalf("held upload %d: got %d, want 202", i, code)
+		}
+	}
+
+	t.Run("multipart upload succeeds once slots free up", func(t *testing.T) {
+		rec := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) {
+			fw, _ := mw.CreateFormFile("content", "after.tgz")
+			_, _ = fw.Write([]byte("after"))
+		})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 after slots freed, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	orch.Wait()
+	expectNothingOnDisk(t, blobs, "after all uploads completed")
+}

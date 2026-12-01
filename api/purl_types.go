@@ -13,11 +13,9 @@ import (
 // applies (#96).
 //
 // The definitions are generated from package-url/purl-spec into
-// purl_types_gen.go (see purl_typedef.go). This file used to hold a table
-// that was copied from them by hand, with only four fields per type. That
-// table is gone: the rules are now read from the full definitions when the
-// program starts. A change upstream reaches the parser by regenerating, with
-// no hand editing.
+// purl_types_gen.go (see purl_typedef.go). The rules are read from the full
+// definitions when the program starts. A change upstream reaches the parser
+// by regenerating, with no hand editing.
 //
 // What is read from a definition:
 //

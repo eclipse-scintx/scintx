@@ -15,15 +15,8 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/config"
 )
 
-// These tests cover the poll timer (pollLoop in worker.go).
-//
-// Before, every worker had its own 100 millisecond ticker. An idle gateway
-// then ran (workers x 10) empty claim transactions per second. Now there is
-// one timer for the whole gateway. The tests check three things:
-//
-//  1. An idle gateway claims at most once per tick.
-//  2. Work that turns up without a wake signal is still found.
-//  3. One wake is enough to start several workers.
+// These tests cover the poll timer (pollLoop in worker.go). There is one
+// timer for the whole gateway, not one per worker.
 
 // countingStore counts the claim calls that have returned.
 type countingStore struct {
@@ -42,6 +35,9 @@ func (s *countingStore) ClaimNextSubmission(ctx context.Context, now time.Time, 
 // "once per worker" and "once per gateway" give very different counts.
 const pollTestWorkers = 8
 
+// pollNever is a poll interval so long that the timer never fires in a test.
+const pollNever = time.Hour
+
 // startupClaims is the number of claims a new gateway makes before it goes
 // idle: each worker looks for work once, and newOrchestrator sends one wake.
 const startupClaims = pollTestWorkers + 1
@@ -56,13 +52,9 @@ func newPollTestGateway(t *testing.T, poll time.Duration, hook hookFunc) (*Orche
 	cfg.Gateway.Workers = pollTestWorkers
 	orch := newOrchestrator(cfg, store, withTestSettings(0, 0, hook), withPollInterval(poll))
 	t.Cleanup(orch.Shutdown)
-	deadline := time.Now().Add(5 * time.Second)
-	for store.claims.Load() < startupClaims {
-		if time.Now().After(deadline) {
-			t.Fatalf("only %d of %d startup claims happened", store.claims.Load(), startupClaims)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	eventually(t, func() bool { return store.claims.Load() >= startupClaims }, func() string {
+		return fmt.Sprintf("only %d of %d startup claims happened", store.claims.Load(), startupClaims)
+	})
 	return orch, store
 }
 
@@ -95,8 +87,8 @@ func TestIdleGatewayClaimsAtMostOncePerTick(t *testing.T) {
 	got := store.claims.Load()
 	elapsed := time.Since(start)
 	ticks := int64(elapsed / poll)
-	// One claim per tick, plus the startup claims. The old code made one
-	// claim per tick PER WORKER, which is about eight times this limit.
+	// One claim per tick, plus the startup claims. One claim per tick PER
+	// WORKER would be about eight times this limit.
 	if limit := startupClaims + ticks; got > limit {
 		t.Fatalf("idle gateway made %d claims in %v; want at most %d (one per %v tick)", got, elapsed, limit, poll)
 	}
@@ -126,9 +118,8 @@ func TestOneWakeStartsEveryNeededWorker(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	// An hour means the poll timer never fires in this test. The single
-	// signalWake call below stands in for exactly one tick.
-	orch, store := newPollTestGateway(t, time.Hour, hook)
+	// The single signalWake call below stands in for exactly one tick.
+	orch, store := newPollTestGateway(t, pollNever, hook)
 	// Registered after the gateway, so it runs BEFORE the shutdown and the
 	// blocked hooks can finish.
 	t.Cleanup(func() { close(release) })
@@ -140,11 +131,7 @@ func TestOneWakeStartsEveryNeededWorker(t *testing.T) {
 
 	// The first worker claims a job and wakes the second, and so on. So all
 	// three jobs must be running at the same time, after one wake.
-	deadline := time.Now().Add(5 * time.Second)
-	for running.Load() < jobs {
-		if time.Now().After(deadline) {
-			t.Fatalf("one wake started %d of %d jobs; a claim must wake the next worker", running.Load(), jobs)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	eventually(t, func() bool { return running.Load() >= jobs }, func() string {
+		return fmt.Sprintf("one wake started %d of %d jobs; a claim must wake the next worker", running.Load(), jobs)
+	})
 }

@@ -67,6 +67,6 @@ type Upload interface {
 type Entry struct {
 	// ID is the submission ID the blob belongs to.
 	ID string
-	// ModTime is when the blob was written.
+	// ModTime is when the blob was committed.
 	ModTime time.Time
 }
