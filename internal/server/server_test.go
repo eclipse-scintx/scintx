@@ -5,7 +5,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -50,141 +49,113 @@ func TestHealthAndReadyz(t *testing.T) {
 	}
 }
 
+// getPath sends a GET request for path and returns the recorded response.
+func getPath(handler http.Handler, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
+}
+
 func TestSubmissionAndStatus(t *testing.T) {
 	srv, orch := newTestServer(t)
 	handler := srv.Routes()
 
-	// 1. Validation failure (invalid PURL -> 422).
-	badBody := []byte(`{"artifact":{"purl":"not-a-purl"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/submissions", bytes.NewReader(badBody))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for invalid purl, got %d: %s", rec.Code, rec.Body.String())
-	}
+	t.Run("invalid purl is a validation failure", func(t *testing.T) {
+		rec := postJSON(handler, `{"artifact":{"purl":"not-a-purl"}}`)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 for invalid purl, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
 
-	// 2. Valid submission (202 Accepted).
-	validBody := []byte(`{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
-	req = httptest.NewRequest(http.MethodPost, "/v1/submissions", bytes.NewReader(validBody))
-	req.Header.Set("Content-Type", "application/json")
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202 Accepted, got %d: %s", rec.Code, rec.Body.String())
-	}
+	t.Run("valid purl is accepted and completes", func(t *testing.T) {
+		rec := postJSON(handler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 Accepted, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var created api.Submission
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		orch.Wait()
 
-	var created api.Submission
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
-		t.Fatal(err)
-	}
-	orch.Wait()
+		rec = getPath(handler, "/v1/submissions/"+created.ID)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var polled api.Submission
+		if err := json.Unmarshal(rec.Body.Bytes(), &polled); err != nil {
+			t.Fatal(err)
+		}
+		if polled.Status != api.SubmissionCompleted {
+			t.Fatalf("expected completed status, got %q", polled.Status)
+		}
+	})
 
-	// 3. Poll submission status (200 OK).
-	req = httptest.NewRequest(http.MethodGet, "/v1/submissions/"+created.ID, nil)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK, got %d", rec.Code)
-	}
-	var polled api.Submission
-	if err := json.Unmarshal(rec.Body.Bytes(), &polled); err != nil {
-		t.Fatal(err)
-	}
-	if polled.Status != api.SubmissionCompleted {
-		t.Fatalf("expected completed status, got %q", polled.Status)
-	}
+	// The ID format is checked first, so a malformed ID never reaches the
+	// database.
+	t.Run("malformed id is a bad request", func(t *testing.T) {
+		rec := getPath(handler, "/v1/submissions/not-a-valid-id")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid submission ID format, got %d", rec.Code)
+		}
+	})
 
-	// 4. Malformed submission ID on GET fails closed (400 Bad Request) before DB query.
-	req = httptest.NewRequest(http.MethodGet, "/v1/submissions/not-a-valid-id", nil)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid submission ID format, got %d", rec.Code)
-	}
+	t.Run("well-formed but unknown id is not found", func(t *testing.T) {
+		rec := getPath(handler, "/v1/submissions/submission-"+strings.Repeat("0", 32))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for unknown submission ID, got %d", rec.Code)
+		}
+	})
 
-	// 5. Well-formed 128-bit (32 hex chars) but non-existent submission ID returns 404 Not Found.
-	req = httptest.NewRequest(http.MethodGet, "/v1/submissions/submission-00000000000000000000000000000000", nil)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for unknown submission ID, got %d", rec.Code)
-	}
-
-	// 6. Structured digest object submission (#68, #70) succeeds (202 Accepted).
-	digestBody := []byte(`{"artifact":{"digest":{"algorithm":"sha256","value":"` + strings.Repeat("a", 64) + `"}}}`)
-	req = httptest.NewRequest(http.MethodPost, "/v1/submissions", bytes.NewReader(digestBody))
-	req.Header.Set("Content-Type", "application/json")
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202 for valid digest object, got %d: %s", rec.Code, rec.Body.String())
-	}
-	orch.Wait()
+	t.Run("structured digest object is accepted", func(t *testing.T) {
+		rec := postJSON(handler, `{"artifact":{"digest":{"algorithm":"sha256","value":"`+strings.Repeat("a", 64)+`"}}}`)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 for valid digest object, got %d: %s", rec.Code, rec.Body.String())
+		}
+		orch.Wait()
+	})
 }
 
 func TestMultipartSubmission(t *testing.T) {
 	srv, orch := newTestServer(t)
 	handler := srv.Routes()
 
-	// 1. Exclusive content upload succeeds (202 Accepted).
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, err := mw.CreateFormFile("content", "express.tgz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = fw.Write([]byte("sample-package-bytes"))
-	_ = mw.Close()
-
-	req := httptest.NewRequest(http.MethodPost, "/v1/submissions", &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202 for multipart upload, got %d: %s", rec.Code, rec.Body.String())
+	// addFile adds the "content" file part to a multipart body.
+	addFile := func(mw *multipart.Writer) {
+		fw, err := mw.CreateFormFile("content", "express.tgz")
+		if err != nil {
+			t.Errorf("create file part: %v", err)
+			return
+		}
+		_, _ = fw.Write([]byte("sample-package-bytes"))
 	}
 
-	// 2. Providing both purl and content in multipart fails closed (422).
-	var bothBuf bytes.Buffer
-	mw2 := multipart.NewWriter(&bothBuf)
-	_ = mw2.WriteField("purl", "pkg:npm/express@4.19.2")
-	fw2, err := mw2.CreateFormFile("content", "express.tgz")
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name  string
+		build func(mw *multipart.Writer)
+		want  int
+	}{
+		{"content alone is accepted", addFile, http.StatusAccepted},
+		{"purl with content is a validation failure", func(mw *multipart.Writer) {
+			_ = mw.WriteField("purl", "pkg:npm/express@4.19.2")
+			addFile(mw)
+		}, http.StatusUnprocessableEntity},
+		{"unknown field is a bad request", func(mw *multipart.Writer) {
+			_ = mw.WriteField("unexpected", "value")
+		}, http.StatusBadRequest},
+		// An empty digest field still counts as a second field.
+		{"purl with empty digest is a validation failure", func(mw *multipart.Writer) {
+			_ = mw.WriteField("purl", "pkg:npm/express@4.19.2")
+			_ = mw.WriteField("digest", "")
+		}, http.StatusUnprocessableEntity},
 	}
-	_, _ = fw2.Write([]byte("sample-package-bytes"))
-	_ = mw2.Close()
-
-	req2 := httptest.NewRequest(http.MethodPost, "/v1/submissions", &bothBuf)
-	req2.Header.Set("Content-Type", mw2.FormDataContentType())
-	rec2 := httptest.NewRecorder()
-	handler.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 when both purl and content are supplied, got %d: %s", rec2.Code, rec2.Body.String())
-	}
-
-	// 3. Unknown multipart field fails closed (400 Bad Request).
-	var unknownBuf bytes.Buffer
-	mw3 := multipart.NewWriter(&unknownBuf)
-	_ = mw3.WriteField("unexpected", "value")
-	_ = mw3.Close()
-
-	req3 := httptest.NewRequest(http.MethodPost, "/v1/submissions", &unknownBuf)
-	req3.Header.Set("Content-Type", mw3.FormDataContentType())
-	rec3 := httptest.NewRecorder()
-	handler.ServeHTTP(rec3, req3)
-	if rec3.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for unknown multipart field, got %d: %s", rec3.Code, rec3.Body.String())
-	}
-
-	// 4. Empty digest field paired with purl still counts as two fields and fails closed (422).
-	rec4 := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) {
-		_ = mw.WriteField("purl", "pkg:npm/express@4.19.2")
-		_ = mw.WriteField("digest", "")
-	})
-	if rec4.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 when purl and empty digest are both supplied, got %d: %s", rec4.Code, rec4.Body.String())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := postMultipart(t, handler, "/v1/submissions", tt.build)
+			if rec.Code != tt.want {
+				t.Fatalf("got %d, want %d: %s", rec.Code, tt.want, rec.Body.String())
+			}
+		})
 	}
 
 	orch.Wait()

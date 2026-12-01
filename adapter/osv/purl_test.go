@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/api"
 )
 
 // This file tests the PURL to OSV query mapping without a network (#96).
@@ -22,6 +23,24 @@ func fallbackFor(t *testing.T, rawPURL string) []QueryRequest {
 		t.Fatalf("ValidateVersionedPURL(%q): %v", rawPURL, err)
 	}
 	return buildFallbackQueries(mapOSVQueryPURL(canonical))
+}
+
+// validateOSVQueryPURL runs validateOSVConformance on a PURL string.
+func validateOSVQueryPURL(queryPURL string) error {
+	p, err := api.ParsePurl(queryPURL)
+	if err != nil {
+		return err
+	}
+	return validateOSVConformance(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
+}
+
+// buildFallbackQueries runs buildConformanceFallbacks on a PURL string.
+func buildFallbackQueries(queryPURL string) []QueryRequest {
+	p, err := api.ParsePurl(queryPURL)
+	if err != nil {
+		return nil
+	}
+	return buildConformanceFallbacks(normalizeOSVDistroPURL(adapter.CanonicalPURL{Parsed: p, String: p.String()}))
 }
 
 // TestMapOSVQueryPURL verifies the distro-typed PURL aliases, including the
@@ -112,7 +131,7 @@ func TestAlpineRequiresDistroQualifier(t *testing.T) {
 
 // TestFallbackNamesArePercentDecoded verifies that fallback queries send the
 // plain package name to OSV. The canonical PURL encodes "+" as "%2B". Sending
-// the encoded name matched nothing and reported the package as clean (#96).
+// the encoded name matches nothing and reports the package as clean (#96).
 func TestFallbackNamesArePercentDecoded(t *testing.T) {
 	for _, tc := range []struct {
 		purl, ecosystem, name, version string

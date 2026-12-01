@@ -6,6 +6,8 @@ package gateway
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,22 +47,75 @@ func withRetryBackoff(d time.Duration) orchestratorOption {
 	return func(o *Orchestrator) { o.retryBackoff = d }
 }
 
-// waitForStatus polls the store until the submission reaches want, and fails
-// the test after five seconds. orch.Wait cannot be used for this when a
-// retry backoff is involved: a submission that is waiting out its backoff is
-// not claimable, so Wait returns before the retry runs.
+// testWaitTimeout is how long a test waits for the gateway to reach a state
+// before it fails.
+const testWaitTimeout = 5 * time.Second
+
+// eventually polls cond until it is true, and fails the test with failMsg()
+// when testWaitTimeout runs out. failMsg is a function, so the message can
+// show the last state the test saw.
+func eventually(t *testing.T, cond func() bool, failMsg func() string) {
+	t.Helper()
+	deadline := time.Now().Add(testWaitTimeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal(failMsg())
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// waitForStatus polls the store until the submission reaches want.
+// orch.Wait cannot be used for this when a retry backoff is involved: a
+// submission that is waiting out its backoff is not claimable, so Wait
+// returns before the retry runs.
 func waitForStatus(t *testing.T, store Store, id string, want api.SubmissionStatus) api.Submission {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		got, _, err := store.GetSubmission(context.Background(), id)
-		if err == nil && got.Status == want {
-			return got
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("submission %s did not reach %q in time: last=%+v err=%v", id, want, got, err)
-		}
-		time.Sleep(2 * time.Millisecond)
+	var (
+		got api.Submission
+		err error
+	)
+	eventually(t, func() bool {
+		got, _, err = store.GetSubmission(context.Background(), id)
+		return err == nil && got.Status == want
+	}, func() string {
+		return fmt.Sprintf("submission %s did not reach %q in time: last=%+v err=%v", id, want, got, err)
+	})
+	return got
+}
+
+// hangingHook returns a hook that blocks until its context is canceled, like
+// a scan that never finishes by itself. started is closed when the hook runs
+// for the first time.
+func hangingHook() (hook hookFunc, started <-chan struct{}) {
+	running := make(chan struct{})
+	var once sync.Once
+	return func(execCtx context.Context, _ api.Submission) error {
+		once.Do(func() { close(running) })
+		<-execCtx.Done()
+		return execCtx.Err()
+	}, running
+}
+
+// interruptingShutdownTimeout is far shorter than a hanging hook runs, so a
+// shutdown with this timeout always gives up waiting.
+const interruptingShutdownTimeout = time.Millisecond
+
+// shutdownMidScan shuts the gateway down while a hook is still running. The
+// shutdown context runs out before the hook returns. The gateway then
+// cancels the worker context, which interrupts the hook.
+func shutdownMidScan(orch *Orchestrator) {
+	ctx, cancel := context.WithTimeout(context.Background(), interruptingShutdownTimeout)
+	defer cancel()
+	orch.ShutdownWithContext(ctx)
+}
+
+// step runs one part of a test as a subtest. It is for parts that build on
+// each other: after one part fails, the rest is skipped.
+func step(t *testing.T, name string, part func(t *testing.T)) {
+	t.Helper()
+	if !t.Failed() {
+		t.Run(name, part)
 	}
 }
 

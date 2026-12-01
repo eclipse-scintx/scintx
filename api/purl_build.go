@@ -7,6 +7,7 @@ package api
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // PurlComponents are the plain (not percent-encoded) parts of a Package URL.
@@ -31,9 +32,12 @@ func BuildPurl(in PurlComponents) (*ParsedPurl, error) {
 	if !purlTypeRe.MatchString(in.Type) {
 		return nil, fmt.Errorf("invalid purl type: %q", in.Type)
 	}
+	// The components are plain text and may hold any Unicode character, also
+	// a control character (clause 5.6). It is percent-encoded in the output.
+	// Text that is not valid UTF-8 cannot be encoded (clause 5.4).
 	for _, v := range []string{in.Namespace, in.Name, in.Version, in.Subpath} {
-		if hasControl(v) {
-			return nil, fmt.Errorf("invalid purl: contains control characters")
+		if !utf8.ValidString(v) {
+			return nil, fmt.Errorf("invalid purl: a component is not valid UTF-8")
 		}
 	}
 	c := &purlComponents{
@@ -44,13 +48,13 @@ func BuildPurl(in PurlComponents) (*ParsedPurl, error) {
 		subpath:    splitSegments(in.Subpath),
 	}
 	// The name is one segment, even when it holds a "/". The "/" is then
-	// percent-encoded. git is the exception, as in parsePath.
+	// percent-encoded. A multi-segment name is split instead.
 	name := strings.Trim(in.Name, "/")
 	if name == "" {
 		return nil, fmt.Errorf("invalid purl: a name is required")
 	}
 	c.name = []string{name}
-	if c.typ == "git" {
+	if hasMultiSegmentName(c.typ) {
 		c.name = splitSegments(name)
 	}
 	for rawKey, value := range in.Qualifiers {
@@ -61,22 +65,18 @@ func BuildPurl(in PurlComponents) (*ParsedPurl, error) {
 		if _, exists := c.qualifiers[key]; exists {
 			return nil, fmt.Errorf("duplicate purl qualifier %q", key)
 		}
-		if hasControl(value) {
-			return nil, fmt.Errorf("invalid purl qualifier %q: contains control characters", key)
+		if !utf8.ValidString(value) {
+			return nil, fmt.Errorf("invalid purl qualifier %q: the value is not valid UTF-8", key)
 		}
 		// An empty value is the same as no qualifier.
 		if value != "" {
 			c.qualifiers[key] = value
 		}
 	}
-	// "." and ".." are refused in every path-like component, as in parsing.
-	for _, segments := range [][]string{c.namespace, c.name, c.subpath} {
-		for _, seg := range segments {
-			if err := checkPathSegment(seg); err != nil {
-				return nil, err
-			}
-		}
-	}
+	// "." and ".." subpath segments are discarded, as in parsing ("How to
+	// build a PURL"). In the namespace and name they are kept: the
+	// specification forbids them only in the subpath.
+	c.subpath = dropDotSegments(c.subpath)
 	submittedNS, submittedName := strings.Join(c.namespace, "/"), strings.Join(c.name, "/")
 	if err := applyTypeRules(c); err != nil {
 		return nil, err
@@ -86,7 +86,19 @@ func BuildPurl(in PurlComponents) (*ParsedPurl, error) {
 	return p, nil
 }
 
-// splitSegments splits on "/" and drops empty segments.
+// dropDotSegments returns segments without the "." and ".." entries.
+func dropDotSegments(segments []string) []string {
+	var out []string
+	for _, seg := range segments {
+		if !isDotSegment(seg) {
+			out = append(out, seg)
+		}
+	}
+	return out
+}
+
+// splitSegments splits on "/" and drops empty segments. Leading, trailing,
+// and doubled slashes are not significant in a PURL.
 func splitSegments(s string) []string {
 	var out []string
 	for _, seg := range strings.Split(s, "/") {

@@ -73,16 +73,18 @@ func streamUpload(handler http.Handler, size int64) (int, string) {
 //
 // With streaming, each upload needs only a few small buffers, so the total
 // stays far below the size of even ONE file. If anyone ever buffers an
-// upload in memory again (io.ReadAll, ParseMultipartForm, ...), the total
+// upload in memory (io.ReadAll, ParseMultipartForm, ...), the total
 // jumps past 128 MiB and this test fails.
 func TestConcurrentUploadsDoNotGrowMemory(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes 128 MiB to disk; skipped in -short mode")
 	}
 	const (
-		uploads   = 8
-		fileSize  = 16 << 20 // 16 MiB per upload
-		allocated = 8 << 20  // The limit: 8 MiB for all uploads together.
+		uploads  = 8
+		fileSize = 16 << 20 // 16 MiB per upload
+		// maxTotalAllocBytes is the most memory that all uploads together
+		// may allocate: 8 MiB, half the size of one file.
+		maxTotalAllocBytes = 8 << 20
 	)
 	blobs := newTestBlobs(t)
 	handler, orch := newUploadServer(t, blobs, fileSize)
@@ -116,8 +118,8 @@ func TestConcurrentUploadsDoNotGrowMemory(t *testing.T) {
 	}
 	// TotalAlloc only ever grows. It counts every allocated byte, including
 	// ones that were freed again, so a short-lived buffer cannot hide.
-	if got := after.TotalAlloc - before.TotalAlloc; got > allocated {
-		t.Fatalf("uploading %d MiB allocated %d KiB; the limit is %d KiB", uploads*fileSize>>20, got>>10, allocated>>10)
+	if got := after.TotalAlloc - before.TotalAlloc; got > maxTotalAllocBytes {
+		t.Fatalf("uploading %d MiB allocated %d KiB; the limit is %d KiB", uploads*fileSize>>20, got>>10, maxTotalAllocBytes>>10)
 	} else {
 		t.Logf("uploading %d MiB allocated %d KiB of memory", uploads*fileSize>>20, got>>10)
 	}

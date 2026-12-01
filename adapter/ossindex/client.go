@@ -8,16 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 )
-
-// This file implements the HTTP client for Sonatype Guide's OSS Index
-// Compatibility API (POST /api/v3/component-report), including preemptive Basic
-// authentication and error classification (#95, #97).
 
 const (
 	// componentReportEndpoint is the OSS Index v3 component-report path supported
@@ -27,10 +22,6 @@ const (
 	// versionEndpoint is the OSS Index v3 status/version path used by
 	// CheckAvailability to verify reachability and credentials without querying a package.
 	versionEndpoint = "/api/v3/version"
-
-	// maxResponseBytes bounds the size of a single upstream OSS Index HTTP response
-	// body (16 MiB) so a misbehaving server cannot exhaust gateway memory.
-	maxResponseBytes = 16 * 1024 * 1024
 )
 
 // queryComponentReport sends a single PURL coordinate to POST /api/v3/component-report
@@ -117,7 +108,7 @@ func (a *Adapter) doJSONRequest(
 	httpReq, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
-		a.cfg.BaseURL+endpoint,
+		adapter.EndpointURL(a.cfg.BaseURL, endpoint),
 		bytes.NewReader(reqBody),
 	)
 	if err != nil {
@@ -135,19 +126,13 @@ func (a *Adapter) doJSONRequest(
 	if err != nil {
 		return nil, adapter.ClassifyTransportError("OSS Index", endpoint, err)
 	}
-	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	rawBody, err := adapter.ReadLimitedBody("OSS Index", endpoint, resp.Body)
 	_ = resp.Body.Close()
-	if readErr != nil {
-		return nil, adapter.ClassifyTransportError("OSS Index", endpoint, readErr)
-	}
-	if len(rawBody) > maxResponseBytes {
-		return nil, &adapter.AdapterError{
-			Code:    adapter.ErrMalformedResponse,
-			Message: "OSS Index response exceeded maximum allowed size",
-		}
+	if err != nil {
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, adapter.ClassifyHTTPStatusError("OSS Index", endpoint, resp.StatusCode)
+		return nil, adapter.ClassifyHTTPStatusError("OSS Index", endpoint, resp.StatusCode, resp.Header)
 	}
 	return rawBody, nil
 }

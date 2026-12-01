@@ -111,46 +111,120 @@ func TestOSVPURLConformanceMatrix(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			res, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+				ProviderRunID:         "run-conformance",
+				Artifact:              adapter.ArtifactInput{PURL: tc.purl},
+				RequestedCapabilities: []adapter.Capability{tc.cap},
+			})
+			if err != nil {
+				t.Fatalf("Evaluate failed: %v", err)
+			}
+			findings := res.Report.Capabilities[tc.cap].Checks[tc.chk].Findings
+			if len(findings) != 1 || findings[0].ID != tc.wantFinding {
+				t.Fatalf("findings = %+v, want [%s]", findings, tc.wantFinding)
+			}
+			meta := res.Report.ResponseMetadata
+			if meta[adapter.RespMetaKeyFallbackEcosystem] != tc.wantEco || meta[adapter.RespMetaKeyFallbackPackageName] != tc.wantPkg {
+				t.Fatalf("fallback provenance = (%v, %v), want (%s, %s)", meta[adapter.RespMetaKeyFallbackEcosystem], meta[adapter.RespMetaKeyFallbackPackageName], tc.wantEco, tc.wantPkg)
+			}
+			if tried, _ := meta[adapter.RespMetaKeyFallbackQueries].([]string); !slices.Equal(tried, tc.wantTried) {
+				t.Fatalf("fallbackQueries = %v, want %v", tried, tc.wantTried)
+			}
+		})
+	}
+
+	t.Run("OSV-4 (Alpine PURL without ?distro= fails closed)", func(t *testing.T) {
+		var ae *adapter.AdapterError
+		if _, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+			Artifact:              adapter.ArtifactInput{PURL: "pkg:apk/alpine/openssl@1.1.1k-r0"},
+			RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
+		}); !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
+			t.Fatalf("expected non-retryable ErrUnsupportedInput, got %v", err)
+		}
+	})
+
+	t.Run("fallback queries of both spellings are joined, each record once (#96)", func(t *testing.T) {
 		res, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
-			ProviderRunID:         "run-conformance",
-			Artifact:              adapter.ArtifactInput{PURL: tc.purl},
-			RequestedCapabilities: []adapter.Capability{tc.cap},
+			Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/DualCase/Ext@1.0.0"},
+			RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
 		})
 		if err != nil {
-			t.Fatalf("%s: Evaluate failed: %v", tc.id, err)
+			t.Fatalf("Evaluate failed: %v", err)
 		}
-		findings := res.Report.Capabilities[tc.cap].Checks[tc.chk].Findings
-		if len(findings) != 1 || findings[0].ID != tc.wantFinding {
-			t.Fatalf("%s: findings = %+v, want [%s]", tc.id, findings, tc.wantFinding)
+		findings := res.Report.Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Findings
+		if len(findings) != 2 || findings[0].ID != "MAL-2026-0001" || findings[1].ID != "MAL-2026-0002" {
+			t.Fatalf("expected 2 deduplicated findings across fallback queries, got %+v", findings)
 		}
-		meta := res.Report.ResponseMetadata
-		if meta[adapter.RespMetaKeyFallbackEcosystem] != tc.wantEco || meta[adapter.RespMetaKeyFallbackPackageName] != tc.wantPkg {
-			t.Fatalf("%s: fallback provenance = (%v, %v), want (%s, %s)", tc.id, meta[adapter.RespMetaKeyFallbackEcosystem], meta[adapter.RespMetaKeyFallbackPackageName], tc.wantEco, tc.wantPkg)
-		}
-		if tried, _ := meta[adapter.RespMetaKeyFallbackQueries].([]string); !slices.Equal(tried, tc.wantTried) {
-			t.Fatalf("%s: fallbackQueries = %v, want %v", tc.id, tried, tc.wantTried)
-		}
-	}
-
-	// Verify OSV-4 fail-closed behavior when an Alpine PURL omits ?distro= (#96).
-	var ae *adapter.AdapterError
-	if _, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
-		Artifact:              adapter.ArtifactInput{PURL: "pkg:apk/alpine/openssl@1.1.1k-r0"},
-		RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
-	}); !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
-		t.Fatalf("expected non-retryable ErrUnsupportedInput on Alpine PURL without ?distro=, got %v", err)
-	}
-
-	// Verify fallback query completeness: advisories across both casing variants are unioned and deduplicated (#96).
-	dualRes, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
-		Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/DualCase/Ext@1.0.0"},
-		RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
 	})
-	if err != nil {
-		t.Fatalf("DualCase Evaluate failed: %v", err)
+}
+
+// TestOSVRefusesQualifiersItIgnores checks OSV-6: a qualifier that OSV.dev
+// does not read must stop the evaluation before any request is sent.
+func TestOSVRefusesQualifiersItIgnores(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected upstream call to %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	a := NewAdapter(Config{BaseURL: srv.URL}, srv.Client())
+
+	for _, purl := range []string{
+		// A private registry. OSV would answer for the public package.
+		"pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example",
+		"pkg:maven/org.acme/core@1.0.0?repository_url=https://nexus.acme.example/repo",
+		// A qualifier with no known meaning may name a different package.
+		"pkg:npm/lodash@4.17.20?flavor=patched",
+		// distro only means something on OS package types.
+		"pkg:npm/lodash@4.17.20?distro=bullseye",
+	} {
+		_, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
+			Artifact:              adapter.ArtifactInput{PURL: purl},
+			RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
+		})
+		var ae *adapter.AdapterError
+		if !errors.As(err, &ae) || ae.Code != adapter.ErrUnsupportedInput || ae.Retryable {
+			t.Fatalf("%s: expected non-retryable ErrUnsupportedInput, got %v", purl, err)
+		}
 	}
-	dualFindings := dualRes.Report.Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Findings
-	if len(dualFindings) != 2 || dualFindings[0].ID != "MAL-2026-0001" || dualFindings[1].ID != "MAL-2026-0002" {
-		t.Fatalf("expected 2 deduplicated findings across fallback queries, got %+v", dualFindings)
+}
+
+// TestOSVQueryPURLQualifiers checks which PURL is sent to OSV for qualifiers
+// that are fine: the default registry, file selection, and distro (OSV-7).
+func TestOSVQueryPURLQualifiers(t *testing.T) {
+	for in, want := range map[string]string{
+		// OSV-7: "debian-11" is rewritten to the form OSV knows.
+		"pkg:deb/debian/curl@7.74.0-1.3?distro=debian-11": "pkg:deb/debian/curl@7.74.0-1.3?distro=11",
+		// A codename, a bare number, and another distro are sent unchanged.
+		"pkg:deb/debian/curl@7.74.0-1.3?distro=bullseye":             "pkg:deb/debian/curl@7.74.0-1.3?distro=bullseye",
+		"pkg:deb/debian/curl@7.74.0-1.3?distro=11":                   "pkg:deb/debian/curl@7.74.0-1.3?distro=11",
+		"pkg:deb/ubuntu/curl@7.68.0-1ubuntu2?distro=ubuntu-20.04":    "pkg:deb/ubuntu/curl@7.68.0-1ubuntu2?distro=ubuntu-20.04",
+		"pkg:deb/debian/attr@1:2.4.47-2?arch=amd64&distro=debian-11": "pkg:deb/debian/attr@1:2.4.47-2?arch=amd64&distro=11",
+	} {
+		cp, err := adapter.ParseVersionedPURL(AdapterSlug, in, supportedPURLTypes)
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		plan, err := adaptPURL(cp)
+		if err != nil {
+			t.Fatalf("%s: adaptPURL: %v", in, err)
+		}
+		if plan.QueryPURL != want {
+			t.Fatalf("%s: QueryPURL = %q, want %q", in, plan.QueryPURL, want)
+		}
+	}
+
+	// Accepted without an error: default registry and file selection.
+	for _, purl := range []string{
+		"pkg:npm/lodash@4.17.20?repository_url=https://registry.npmjs.org",
+		"pkg:maven/org.apache.commons/commons-text@1.9?classifier=sources&type=jar",
+		"pkg:rpm/almalinux/bind@9.11.36-3.el8?arch=x86_64&distro=almalinux-8&epoch=32",
+	} {
+		cp, err := adapter.ParseVersionedPURL(AdapterSlug, purl, supportedPURLTypes)
+		if err != nil {
+			t.Fatalf("%s: %v", purl, err)
+		}
+		if _, err := adaptPURL(cp); err != nil {
+			t.Fatalf("%s: expected to be accepted, got %v", purl, err)
+		}
 	}
 }

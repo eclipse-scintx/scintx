@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -100,11 +101,7 @@ func expectBlobs(t *testing.T, blobs blob.Store, want ...string) {
 // of any kind is found.
 func expectNoLeftovers(t *testing.T, blobs *blobtest.Store) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(blobs.Files(t)) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("files were left in the blob directory: %v", blobs.Files(t))
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	eventually(t, func() bool { return len(blobs.Files(t)) == 0 }, func() string {
+		return fmt.Sprintf("files were left in the blob directory: %v", blobs.Files(t))
+	})
 }

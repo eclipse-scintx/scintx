@@ -9,10 +9,8 @@ import (
 	"strings"
 )
 
-// This file keeps secrets out of the provider endpoint recorded in
+// RedactEndpoint returns rawURL in a form that is safe to store in
 // ProviderReport.ResponseMetadata (#98).
-
-// RedactEndpoint returns rawURL in a form that is safe to store in a report.
 // It keeps the scheme, host, and path. It drops the user info, the query, and
 // the fragment.
 //
@@ -26,6 +24,28 @@ func RedactEndpoint(rawURL string) string {
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		return ""
 	}
-	safe := url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path}
+	safe := url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: strings.TrimRight(parsed.Path, "/")}
 	return safe.String()
+}
+
+// EndpointURL appends endpoint to the path of baseURL while keeping any query
+// string on baseURL.
+func EndpointURL(baseURL, endpoint string) string {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return baseURL + endpoint
+	}
+	ep, err := url.Parse(endpoint)
+	if err != nil {
+		return baseURL + endpoint
+	}
+	rawPath := strings.TrimRight(parsed.EscapedPath(), "/") + ep.EscapedPath()
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + ep.Path
+	parsed.RawPath = ""
+	if parsed.EscapedPath() != rawPath {
+		parsed.RawPath = rawPath
+	}
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+	return parsed.String()
 }

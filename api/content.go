@@ -12,8 +12,7 @@ import (
 	"mime"
 )
 
-// This file holds everything about uploaded file content. It was split out of
-// types.go to keep each file small.
+// This file holds everything about uploaded file content.
 
 // MaxFilenameLength and MaxMediaTypeLength bound untrusted multipart headers.
 const (
@@ -31,9 +30,8 @@ type ContentMetadata struct {
 
 // HashContent streams r through SHA-256 and returns the hex digest and size.
 //
-// It never holds the upload in memory. The old code read the whole file into
-// a byte slice first (up to 64 MiB per request) and then threw it away, which
-// made a cheap memory exhaustion attack possible.
+// It never holds the upload in memory. Buffering a whole file (up to 64 MiB
+// per request) would make a cheap memory exhaustion attack possible.
 //
 // It reads at most maxBytes+1 bytes. The one extra byte is how it notices an
 // oversized upload without reading all of it. An oversized upload returns an
@@ -55,7 +53,7 @@ func HashContent(r io.Reader, maxBytes int64) (string, int64, error) {
 
 // validateUpload checks the facts measured for an uploaded file and returns a
 // clean copy. It fails closed on an empty or oversized file, on a digest that
-// is not 64 hex characters, and on a bad filename or media type.
+// is not a valid SHA-256 value, and on a bad filename or media type.
 func validateUpload(up ContentMetadata, maxBytes int64) (*ContentMetadata, error) {
 	if up.SizeBytes <= 0 {
 		return nil, fmt.Errorf("%w: artifact content must not be empty", ErrValidation)
@@ -63,7 +61,7 @@ func validateUpload(up ContentMetadata, maxBytes int64) (*ContentMetadata, error
 	if up.SizeBytes > maxBytes {
 		return nil, fmt.Errorf("%w: artifact content size %d exceeds maximum %d bytes", ErrValidation, up.SizeBytes, maxBytes)
 	}
-	if err := ValidateDigest(Digest{Algorithm: "sha256", Value: up.SHA256}); err != nil {
+	if err := ValidateDigest(Digest{Algorithm: digestSHA256, Value: up.SHA256}); err != nil {
 		return nil, err
 	}
 	cleanFilename, err := ValidateFilename(up.Filename)
@@ -97,7 +95,7 @@ func ValidateFilename(name string) (string, error) {
 	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]
-		if c < 0x20 || c == 0x7f || c == '/' || c == '\\' {
+		if isASCIIControl(c) || c == '/' || c == '\\' {
 			return "", fmt.Errorf("%w: invalid filename: contains forbidden character", ErrValidation)
 		}
 	}
@@ -114,11 +112,8 @@ func ValidateMediaType(mt string) (string, error) {
 	if len(mt) > MaxMediaTypeLength {
 		return "", fmt.Errorf("%w: invalid mediaType: exceeds maximum length of %d bytes", ErrValidation, MaxMediaTypeLength)
 	}
-	for i := 0; i < len(mt); i++ {
-		c := mt[i]
-		if c < 0x20 || c == 0x7f {
-			return "", fmt.Errorf("%w: invalid mediaType: contains control character", ErrValidation)
-		}
+	if hasControl(mt) {
+		return "", fmt.Errorf("%w: invalid mediaType: contains control character", ErrValidation)
 	}
 	mediaType, _, err := mime.ParseMediaType(mt)
 	if err != nil || mediaType == "" {

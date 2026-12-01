@@ -29,6 +29,37 @@ func stagedFiles(t *testing.T, store *FileStore) []string {
 	return names
 }
 
+// TestCommitStartsTheBlobsAge checks that a blob's ModTime is its commit
+// time. A client may send other form fields long after the last byte of the
+// file, and the sweeper's orphan grace must not start before the commit.
+func TestCommitStartsTheBlobsAge(t *testing.T) {
+	store, err := OpenFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload, err := store.NewUpload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upload.Write([]byte("written an hour ago")); err != nil {
+		t.Fatal(err)
+	}
+	lastWrite := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(upload.(*fileUpload).file.Name(), lastWrite, lastWrite); err != nil {
+		t.Fatal(err)
+	}
+	if err := upload.Commit(api.NewID("submission")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.List()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected List result: %+v err=%v", entries, err)
+	}
+	if age := time.Since(entries[0].ModTime); age > time.Minute {
+		t.Fatalf("a blob committed just now is %s old", age)
+	}
+}
+
 func TestFileStoreUploadCommitOpenDelete(t *testing.T) {
 	store, err := OpenFileStore(filepath.Join(t.TempDir(), "nested", "blobs"))
 	if err != nil {

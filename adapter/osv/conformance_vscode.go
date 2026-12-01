@@ -48,15 +48,12 @@ func buildVSCodeFallbacks(cp adapter.CanonicalPURL) []QueryRequest {
 	// The canonical publisher and name are lowercase, because the PURL type
 	// is not case sensitive. OSV matches case sensitively, and its records
 	// use both lowercase and mixed case (OSV-2). So two spellings are tried:
-	// first the one the client wrote, then the canonical lowercase one.
-	//
-	// The canonical form used to keep the client's case. That was a
-	// deviation from the specification. The client's spelling now comes
-	// from the Submitted* fields instead.
+	// first the one the client wrote (from the Submitted* fields), then the
+	// canonical lowercase one.
 	lower := pub + "." + name
 	ver := cp.Version()
 	var out []QueryRequest
-	if subPub, subName := cp.SubmittedFullName(); subPub != "" && subName != "" {
+	if subPub, subName := cp.SubmittedNamespaceAndName(); subPub != "" && subName != "" {
 		if submitted := subPub + "." + subName; submitted != lower {
 			out = append(out, QueryRequest{Package: &PackageQuery{Ecosystem: eco, Name: submitted}, Version: ver})
 		}

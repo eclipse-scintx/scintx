@@ -4,10 +4,14 @@
 
 package gateway
 
-import "errors"
+import (
+	"errors"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/adapter"
+)
 
 // This file decides what one attempt returns after all adapters have run.
-// It was moved out of adapter_exec.go to keep that file small.
 
 // partialResultError says: at least one adapter produced a report, and at
 // least one adapter failed. cause is the error of a failed adapter.
@@ -44,16 +48,10 @@ func isPartialResult(err error) bool {
 //  5. When no adapter succeeded, the picked error is returned as it is.
 //     Nothing scanned the artifact, so the submission must fail closed.
 //
-// Rule 4 is a change. Before, one permanent error failed the whole
-// submission, even when another provider had answered. For example, OSS Index
-// refusing a PURL qualifier threw away a good OSV result. Now the failing
-// adapter is only recorded: evaluateAdapters has already stored its errored
-// ProviderReport, so a client can still see which provider failed and why.
-//
-// Rule 3 used to be the other way round, "so a permanent failure in one
-// provider never wastes retry attempts". That no longer holds. A permanent
-// error does not fail the submission by itself any more, so the retry is the
-// only way the other provider can still deliver a result.
+// Rule 4 keeps a good result when another provider fails. For example, OSS
+// Index refusing a PURL qualifier must not throw away a good OSV result. The
+// failing adapter is still recorded: evaluateAdapters has already stored its
+// errored ProviderReport, so a client can see which provider failed and why.
 func selectAdapterError(errs []error) error {
 	var firstRetryable, firstNonRetryable error
 	succeeded := false
@@ -64,7 +62,7 @@ func selectAdapterError(errs []error) error {
 		case errors.Is(err, ErrStaleAttempt):
 			return err
 		case errors.Is(err, ErrRetryable):
-			if firstRetryable == nil {
+			if firstRetryable == nil || retryAfterOf(err) > retryAfterOf(firstRetryable) {
 				firstRetryable = err
 			}
 		case firstNonRetryable == nil:
@@ -79,9 +77,16 @@ func selectAdapterError(errs []error) error {
 		return nil
 	}
 	if succeeded {
-		// At least one provider answered. The failures of the other
-		// providers stay visible in their errored reports.
 		return &partialResultError{cause: picked}
 	}
 	return picked
+}
+
+// retryAfterOf returns the upstream Retry-After duration carried by err, or 0.
+func retryAfterOf(err error) time.Duration {
+	var ae *adapter.AdapterError
+	if errors.As(err, &ae) && ae.RetryAfter > 0 {
+		return ae.RetryAfter
+	}
+	return 0
 }

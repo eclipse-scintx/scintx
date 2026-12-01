@@ -120,7 +120,7 @@ git commit -s -S -m "fix(adapter): handle empty responses"
 git push -u origin my-change
 ```
 
-Open a pull request against `main`. Explain what changed and why, link related
-issues, and state what you ran, what you did not run, and what you could not
-verify. Changes are reviewed against [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
-Address review feedback and failing checks before merge.
+Keep pull requests small. Describe the change and the reason for it. Changes
+are reviewed against the principles in [docs/PRINCIPLES.md](docs/PRINCIPLES.md). Link the
+related issue in the pull request description. Do not report security
+vulnerabilities through pull requests. See the [security policy](.github/SECURITY.md).

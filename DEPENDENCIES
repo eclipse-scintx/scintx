@@ -44,12 +44,15 @@ modernc.org/sqlite v1.62.0 | BSD-3-Clause
 # - `github.com/stretchr/testify` appears in `go mod graph` only as a
 #   test dependency of other modules. go-licenses resolves it to v1.11.1
 #   (selected version). It is MIT.
-# - `github.com/kr/text`, `github.com/mattn/go-isatty`,
-#   `github.com/ncruces/go-strftime`, `github.com/rogpeppe/go-internal`
-#   and `github.com/google/uuid` are platform- or build-tag-constrained,
-#   or are only used by tests of other modules. go-licenses leaves some of
-#   them out, and which ones depends on the platform it runs on. Their
-#   licenses (all MIT or BSD) were verified by hand from the module cache.
+# - `github.com/mattn/go-isatty` is imported by the gateway to decide whether
+#   stderr is a terminal (including a Git Bash pty) before coloring a log
+#   level. It is MIT.
+# - `github.com/kr/text`, `github.com/ncruces/go-strftime`,
+#   `github.com/rogpeppe/go-internal` and `github.com/google/uuid` are
+#   platform- or build-tag-constrained, or are only used by tests of other
+#   modules. go-licenses leaves some of them out, and which ones depends on
+#   the platform it runs on. Their licenses (all MIT or BSD) were verified
+#   by hand from the module cache.
 # - This list was last brought in line with go.mod when the provider
 #   adapters, the cache, and the credential store were removed from the
 #   gateway. Eight modules left the build with them and were dropped here:
