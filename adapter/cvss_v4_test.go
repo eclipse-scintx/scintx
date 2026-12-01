@@ -10,7 +10,7 @@ import (
 )
 
 // TestCVSSV4OfficialVectors verifies that cvssV4Score and
-// SeverityFromCVSSScore match the official FIRST.org CVSS v4.0 specification
+// ParseSeverity match the official FIRST.org CVSS v4.0 specification
 // scoring examples and equivalence-class boundaries (#94, #98).
 func TestCVSSV4OfficialVectors(t *testing.T) {
 	cases := []struct {
@@ -38,7 +38,6 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		},
 		{
 			// PR:L with full vulnerable + subsequent impact (MacroVector 100100 = 9.4 Critical).
-			// Previously misclassified as High by the heuristic.
 			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H",
 			wantScore: 9.4,
 			wantSev:   SeverityCritical,
@@ -64,14 +63,12 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		{
 			// Physical attack with high complexity, requirements, privileges, active UI,
 			// and single high confidentiality impact (MacroVector 211200 = 4.1 Medium).
-			// Previously misclassified as High by the heuristic.
 			vector:    "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
 			wantScore: 4.1,
 			wantSev:   SeverityMedium,
 		},
 		{
 			// Same physical attack with Unreported exploit maturity E:U (MacroVector 211220 = 0.6 Low).
-			// Previously misclassified as High by the heuristic.
 			vector:    "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:U",
 			wantScore: 0.6,
 			wantSev:   SeverityLow,
@@ -98,9 +95,9 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		if math.Abs(score-tc.wantScore) > 0.05 {
 			t.Errorf("cvssV4Score(%q) = %.1f, want %.1f", tc.vector, score, tc.wantScore)
 		}
-		sev, ok := SeverityFromCVSSScore(tc.vector)
+		sev, ok := ParseSeverity(tc.vector)
 		if !ok || sev != tc.wantSev {
-			t.Errorf("SeverityFromCVSSScore(%q) = (%q, %v), want (%q, true)", tc.vector, sev, ok, tc.wantSev)
+			t.Errorf("ParseSeverity(%q) = (%q, %v), want (%q, true)", tc.vector, sev, ok, tc.wantSev)
 		}
 	}
 
@@ -111,7 +108,7 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		"CVSS:4.0/AV:X/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
 		"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:S/VI:H/VA:H/SC:N/SI:N/SA:N", // S is invalid for VC
 	} {
-		if _, ok := SeverityFromCVSSScore(bad); ok {
+		if _, ok := ParseSeverity(bad); ok {
 			t.Errorf("expected invalid CVSS v4 vector %q to be rejected", bad)
 		}
 	}

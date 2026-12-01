@@ -19,7 +19,8 @@ import (
 //
 //  1. The gateway crashed in the middle of an upload. A staging file is left.
 //  2. The gateway crashed after storing a blob but before writing its
-//     submission row. A blob with no submission is left.
+//     submission row, or the row write failed. A blob with no submission
+//     is left.
 //  3. A submission became "failed" without a worker running it. The store
 //     does this when a submission is out of attempts. The blob is left.
 
@@ -28,13 +29,15 @@ const (
 	defaultSweepInterval = time.Minute
 	// defaultOrphanGrace is how old a blob with no submission row must be
 	// before it is deleted. For a moment during every upload this state is
-	// normal: the blob is stored first and the row is written right after.
-	// The grace period keeps the sweeper away from those in-flight uploads.
+	// normal: the blob is stored first and the row is written right after,
+	// within rowWriteTimeout. The grace period keeps the sweeper away from
+	// those in-flight uploads.
 	defaultOrphanGrace = 5 * time.Minute
-	// defaultStaleUploadAge is how long a staging file may sit unwritten
-	// before it is deleted. It must stay longer than the upload read timeout
-	// of the HTTP server (5 minutes), or a slow upload could lose its file.
-	defaultStaleUploadAge = 15 * time.Minute
+	// staleUploadMultiplier is how many UploadReadTimeout windows a staging
+	// file may sit unwritten before it is deleted. Keeping it above 1 means
+	// a slow upload can never lose its staging file while the HTTP server
+	// still allows the request to run.
+	staleUploadMultiplier = 3
 )
 
 // sweepLoop runs one sweep at startup and then one per sweepInterval, until

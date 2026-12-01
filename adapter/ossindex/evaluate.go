@@ -12,11 +12,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file implements the canonical OSS Index v3 evaluation flow against
-// Sonatype Guide's Compatibility API (#95, #96, #98).
-// All Sonatype OSS Index deviations from the canonical PURL specification are
-// isolated behind adaptPURL in conformance.go.
-
 // Evaluate validates the submitted PURL against the canonical PURL
 // specification, adapts the coordinate across OSS Index's PURL conformance
 // boundary, queries POST /api/v3/component-report, and normalizes any returned
@@ -43,15 +38,12 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		}
 	}
 
-	if a.httpClient != nil && a.httpClient.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, a.httpClient.Timeout)
-		defer cancel()
-	}
+	evalCtx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
+	defer cancel()
 
-	reports, rawBody, err := a.queryComponentReport(ctx, queryCoord)
+	reports, rawBody, err := a.queryComponentReport(evalCtx, queryCoord)
 	if err != nil {
-		return nil, err
+		return nil, adapter.CapRetryAfter(ctx, err)
 	}
 
 	findings := make([]adapter.Finding, 0)
@@ -97,17 +89,4 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		},
 		RawProviderResponse: rawEvidence,
 	}, nil
-}
-
-// validateAndMapPURL preserves the direct unit-test entry point in ossindex_test.go.
-func validateAndMapPURL(rawPURL string) (canonicalPURL, queryCoord string, err error) {
-	cp, err := adapter.ParseVersionedPURL(AdapterSlug, rawPURL, supportedPURLTypes)
-	if err != nil {
-		return "", "", err
-	}
-	coord, err := adaptPURL(cp)
-	if err != nil {
-		return "", "", err
-	}
-	return cp.String, coord, nil
 }

@@ -16,11 +16,6 @@ import (
 // ("NaN", "Inf", "1e1", "0x1p3", "-0") are not scores and are refused.
 var cvssNumberRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
-// This file provides shared severity normalization and string deduplication
-// helpers so all provider adapters map upstream severity labels, numeric CVSS
-// base scores (0.0–10.0), and CVSS v3/v4 vector strings onto the standardized
-// SCINTX Severity scale (#72, #98).
-
 // ParseSeverityLabel maps common upstream severity and Linux distribution
 // urgency strings ("CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW",
 // "NEGLIGIBLE", "UNIMPORTANT", "INFO", "INFORMATIONAL", "NONE") to Severity.
@@ -41,18 +36,21 @@ func ParseSeverityLabel(raw string) (Severity, bool) {
 	}
 }
 
-// SeverityFromCVSSScore maps a numeric CVSS base score string in [0.0, 10.0],
-// a CVSS v3.0/v3.1/v4.0 vector string, or a qualitative label to Severity.
+// ParseSeverity maps a provider's severity string to Severity, so all
+// provider adapters rate findings on one scale (#72, #98). The string can be:
+//   - a numeric CVSS score in [0.0, 10.0], such as "9.8",
+//   - a CVSS v2.0, v3.0, v3.1, or v4.0 vector string,
+//   - a qualitative label (see ParseSeverityLabel).
 //
-// It also reads CVSS v2.0 vectors, with or without the "CVSS:2.0/" prefix.
-// CVSS v2.0 defines no qualitative ratings of its own, so a v2.0 score is
-// rated on the same scale as v3 and v4 scores.
+// A CVSS v2.0 vector is read with or without the "CVSS:2.0/" prefix. CVSS
+// v2.0 defines no qualitative ratings of its own, so a v2.0 score is rated
+// on the same scale as v3 and v4 scores.
 //
 // A vector is read strictly (see cvss_vector.go). A vector that breaks the
 // rules of its version gives no severity. A vector with Temporal, Threat, or
 // Environmental metrics is rated by the score that includes them.
-func SeverityFromCVSSScore(score string) (Severity, bool) {
-	trimmed := strings.TrimSpace(score)
+func ParseSeverity(raw string) (Severity, bool) {
+	trimmed := strings.TrimSpace(raw)
 	if cvssNumberRe.MatchString(trimmed) {
 		val, err := strconv.ParseFloat(trimmed, 64)
 		if err != nil {

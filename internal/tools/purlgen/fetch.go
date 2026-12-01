@@ -69,10 +69,7 @@ func readDefinitions(tr *tar.Reader) (map[string][]byte, string, error) {
 			commit = hdr.PAXRecords["comment"]
 			continue
 		}
-		// Entries look like "purl-spec-<ref>/types/maven-definition.json".
-		// Only regular files directly inside "types" are wanted.
-		ok, _ := path.Match("*/types/*-definition.json", hdr.Name)
-		if !ok || hdr.Typeflag != tar.TypeReg {
+		if !isDefinitionEntry(hdr) {
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, maxDefinitionBytes+1))
@@ -91,4 +88,12 @@ func readDefinitions(tr *tar.Reader) (map[string][]byte, string, error) {
 		return nil, "", errors.New("the purl-spec archive does not name its commit")
 	}
 	return files, commit, nil
+}
+
+// isDefinitionEntry reports whether an archive entry is a type definition:
+// a regular file directly inside "types", such as
+// "purl-spec-<ref>/types/maven-definition.json".
+func isDefinitionEntry(hdr *tar.Header) bool {
+	ok, _ := path.Match("*/types/*"+definitionSuffix, hdr.Name)
+	return ok && hdr.Typeflag == tar.TypeReg
 }

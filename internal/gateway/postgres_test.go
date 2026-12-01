@@ -19,8 +19,7 @@ import (
 )
 
 // These tests run the PostgreSQL code path: the "$n" queries, FOR UPDATE
-// SKIP LOCKED, and the partial index. Before they existed, no test and no CI
-// job ever ran that code.
+// SKIP LOCKED, and the partial index.
 //
 // They need a real server. Set SCINTX_TEST_POSTGRES_URL to a "postgres://"
 // URL to run them, for example:
@@ -148,8 +147,7 @@ func TestPostgresOrchestratorEndToEnd(t *testing.T) {
 // On a tiny table the planner picks a sequential or bitmap scan plus a sort,
 // whatever indexes exist, because that is cheapest for a few rows. The test
 // switches those choices off. The planner then uses an ordered index scan if
-// one is possible at all. With the old index it was not possible, so a Sort
-// step stayed in the plan.
+// one is possible at all. If none is, a Sort step stays in the plan.
 func TestPostgresClaimQueryUsesQueueIndex(t *testing.T) {
 	store := openPostgresTestStore(t)
 	ctx := context.Background()
@@ -163,9 +161,12 @@ func TestPostgresClaimQueryUsesQueueIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The two arguments are seconds to add to the database clock: the new
-	// lease, then "now" (see leaseArg).
-	rows, err := conn.QueryContext(ctx, "EXPLAIN "+findClaimablePostgres, 60.0, 0.0)
+	// Both arguments are seconds to add to the database clock (see leaseArg).
+	const (
+		nowSeconds      = 0.0
+		newLeaseSeconds = 60.0
+	)
+	rows, err := conn.QueryContext(ctx, "EXPLAIN "+findClaimablePostgres, newLeaseSeconds, nowSeconds)
 	if err != nil {
 		t.Fatal(err)
 	}

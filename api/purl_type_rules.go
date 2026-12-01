@@ -17,7 +17,7 @@ import (
 
 var (
 	// pypiSepRunRe matches a run of "-", "_", or ".". The pypi definition
-	// says to replace each run with one "-". The old pattern left "." alone.
+	// says to replace each run with one "-".
 	pypiSepRunRe = regexp.MustCompile(`[-_.]+`)
 	// pubInvalidRe matches every character a pub name may not hold.
 	pubInvalidRe = regexp.MustCompile(`[^a-z0-9_]`)
@@ -58,8 +58,7 @@ func applyTypeRules(c *purlComponents) error {
 // checkPermittedCharacters matches the name and the version against the
 // "permitted_characters" pattern of the type definition, when it has one.
 // It runs last, on the normalized values: the pattern describes the valid
-// form. The chrome-extension patterns used to be copied into this file by
-// hand. They are read from the definition now.
+// form.
 func checkPermittedCharacters(c *purlComponents, rule purlTypeRule) error {
 	name := c.name[len(c.name)-1]
 	if re := rule.namePattern; re != nil && !re.MatchString(name) {

@@ -34,7 +34,11 @@ func putSubmissionInState(t *testing.T, store Store, status api.SubmissionStatus
 		if sub.Status == status {
 			break
 		}
-		if err := sub.TransitionTo(next, "test", now); err != nil {
+		errMsg := ""
+		if next == api.SubmissionFailed {
+			errMsg = "test"
+		}
+		if err := sub.TransitionTo(next, errMsg, now); err != nil {
 			t.Fatalf("transition to %q failed: %v", next, err)
 		}
 		if err := store.PutSubmission(context.Background(), sub); err != nil {
@@ -68,9 +72,10 @@ func TestSweepDeletesOnlyBlobsThatAreNoLongerNeeded(t *testing.T) {
 	waiting := putSubmissionInState(t, store, api.SubmissionAccepted)
 	running := putSubmissionInState(t, store, api.SubmissionRunning)
 	completed := putSubmissionInState(t, store, api.SubmissionCompleted)
+	partial := putSubmissionInState(t, store, api.SubmissionPartial)
 	failed := putSubmissionInState(t, store, api.SubmissionFailed)
 	orphan := api.NewID("submission") // A blob whose submission row was never written.
-	for _, id := range []string{waiting, running, completed, failed, orphan} {
+	for _, id := range []string{waiting, running, completed, partial, failed, orphan} {
 		commitBlob(t, blobs, id)
 	}
 
@@ -135,4 +140,18 @@ func TestSweepLoopRunsInTheBackground(t *testing.T) {
 	// Committed after startup, so only a later, periodic sweep can remove it.
 	commitBlob(t, blobs, api.NewID("submission"))
 	expectNoLeftovers(t, blobs)
+}
+
+func TestOrchestratorScalesUploadTimeoutsWithMaxContentBytes(t *testing.T) {
+	cfg := config.Default()
+	cfg.Gateway.MaxContentBytes = 1 << 30 // 1 GiB (16m UploadReadTimeout)
+	orch := newOrchestrator(cfg, NewMemoryStore())
+	defer orch.Shutdown()
+
+	if want := 16 * time.Minute; orch.maxExecutionDuration != want {
+		t.Fatalf("got maxExecutionDuration %s, want %s", orch.maxExecutionDuration, want)
+	}
+	if want := 48 * time.Minute; orch.staleUploadAge != want {
+		t.Fatalf("got staleUploadAge %s, want %s", orch.staleUploadAge, want)
+	}
 }

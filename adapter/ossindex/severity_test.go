@@ -61,3 +61,23 @@ func TestSeverityConformance(t *testing.T) {
 		}
 	}
 }
+
+// TestSeverityFromScore checks the rating of each band of the CVSS scale.
+func TestSeverityFromScore(t *testing.T) {
+	score := func(f float64) *float64 { return &f }
+	for _, tc := range []struct {
+		vuln Vulnerability
+		want adapter.Severity
+	}{
+		{Vulnerability{ID: "V-CRIT", CVSSScore: score(9.8)}, adapter.SeverityCritical},
+		{Vulnerability{ID: "V-HIGH", CVSSScore: score(7.5)}, adapter.SeverityHigh},
+		{Vulnerability{ID: "V-MED", CVSSScore: score(5.3)}, adapter.SeverityMedium},
+		{Vulnerability{ID: "V-LOW", CVSSScore: score(2.1)}, adapter.SeverityLow},
+		{Vulnerability{ID: "V-INFO", CVSSScore: score(0.0)}, adapter.SeverityInfo},
+		{Vulnerability{ID: "V-UNK"}, adapter.SeverityUnknown},
+	} {
+		if got := extractSeverity(tc.vuln); got != tc.want {
+			t.Errorf("%s: extractSeverity = %q, want %q", tc.vuln.ID, got, tc.want)
+		}
+	}
+}

@@ -39,9 +39,9 @@ func postMultipart(t *testing.T, handler http.Handler, target string, build func
 	return rec
 }
 
-// TestMultipartIgnoresQueryString is the regression test for the query-string
-// hole. r.FormValue used to read "?purl=..." too, so the URL could override
-// the body and slip past the unknown-field check.
+// TestMultipartIgnoresQueryString checks that a "?purl=..." in the URL never
+// counts as a form field. Otherwise the URL could override the body and slip
+// past the unknown-field check.
 func TestMultipartIgnoresQueryString(t *testing.T) {
 	srv, orch := newTestServer(t)
 	handler := srv.Routes()
@@ -74,7 +74,7 @@ func TestMultipartRejectsDuplicateAndMisplacedFields(t *testing.T) {
 	srv, _ := newTestServer(t)
 	handler := srv.Routes()
 
-	// A repeated field used to be accepted, and the first value silently won.
+	// A repeated field is rejected. No value silently wins.
 	rec := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) {
 		_ = mw.WriteField("purl", "pkg:npm/first@1.0.0")
 		_ = mw.WriteField("purl", "pkg:npm/second@1.0.0")
@@ -140,8 +140,50 @@ func TestMultipartUploadIsHashedAndSizeLimited(t *testing.T) {
 	orch.Wait()
 }
 
+// TestSubmissionAcceptsPurlsTheSpecificationAllows sends three unusual
+// Package URLs: one longer than 2048 bytes, one with a percent-encoded line
+// break, and one with a ".." segment. The specification allows all three.
+// Both request forms must accept them and answer with the same canonical PURL.
+func TestSubmissionAcceptsPurlsTheSpecificationAllows(t *testing.T) {
+	srv, orch := newTestServer(t)
+	handler := srv.Routes()
+
+	for _, purl := range []string{
+		"pkg:generic/" + strings.Repeat("a", 5000) + "@1.0.0",
+		"pkg:generic/lodash@1.0.0%0AInjected",
+		"pkg:generic/../x@1.0.0",
+	} {
+		body, err := json.Marshal(map[string]any{"artifact": map[string]string{"purl": purl}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/submissions", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		viaJSON := httptest.NewRecorder()
+		handler.ServeHTTP(viaJSON, req)
+
+		viaForm := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) {
+			_ = mw.WriteField("purl", purl)
+		})
+
+		for form, rec := range map[string]*httptest.ResponseRecorder{"JSON": viaJSON, "multipart": viaForm} {
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("%s: expected 202 for %.50q, got %d: %.200s", form, purl, rec.Code, rec.Body.String())
+			}
+			var created api.Submission
+			if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+				t.Fatal(err)
+			}
+			if created.Artifact.PURL != purl {
+				t.Fatalf("%s: canonical purl = %.80q, want %.80q", form, created.Artifact.PURL, purl)
+			}
+		}
+	}
+	orch.Wait()
+}
+
 // TestJSONRejectsClientContentMetadata checks that a JSON client cannot send
-// the server-computed "contentMeta" object (#70). It used to be dropped without a word.
+// the server-computed "contentMeta" object (#70).
 func TestJSONRejectsClientContentMetadata(t *testing.T) {
 	srv, _ := newTestServer(t)
 	body := []byte(`{"artifact":{"purl":"pkg:npm/x@1.0.0","contentMeta":{"sha256":"00","sizeBytes":5}}}`)

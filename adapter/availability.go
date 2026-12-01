@@ -8,16 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
-
-// This file defines shared availability states, standardized selection and
-// exclusion reason codes (#71, #73, #74), and shared HTTP status and transport
-// error classifiers used across provider adapters.
 
 // AvailabilityState describes the operational readiness of a provider adapter.
 type AvailabilityState string
@@ -175,9 +173,13 @@ func sanitizeTransportError(err error) error {
 	return err
 }
 
-// ClassifyHTTPStatusError maps a non-200 upstream HTTP response code during
+// ClassifyHTTPStatusError maps a non-200 upstream HTTP response during
 // Evaluate to a structured *AdapterError (#74).
-func ClassifyHTTPStatusError(providerName, endpoint string, statusCode int) *AdapterError {
+func ClassifyHTTPStatusError(providerName, endpoint string, statusCode int, header http.Header) *AdapterError {
+	var retryAfter time.Duration
+	if header != nil {
+		retryAfter = ParseRetryAfter(header.Get("Retry-After"), time.Now())
+	}
 	switch statusCode {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
 		return &AdapterError{
@@ -186,15 +188,50 @@ func ClassifyHTTPStatusError(providerName, endpoint string, statusCode int) *Ada
 		}
 	case http.StatusTooManyRequests:
 		return &AdapterError{
-			Code:      ErrRateLimited,
-			Message:   fmt.Sprintf("%s API rate limit exceeded (HTTP 429)", providerName),
-			Retryable: true,
+			Code:       ErrRateLimited,
+			Message:    fmt.Sprintf("%s API rate limit exceeded (HTTP 429)", providerName),
+			Retryable:  true,
+			RetryAfter: retryAfter,
 		}
 	default:
+		retryable := statusCode >= http.StatusInternalServerError
+		if !retryable {
+			retryAfter = 0
+		}
 		return &AdapterError{
-			Code:      ErrUpstreamUnavailable,
-			Message:   fmt.Sprintf("%s %s returned HTTP %d", providerName, endpoint, statusCode),
-			Retryable: statusCode >= http.StatusInternalServerError,
+			Code:       ErrUpstreamUnavailable,
+			Message:    fmt.Sprintf("%s %s returned HTTP %d", providerName, endpoint, statusCode),
+			Retryable:  retryable,
+			RetryAfter: retryAfter,
 		}
 	}
+}
+
+// ParseRetryAfter parses an HTTP Retry-After header value (RFC 9110 §10.2.3),
+// which may be a non-negative integer number of seconds or an HTTP-date. It
+// returns 0 when raw is empty, invalid, or in the past.
+func ParseRetryAfter(raw string, now time.Time) time.Duration {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		const maxSeconds = math.MaxInt64 / int64(time.Second)
+		if secs > maxSeconds {
+			return time.Duration(math.MaxInt64)
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if when, err := http.ParseTime(trimmed); err == nil {
+		// HTTP-date has 1-second resolution (no fractional seconds), so
+		// formatting now.Add(d) truncates sub-seconds of now. Measuring from
+		// now.Truncate(time.Second) keeps the whole-second wait intact.
+		if d := when.Sub(now.Truncate(time.Second)); d > 0 {
+			return d
+		}
+	}
+	return 0
 }

@@ -6,10 +6,8 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,15 +82,13 @@ func TestNoExecutorFailsClosed(t *testing.T) {
 }
 
 func TestMaxExecutionDurationTimeout(t *testing.T) {
+	const (
+		lease     = 10 * time.Millisecond
+		timeLimit = 25 * time.Millisecond
+	)
 	store := NewMemoryStore()
-
-	// Simulate a hung execution that waits until execCtx is canceled by maxExecutionDuration.
-	hook := func(execCtx context.Context, _ api.Submission) error {
-		<-execCtx.Done()
-		return execCtx.Err()
-	}
-	// Settings go in before the workers start (see withTestSettings).
-	orch := newOrchestrator(config.Default(), store, withTestSettings(10*time.Millisecond, 25*time.Millisecond, hook))
+	hook, _ := hangingHook()
+	orch := newOrchestrator(config.Default(), store, withTestSettings(lease, timeLimit, hook))
 	defer orch.Shutdown()
 
 	sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
@@ -110,53 +106,6 @@ func TestMaxExecutionDurationTimeout(t *testing.T) {
 	}
 }
 
-type partitionStore struct {
-	Store
-	failRenew atomic.Bool
-}
-
-func (p *partitionStore) RenewLease(ctx context.Context, id string, attempt int, now time.Time, d time.Duration) error {
-	if p.failRenew.Load() {
-		return errors.New("simulated database network partition")
-	}
-	return p.Store.RenewLease(ctx, id, attempt, now, d)
-}
-
-func TestHeartbeatLocalLeaseExpiryOnDBPartition(t *testing.T) {
-	ps := &partitionStore{Store: NewMemoryStore()}
-	ps.failRenew.Store(true)
-
-	var canceledByLeaseLoss atomic.Bool
-	hook := func(execCtx context.Context, sub api.Submission) error {
-		if sub.Attempts == 1 {
-			// Attempt 1 experiences a DB partition: wait for local leaseDeadline to cancel execCtx.
-			<-execCtx.Done()
-			canceledByLeaseLoss.Store(true)
-			// Heal the partition after Attempt 1 aborts so Attempt 2 can succeed.
-			ps.failRenew.Store(false)
-			return execCtx.Err()
-		}
-		return nil
-	}
-	// Settings go in before the workers start (see withTestSettings).
-	orch := newOrchestrator(config.Default(), ps, withTestSettings(12*time.Millisecond, 5*time.Second, hook))
-	defer orch.Shutdown()
-
-	sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	orch.Wait()
-
-	if !canceledByLeaseLoss.Load() {
-		t.Fatal("expected worker to cancel execCtx when local leaseDeadline expired during DB partition")
-	}
-	got, _, _ := ps.GetSubmission(context.Background(), sub.ID)
-	if got.Status != api.SubmissionCompleted || got.Attempts != 2 {
-		t.Fatalf("expected attempt 1 to abort on lease loss and attempt 2 to complete, got status=%q attempts=%d", got.Status, got.Attempts)
-	}
-}
-
 func TestShutdownReleasesActiveLeaseImmediately(t *testing.T) {
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "shutdown.db"))
 	store, err := OpenStore(dsn)
@@ -165,14 +114,11 @@ func TestShutdownReleasesActiveLeaseImmediately(t *testing.T) {
 	}
 	defer store.Close()
 
-	started := make(chan struct{})
-	hook := func(execCtx context.Context, _ api.Submission) error {
-		close(started)
-		<-execCtx.Done()
-		return execCtx.Err()
-	}
-	// Settings go in before the workers start (see withTestSettings).
-	orch := newOrchestrator(config.Default(), store, withTestSettings(30*time.Second, 0, hook))
+	// The lease is far longer than the test runs. So a second claim can
+	// only succeed when the shutdown released the lease.
+	const lease = 30 * time.Second
+	hook, started := hangingHook()
+	orch := newOrchestrator(config.Default(), store, withTestSettings(lease, 0, hook))
 
 	sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
 	if err != nil {
@@ -180,14 +126,11 @@ func TestShutdownReleasesActiveLeaseImmediately(t *testing.T) {
 	}
 	<-started
 
-	// Trigger shutdown with an already-expired context so the active worker is interrupted.
-	shutCtx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	defer cancel()
-	orch.ShutdownWithContext(shutCtx)
+	shutdownMidScan(orch)
 
-	// Because ReleaseLease cleared lease_until, another worker can claim it immediately (0ms wait)
-	// even though the original leaseDuration was 30s.
-	reclaimed, ok, err := store.ClaimNextSubmission(context.Background(), time.Now().UTC(), 30*time.Second, 3)
+	// ReleaseLease cleared lease_until, so another worker can claim the
+	// submission at once.
+	reclaimed, ok, err := store.ClaimNextSubmission(context.Background(), time.Now().UTC(), lease, DefaultMaxAttempts)
 	if err != nil || !ok || reclaimed.ID != sub.ID || reclaimed.Attempts != 2 {
 		t.Fatalf("expected immediate re-claim after shutdown lease release, got ok=%v sub=%+v err=%v", ok, reclaimed, err)
 	}

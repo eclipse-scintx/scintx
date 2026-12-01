@@ -13,6 +13,7 @@ package adapter
 
 import (
 	"context"
+	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
 )
@@ -154,10 +155,11 @@ const (
 
 // AdapterError represents a structured failure during provider execution.
 type AdapterError struct {
-	Code      ErrorCode `json:"code"`
-	Message   string    `json:"message"`
-	Retryable bool      `json:"retryable"`
-	Cause     error     `json:"-"`
+	Code       ErrorCode     `json:"code"`
+	Message    string        `json:"message"`
+	Retryable  bool          `json:"retryable"`
+	RetryAfter time.Duration `json:"-"`
+	Cause      error         `json:"-"`
 }
 
 // Error returns a concise code-prefixed message.

@@ -4,10 +4,10 @@
 
 package adapter
 
-import "testing"
-
-// This file tests the CVSS v2.0 and v3.x scores and the strict vector
-// reader. The CVSS v4.0 scores are tested in cvss_v4_test.go.
+import (
+	"math"
+	"testing"
+)
 
 // TestCVSSV2Scores checks the three worked examples of the CVSS v2.0
 // specification (section 3.3). Each example gives a Base, a Temporal, and an
@@ -91,15 +91,15 @@ func TestSeverityUsesTheMostRefinedScore(t *testing.T) {
 		// v4.0: Base 9.3 is critical. With E:U it is high.
 		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", SeverityCritical},
 		{"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:U", SeverityHigh},
-		// Plain numbers and labels still work.
+		// Plain numbers and labels are rated too.
 		{"9.8", SeverityCritical},
 		{" 7 ", SeverityHigh},
 		{"0.0", SeverityInfo},
 		{"Moderate", SeverityMedium},
 	}
 	for _, tc := range cases {
-		if got, ok := SeverityFromCVSSScore(tc.vector); !ok || got != tc.want {
-			t.Errorf("SeverityFromCVSSScore(%q) = (%q, %v), want (%q, true)", tc.vector, got, ok, tc.want)
+		if got, ok := ParseSeverity(tc.vector); !ok || got != tc.want {
+			t.Errorf("ParseSeverity(%q) = (%q, %v), want (%q, true)", tc.vector, got, ok, tc.want)
 		}
 	}
 }
@@ -139,18 +139,11 @@ func TestInvalidCVSSInputIsRefused(t *testing.T) {
 		"v4 S only fits MSI/MSA":   v4 + "/MSC:S",
 		"v4 segment with no colon": v4 + "/garbage",
 	} {
-		if sev, ok := SeverityFromCVSSScore(in); ok {
-			t.Errorf("%s: SeverityFromCVSSScore(%q) = %q, want it refused", name, in, sev)
+		if sev, ok := ParseSeverity(in); ok {
+			t.Errorf("%s: ParseSeverity(%q) = %q, want it refused", name, in, sev)
 		}
 	}
-	if sev, ok := SeverityFromCVSSFloat(nan()); ok {
+	if sev, ok := SeverityFromCVSSFloat(math.NaN()); ok {
 		t.Errorf("SeverityFromCVSSFloat(NaN) = %q, want it refused", sev)
 	}
-}
-
-// nan returns a NaN without a constant division by zero, which Go refuses to
-// compile.
-func nan() float64 {
-	zero := 0.0
-	return zero / zero
 }

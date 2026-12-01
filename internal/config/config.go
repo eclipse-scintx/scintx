@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
 	"gopkg.in/yaml.v3"
@@ -40,6 +41,42 @@ type GatewaySettings struct {
 	// claim and execute submissions in parallel. This allows fast HTTP tasks to
 	// proceed alongside multi-minute local binary analyses without head-of-line blocking.
 	Workers int `yaml:"workers" json:"workers"`
+	// TLSCertFile and TLSKeyFile are PEM files. With both set the gateway
+	// serves HTTPS. With both empty it serves plain HTTP, for a loopback
+	// address or a reverse proxy that ends TLS.
+	TLSCertFile string `yaml:"tlsCertFile" json:"tlsCertFile"`
+	TLSKeyFile  string `yaml:"tlsKeyFile" json:"tlsKeyFile"`
+}
+
+// TLSEnabled reports whether the gateway serves HTTPS.
+func (g GatewaySettings) TLSEnabled() bool {
+	return g.TLSCertFile != ""
+}
+
+const (
+	// minUploadReadTimeout is the shortest request read timeout.
+	minUploadReadTimeout = 5 * time.Minute
+	// uploadTimeoutPerChunk is the time budget per DefaultMaxContentBytes
+	// (64 MiB/min, about 8.5 Mbit/s) once an upload exceeds the 5-minute floor.
+	uploadTimeoutPerChunk = time.Minute
+	// maxUploadReadTimeout caps the derived read timeout so a very large
+	// MaxContentBytes cannot overflow time.Duration.
+	maxUploadReadTimeout = 24 * time.Hour
+)
+
+// UploadReadTimeout returns how long one request, body included, may take
+// to arrive. It is at least minUploadReadTimeout and grows at 1 minute per
+// 64 MiB (DefaultMaxContentBytes) above that floor.
+func (g GatewaySettings) UploadReadTimeout() time.Duration {
+	if g.MaxContentBytes <= api.DefaultMaxContentBytes {
+		return minUploadReadTimeout
+	}
+	maxChunks := int64(maxUploadReadTimeout / uploadTimeoutPerChunk)
+	chunks := (g.MaxContentBytes-1)/api.DefaultMaxContentBytes + 1
+	if chunks > maxChunks {
+		return maxUploadReadTimeout
+	}
+	return max(minUploadReadTimeout, time.Duration(chunks)*uploadTimeoutPerChunk)
 }
 
 // StorageSettings configures persistent submission storage (SQLite or PostgreSQL).
@@ -76,7 +113,7 @@ func Default() *Config {
 		Gateway: GatewaySettings{
 			InstanceID:      "gateway-001",
 			Version:         "0.1.0",
-			ListenAddr:      ":8080",
+			ListenAddr:      "127.0.0.1:8080",
 			MaxContentBytes: api.DefaultMaxContentBytes,
 			Workers:         DefaultWorkers(),
 		},
@@ -144,8 +181,21 @@ func applyEnvOverrides(cfg *Config) error {
 		}
 		cfg.Gateway.Workers = workers
 	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_MAX_CONTENT_BYTES")); v != "" {
+		maxBytes, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || maxBytes <= 0 {
+			return fmt.Errorf("invalid SCINTX_MAX_CONTENT_BYTES %q: must be a positive integer", v)
+		}
+		cfg.Gateway.MaxContentBytes = maxBytes
+	}
 	if v := strings.TrimSpace(os.Getenv("SCINTX_BLOB_DIR")); v != "" {
 		cfg.Storage.BlobDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_CERT_FILE")); v != "" {
+		cfg.Gateway.TLSCertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_KEY_FILE")); v != "" {
+		cfg.Gateway.TLSKeyFile = v
 	}
 
 	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")
@@ -199,6 +249,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Workers <= 0 {
 		return fmt.Errorf("gateway.workers must be positive")
+	}
+	if (c.Gateway.TLSCertFile == "") != (c.Gateway.TLSKeyFile == "") {
+		return fmt.Errorf("gateway.tlsCertFile and gateway.tlsKeyFile must be set together")
 	}
 	if strings.TrimSpace(c.Storage.DSN) == "" {
 		return fmt.Errorf("storage.dsn is required")

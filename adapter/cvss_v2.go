@@ -13,8 +13,8 @@ import "math"
 // Old advisories carry only a v2.0 vector. Without this file they would get
 // no severity.
 
-// cvssV2Grammar is the vector string of CVSS v2.0 (section 2.4). The first
-// six metrics are the Base metrics. The order is fixed.
+// cvssV2Grammar is the vector string of CVSS v2.0 (section 2.4). The order is
+// fixed.
 //
 // The specification defines no prefix, so a bare "AV:N/AC:L/..." vector is
 // the standard form. Some sources add "CVSS:2.0/" in the style of later
@@ -22,16 +22,24 @@ import "math"
 var cvssV2Grammar = cvssGrammar{
 	prefixes:   []string{"CVSS:2.0"},
 	bare:       true,
-	mandatory:  6,
 	fixedOrder: true,
-	metrics: []cvssMetric{
+	base: []cvssMetric{
 		metric("AV", "L A N"), metric("AC", "H M L"), metric("Au", "M S N"),
 		metric("C", "N P C"), metric("I", "N P C"), metric("A", "N P C"),
+	},
+	optional: []cvssMetric{
 		metric("E", "U POC F H ND"), metric("RL", "OF TF W U ND"), metric("RC", "UC UR C ND"),
 		metric("CDP", "N L LM MH H ND"), metric("TD", "N L M H ND"),
 		metric("CR", "L M H ND"), metric("IR", "L M H ND"), metric("AR", "L M H ND"),
 	},
 }
+
+// The Temporal and the Environmental metrics of CVSS v2.0 (sections 2.2 and
+// 2.3).
+var (
+	cvssV2TemporalMetrics      = []string{"E", "RL", "RC"}
+	cvssV2EnvironmentalMetrics = []string{"CDP", "TD", "CR", "IR", "AR"}
+)
 
 // Metric weights of CVSS v2.0 (section 3.2). "" and "ND" both mean Not
 // Defined.
@@ -48,24 +56,16 @@ var (
 	cvssV2Requirement      = map[string]float64{"": 1, "ND": 1, "L": 0.5, "M": 1, "H": 1.51}
 )
 
-// cvssV2Score returns the score of a CVSS v2.0 vector. It is the
-// Environmental score when the vector defines an Environmental metric, else
-// the Temporal score when it defines a Temporal metric, else the Base score.
-// It reports false for a vector that breaks the vector string rules.
+// cvssV2Score returns the score that rates a CVSS v2.0 vector (see
+// mostRefinedScore). It reports false for a vector that breaks the vector
+// string rules.
 func cvssV2Score(vector string) (float64, bool) {
 	base, temporal, environmental, ok := cvssV2Scores(vector)
 	if !ok {
 		return 0, false
 	}
 	m, _ := cvssV2Grammar.parse(vector)
-	switch {
-	case anyDefined(m, "CDP", "TD", "CR", "IR", "AR"):
-		return environmental, true
-	case anyDefined(m, "E", "RL", "RC"):
-		return temporal, true
-	default:
-		return base, true
-	}
+	return mostRefinedScore(m, cvssV2TemporalMetrics, cvssV2EnvironmentalMetrics, base, temporal, environmental), true
 }
 
 // cvssV2Scores computes the Base, Temporal, and Environmental scores of a
@@ -94,16 +94,23 @@ func cvssV2Scores(vector string) (base, temporal, environmental float64, ok bool
 	environmental = cvssV2Round(
 		(adjustedTemporal + (10-adjustedTemporal)*cvssV2CollateralDamage[m["CDP"]]) * cvssV2TargetDistrib[m["TD"]])
 
-	// A score lies in [0.0, 10.0]. The equations can go slightly below 0.
-	return math.Max(0, base), math.Max(0, temporal), math.Max(0, environmental), true
+	return cvssV2FinalScore(base), cvssV2FinalScore(temporal), cvssV2FinalScore(environmental), true
+}
+
+// cvssV2FinalScore holds a finished score at 0. A score lies in [0.0, 10.0],
+// but the equations can go slightly below 0.
+//
+// Only the three scores that cvssV2Scores returns are held. A value inside
+// the equations stays as it is, because the next equation is defined on it.
+func cvssV2FinalScore(score float64) float64 {
+	return math.Max(0, score)
 }
 
 // cvssV2Base is the Base equation. No impact means a score of 0.
 //
 // With low Security Requirements the adjusted impact can be so small that
-// this equation goes below 0. The value is passed on as it is, because the
-// Environmental equation is defined on it. Only the three final scores are
-// held at 0 (see cvssV2Scores).
+// this equation goes below 0. The value is passed on as it is (see
+// cvssV2FinalScore).
 func cvssV2Base(impact, exploitability float64) float64 {
 	if impact == 0 {
 		return 0

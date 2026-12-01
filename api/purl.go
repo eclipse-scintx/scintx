@@ -14,25 +14,22 @@ import (
 // ECMA-427 clause 5 (package-url/purl-spec, docs/specification/standard) and
 // the registered type definitions (see purl_types.go).
 //
-// The parser used to differ from the specification on purpose in three
-// places (golang, vscode-extension, pypi), and by accident in several more
-// (":" was percent-encoded, a subpath with a leading "/" was refused, an
-// encoded space was refused, type rules were missing). All of that is gone.
-// The canonical form is now exactly the one the specification gives.
+// The canonical form is exactly the one the specification gives.
 // TestPurlSpecOfficialVectors runs the official test vectors to prove it.
 //
 // A provider that needs something else, such as the exact letter case a
 // client typed, gets it in its own conformance layer (adapter/<provider>/
 // conformance.go). See SubmittedNamespace below.
 
-// MaxPurlLength caps the total byte length of a submitted Package URL.
-// This is a gateway input limit. The specification sets no length limit.
-const MaxPurlLength = 2048
+// There is no length limit on a Package URL. The specification sets none, so
+// the parser sets none either. What bounds the input is the size limit of
+// the HTTP request, in internal/server. That is a limit of the transport,
+// and it answers as one.
 
 var (
 	// purlTypeRe is the type rule of clause 5.6.2: ASCII letters, digits,
-	// "." and "-", starting with a letter. "+" used to be allowed here. The
-	// specification does not allow it.
+	// "." and "-", starting with a letter. The specification does not allow
+	// "+".
 	purlTypeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9.-]*$`)
 	// qualifierKeyRe is the key rule of clause 5.6.6. It is matched after the
 	// key was lowercased.
@@ -71,11 +68,13 @@ type ParsedPurl struct {
 // components (#96). The steps follow "How to parse a PURL" in the
 // specification, from right (subpath) to left (scheme).
 func ParsePurl(purl string) (*ParsedPurl, error) {
-	if len(purl) == 0 || len(purl) > MaxPurlLength {
-		return nil, fmt.Errorf("invalid purl length: %d", len(purl))
+	if purl == "" {
+		return nil, fmt.Errorf("invalid purl: it is empty")
 	}
-	// A raw space or control character is never valid. A space inside a
-	// component must be written as %20 (clause 5.4).
+	// A raw space or control character is never valid. A PURL string is
+	// made of the permitted ASCII characters only (clause 5.2). A space
+	// inside a component must be written as %20 (clause 5.4), and a control
+	// character as its percent-encoded form (for example %0A).
 	if hasControlOrSpace(purl) {
 		return nil, fmt.Errorf("invalid purl: contains whitespace or control characters")
 	}

@@ -7,9 +7,9 @@
 # Usage: ./scripts/image-check.sh
 #
 # Why this script exists: the Go tests and the demo run the gateway as a
-# plain program. Nothing built the image. So a broken Dockerfile, a Go
-# package missing from .dockerignore, or a health probe that cannot run
-# inside the image would only be found by the first person who deployed it.
+# plain program. Nothing else builds the image. Without this script, a broken
+# Dockerfile, a Go package missing from .dockerignore, or a health probe that
+# cannot run inside the image is only found by the first person who deploys it.
 #
 # How it decides: the Dockerfile has a HEALTHCHECK that runs "/scintx health"
 # INSIDE the container. The container tool runs it on a timer and records the

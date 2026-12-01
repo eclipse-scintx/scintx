@@ -65,17 +65,22 @@ func TestCleanReportProvenance(t *testing.T) {
 // total Evaluate execution across multiple fallback/pagination requests even
 // when each individual request finishes under the timeout (#94, #97).
 func TestCumulativeEvaluateTimeout(t *testing.T) {
+	// One answer is faster than the timeout. Two answers together are not.
+	const (
+		answerDelay   = 35 * time.Millisecond
+		clientTimeout = 55 * time.Millisecond
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(35 * time.Millisecond)
+		time.Sleep(answerDelay)
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer srv.Close()
 
 	client := srv.Client()
-	client.Timeout = 55 * time.Millisecond
+	client.Timeout = clientTimeout
 	a := NewAdapter(Config{BaseURL: srv.URL}, client)
 
-	// Mixed-case VS Code extension sends 2 fallback queries (2 * 35ms = 70ms > 55ms).
+	// A mixed-case VS Code extension sends two fallback queries.
 	_, err := a.Evaluate(context.Background(), adapter.EvaluationRequest{
 		Artifact:              adapter.ArtifactInput{PURL: "pkg:vscode-extension/Acme/Theme-Pro@1.0.2"},
 		RequestedCapabilities: []adapter.Capability{adapter.CapabilityThreats},
@@ -92,12 +97,14 @@ func TestCumulativeEvaluateTimeout(t *testing.T) {
 // CVSS vectors, and preserve both top-level and package-level severity
 // entries (#98).
 func TestSeverityPackagePrecedenceAndSourcePreservation(t *testing.T) {
+	const (
+		recordVectorLow37  = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+		targetVectorHigh77 = "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+	)
 	v := Vulnerability{
-		ID:      "GHSA-multi-pkg",
-		Summary: "Multi-package advisory",
-		Severity: []SeverityEntry{
-			{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"}, // 3.7 Low
-		},
+		ID:       "GHSA-multi-pkg",
+		Summary:  "Multi-package advisory",
+		Severity: []SeverityEntry{{Type: "CVSS_V3", Score: recordVectorLow37}},
 		Affected: []AffectedEntry{
 			{
 				Package:           &PackageQuery{Ecosystem: "npm", Name: "other-pkg", PURL: "pkg:npm/other-pkg"},
@@ -109,7 +116,7 @@ func TestSeverityPackagePrecedenceAndSourcePreservation(t *testing.T) {
 				EcosystemSpecific: map[string]any{adapter.MetaKeySeverity: "MODERATE"},
 				Severity: []SeverityEntry{
 					{Type: "CVSS_V3", Score: "5.3"},
-					{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}, // 7.7 High
+					{Type: "CVSS_V4", Score: targetVectorHigh77},
 				},
 			},
 		},

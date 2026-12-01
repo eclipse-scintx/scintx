@@ -5,12 +5,21 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/api"
 )
 
 func TestLoadPrecedenceAndValidation(t *testing.T) {
+	if got := Default().Gateway.ListenAddr; got != "127.0.0.1:8080" {
+		t.Fatalf("got default ListenAddr %q, want 127.0.0.1:8080", got)
+	}
+
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "gateway.yaml")
 	secretFile := filepath.Join(dir, "bearer.secret")
@@ -117,6 +126,26 @@ func TestBlobDirDefaultAndOverride(t *testing.T) {
 	}
 }
 
+func TestTLSKeyPairSettings(t *testing.T) {
+	if Default().Gateway.TLSEnabled() {
+		t.Fatal("TLS must be off by default")
+	}
+
+	t.Setenv("SCINTX_TLS_CERT_FILE", "/tls/cert.pem")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "must be set together") {
+		t.Fatalf("expected a certificate without a key to be refused, got %v", err)
+	}
+
+	t.Setenv("SCINTX_TLS_KEY_FILE", "/tls/key.pem")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if !cfg.Gateway.TLSEnabled() || cfg.Gateway.TLSCertFile != "/tls/cert.pem" || cfg.Gateway.TLSKeyFile != "/tls/key.pem" {
+		t.Fatalf("got TLS settings %+v", cfg.Gateway)
+	}
+}
+
 func TestLoadFailClosedOnUnknownFieldOrEmptySecretFile(t *testing.T) {
 	dir := t.TempDir()
 	badYAML := filepath.Join(dir, "bad.yaml")
@@ -134,5 +163,46 @@ func TestLoadFailClosedOnUnknownFieldOrEmptySecretFile(t *testing.T) {
 	t.Setenv("SCINTX_AUTH_BEARER_TOKEN_FILE", emptySecret)
 	if _, err := Load(""); err == nil {
 		t.Fatal("expected Load to fail closed on empty secret file")
+	}
+}
+
+func TestMaxContentBytesEnvAndDerivedUploadTimeout(t *testing.T) {
+	cfg := Default()
+	if got := cfg.Gateway.UploadReadTimeout(); got != 5*time.Minute {
+		t.Fatalf("default UploadReadTimeout = %s, want 5m", got)
+	}
+
+	t.Setenv("SCINTX_MAX_CONTENT_BYTES", "1073741824") // 1 GiB (16 x 64 MiB)
+	loaded, err := Load("")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.Gateway.MaxContentBytes != 1<<30 {
+		t.Fatalf("got MaxContentBytes %d, want %d", loaded.Gateway.MaxContentBytes, int64(1<<30))
+	}
+	if got := loaded.Gateway.UploadReadTimeout(); got != 16*time.Minute {
+		t.Fatalf("1 GiB UploadReadTimeout = %s, want 16m", got)
+	}
+
+	// Sizes up to 5 x 64 MiB (320 MiB) stay at the 5-minute floor; one byte
+	// past 320 MiB steps to 6 minutes.
+	atFloor := GatewaySettings{MaxContentBytes: 5 * api.DefaultMaxContentBytes}
+	if got := atFloor.UploadReadTimeout(); got != 5*time.Minute {
+		t.Fatalf("320 MiB UploadReadTimeout = %s, want 5m", got)
+	}
+	aboveFloor := GatewaySettings{MaxContentBytes: 5*api.DefaultMaxContentBytes + 1}
+	if got := aboveFloor.UploadReadTimeout(); got != 6*time.Minute {
+		t.Fatalf("320 MiB + 1 UploadReadTimeout = %s, want 6m", got)
+	}
+
+	// Extreme values cap cleanly without overflowing time.Duration.
+	huge := GatewaySettings{MaxContentBytes: math.MaxInt64}
+	if got := huge.UploadReadTimeout(); got != maxUploadReadTimeout {
+		t.Fatalf("MaxInt64 UploadReadTimeout = %s, want %s", got, maxUploadReadTimeout)
+	}
+
+	t.Setenv("SCINTX_MAX_CONTENT_BYTES", "0")
+	if _, err := Load(""); err == nil {
+		t.Fatal("expected Load to reject non-positive SCINTX_MAX_CONTENT_BYTES")
 	}
 }

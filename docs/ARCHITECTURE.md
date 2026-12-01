@@ -1,42 +1,115 @@
 # Eclipse SCINTX Architecture — Initial Gateway
 
-This document describes the initial containerized Eclipse SCINTX gateway.
+This document describes the initial containerized Eclipse SCINTX gateway: its parts, and how a submission moves through them. [PHILOSOPHY.md](PHILOSOPHY.md) explains why it is built this way.
 
 ---
 
-## 1. Scope of the Initial Gateway
+## 1. Components
 
-The initial gateway establishes the core HTTP entrypoint, artifact validation, persistent submission lifecycle (`SQLite` and `PostgreSQL`), configuration and secret loading, and container health probing:
-
-- **Artifact Validation (`api/types.go`, `api/purl.go`):**
-  - Accepts **exclusively one** artifact form per submission: `purl` (canonicalized Package URL), cryptographic `digest` (`sha256`, `sha384`, `sha512`), or raw `content` bytes (`multipart/form-data`).
-  - Rejects empty, malformed, or multi-type artifacts with `422 Unprocessable Entity` (`application/problem+json`).
-- **Submission Lifecycle & Persistent Storage (`internal/gateway/`):**
-  - `POST /v1/submissions` creates a `Submission` (`schemaVersion: "1"`) in `accepted` state and transitions it through `running` to `completed` once a provider adapter has finished. The OSV adapter is always registered, and the OSS Index adapter is registered when it is configured (`cmd/scintx/serve.go`). Both scan Package URLs only. When no adapter supports the artifact (a `digest` or `content` submission today), nothing can scan it, so the submission fails closed: it ends as `failed` with a public reason and is not retried. When at least one adapter produced a report and another adapter failed, the submission ends as `partial`: the good reports are kept, and the failed adapter's report is marked `errored` (`internal/gateway/adapter_errors.go`).
-  - `GET /v1/submissions/{id}` returns the current submission status (`accepted`, `running`, `completed`, `partial`, `failed`).
-  - Submissions are persisted via `database/sql` (`internal/gateway/sql_store.go`) using either pure-Go SQLite (`modernc.org/sqlite`, default `file:data/scintx.db`) or PostgreSQL (`github.com/jackc/pgx/v5`, via `postgres://...` DSN).
-- **Health & Readiness Probes (`internal/server/`, `cmd/scintx/health.go`):**
-  - `GET /healthz`: Liveness probe (`200 OK` while the gateway process is alive).
-  - `GET /readyz`: Readiness probe (`200 OK` when ready and the database responds to `Ping`; `503 Service Unavailable` during shutdown or storage outage).
-  - `scintx health`: Built-in CLI health probe used by the distroless container `HEALTHCHECK`.
+- **HTTP API (`internal/server/`).** A client submits one artifact and polls for its result. An artifact is named in exactly one way: by Package URL, by digest, or as uploaded bytes. Invalid input is refused at the boundary.
+- **Gateway (`internal/gateway/`).** Stores each submission and runs a pool of workers that claim submissions and scan them with the provider adapters.
+- **Storage.** Submissions live in a database (SQLite or PostgreSQL), so they survive restarts. Uploaded bytes live in a separate blob store (`internal/blob/`).
+- **Provider adapters (`adapter/`).** Each adapter asks one vulnerability provider about an artifact and turns its answer into a report.
+- **Configuration (`internal/config/`).** Settings and secrets are loaded once at startup.
+- **Health probes.** Liveness and readiness endpoints, and a `scintx health` command for the container health check.
 
 ---
 
-## 2. State Retention, Self-Healing Restart Behavior, and Limitations
+## 2. Submission Lifecycle
 
-- **State retention:** Submissions are stored in SQLite (`file:data/scintx.db` or `/data/scintx.db` in containers) or PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`) and survive process and container restarts.
-- **Self-healing restart behavior (recovery by design):** Instead of fire-and-forget goroutines or a separate startup recovery service, the `Orchestrator` claims work from the `submissions` table using a lease timestamp (`lease_until`) and an `attempts` counter (`ClaimNextSubmission`). Any `accepted` or `running` submission whose lease has expired is automatically picked back up and completed by the normal worker loop after a gateway restart. Submissions that exhaust `DefaultMaxAttempts` (3) transition to terminal `failed` state so scans can never get stuck.
-- **Retry backoff:** An attempt that fails with `ErrRetryable` is not retried at once. The worker moves `lease_until` into the future (5s, then 10s), so the lease doubles as a "not before" timer and no extra column is needed. This uses `DelayRetry`, the one call that may also move a lease earlier (a retry delay is often shorter than the rest of the lease).
-- **Lease renewals only move forward:** A heartbeat calls `RenewLease`, which keeps the later of the stored lease and the new one. So a renewal that arrives late can never shorten a lease.
-- **Whose clock:** On PostgreSQL every lease time comes from the database's clock. A gateway only sends durations ("60 seconds from now"), so gateway clocks that disagree do no harm. The memory store keeps the monotonic stopwatch, same as the worker, so a wall-clock step does not expire a live lease. SQLite stores a wall-clock timestamp, and the worker stops when that wall time passes as well as when its stopwatch does. Two hosts must not share one SQLite file: their wall clocks can disagree.
-- **Graceful shutdown:** `attempts` is also the fencing token, so it only ever goes up. An attempt that a shutdown cuts short adds one to `interruptions` instead, and the attempt limit is checked against `attempts - interruptions`. Deploys therefore cannot use up a submission's attempts.
-- **Uploaded content (`internal/blob/`, `internal/gateway/content.go`):** The bytes of a `content` upload live in a blob store, separate from the database. The rules are:
-  - **Streamed, never buffered.** The multipart parser hashes each chunk and writes it to a staging file in the same pass (`internal/server/multipart.go`). Memory per upload is one small copy buffer, whatever the file size.
-  - **One blob per submission.** A finished upload is renamed to `<submission-id>.blob` just before the submission row is written, so a worker that claims the row always finds the bytes. One blob has one owner, so deleting it needs no reference counting. Identical uploads are not deduplicated.
-  - **Deleted when finished.** The worker deletes the blob right after it saves `completed`, `partial` or `failed` (`internal/gateway/outcome.go`). The blob is kept across retries and graceful shutdowns. A refused upload is deleted before the HTTP response is sent.
-  - **Swept as a safety net.** A sweeper (`internal/gateway/blob_sweep.go`) runs at startup and once per minute. It deletes blobs whose submission is finished, blobs older than 5 minutes that have no submission, and staging files not written for 15 minutes. It never deletes a blob when the database cannot be reached.
-  - **Provider access.** A provider adapter reads the bytes as a stream with `Orchestrator.OpenContent(submissionID)`.
-  - **Backend.** The only backend today is a local directory (`blob.FileStore`). Gateways that share one database must share that directory. `blob.Store` is an interface, so an object store can be added later without touching the gateway.
-- **Provider adapters (`adapter/`, `internal/gateway/adapter_exec.go`):** The adapter contract and the OSV and OSS Index adapters are in place. The gateway runs every adapter that supports the artifact at the same time and stores one `ProviderReport` per adapter on the submission.
-  - **Shared specification logic vs. adapter conformance boundary:** Canonical specification logic (PURL parsing and namespace rules in `api/purl.go` and `adapter/ecosystems.go`, qualifier and registry semantics in `adapter/purl.go`, and FIRST CVSS v3/v4 scoring in `adapter/severity.go` and `adapter/cvss_v4.go`) lives in shared reference packages. Provider-specific logic that conforms an upstream API to the specification is isolated in each adapter's conformance layer (`adapter/osv/conformance.go`, `adapter/osv/conformance_vscode.go`, and `adapter/ossindex/conformance.go`) behind `adaptPURL`; see `docs/CONFORMANCE.md`.
-- **Subsequent stages:** Aggregation across providers and policy evaluation build on this foundation in subsequent stages.
+A submission is accepted, scanned, and ends with a verdict: completed, partial, or failed. Workers claim submissions with a lease instead of running them in the background, so a crash or a deploy never loses one: when a lease runs out, another worker picks the submission up. Each submission has a limited number of tries, so none can be stuck forever, and a deploy does not use one up.
+
+```mermaid
+stateDiagram-v2
+  s0: Accepted, waiting for a worker
+  s1: Scanning
+  s2: Recording a failure
+  s3: Waiting before it can run again
+  s4: Handing back after a deploy
+  s5: Scheduling a retry
+  s6: Saving the result
+  s7: Completed
+  s8: Ready to run again
+  s9: Failed
+  s10: Partial
+  [*] --> s0
+  s0 --> s1: a worker claims it
+  s1 --> s2: the scan fails
+  s1 --> s3: the worker loses its lease
+  s1 --> s4: a deploy cuts the scan short
+  s1 --> s5: a provider asks to try again
+  s1 --> s6: the scan finishes
+  s2 --> s3: the failure save hits a database error
+  s2 --> s9: the failure is saved
+  s3 --> s8: the lease or retry delay runs out
+  s5 --> s3: the retry delay is set
+  s6 --> s7: every provider reported, saved
+  s6 --> s10: some providers reported, saved
+  s2 --> s8: the failure save hits a database error
+  s4 --> s8: the lease is handed back
+  s4 --> s3: the lease is handed back
+  s5 --> s8: the retry delay is set
+  s8 --> s1: a worker claims it
+  s8 --> s9: a worker finds no try left
+```
+
+---
+
+## 3. Uploaded Content
+
+Uploaded bytes are streamed to disk, never held in memory, and stored apart from the database. A submission owns its bytes: they are kept while it can still run and deleted once it finishes. A background sweeper removes anything that a crash or a failed request leaves behind.
+
+```mermaid
+stateDiagram-v2
+  s0: Upload streaming to a staging file
+  s1: Staging file left, fresh
+  s2: Nothing stored, request failed
+  s3: Bytes stored, row write in flight
+  s4: Staging file left, stale
+  s5: Accepted, waiting for a worker
+  s6: Bytes with no row, within the grace
+  s7: Row written, client about to get 500
+  s8: Row write failed, client gets 500 next
+  s9: Running, provider reads the bytes
+  s10: Bytes with no row, past the grace
+  s11: Waiting to run again
+  s12: Finished, bytes still on disk
+  s13: Finished, bytes deleted
+  [*] --> s0
+  s0 --> s1: the gateway crashes or the commit fails
+  s0 --> s2: the request is rejected or the client leaves
+  s1 --> s4: the staging file goes stale
+  s0 --> s3: the upload is committed as the blob
+  s3 --> s5: the row is written, the client gets 202
+  s3 --> s6: the gateway crashes
+  s3 --> s7: the row is written but the write reports an error
+  s3 --> s8: the row write fails
+  s4 --> s2: the sweeper removes the stale staging file
+  s5 --> s9: a worker claims the submission
+  s6 --> s10: the grace period passes
+  s7 --> s9: a worker claims the submission
+  s7 --> s5: the client gets 500
+  s8 --> s6: the client gets 500
+  s8 --> s10: the client gets 500
+  s8 --> s2: the client gets 500
+  s9 --> s11: retry, lost lease, crash, shutdown, or the final save fails
+  s9 --> s12: the final status is saved
+  s10 --> s2: the sweeper deletes the bytes
+  s11 --> s9: a worker claims the submission
+  s11 --> s12: a claim finds no tries left and fails it
+  s12 --> s13: the worker or the sweeper deletes the bytes
+```
+
+---
+
+## 4. Provider Adapters
+
+The gateway runs every adapter that supports the artifact at the same time and keeps one report per provider. When some providers fail, the submission ends as partial and keeps the good reports.
+
+Logic that comes from a specification, such as Package URL or CVSS, is written once in shared packages. What one provider needs in order to conform to it lives in that adapter's conformance layer. When a provider cannot be adapted safely, the adapter fails closed and says why. See [CONFORMANCE.md](CONFORMANCE.md).
+
+---
+
+## 5. Next Stages
+
+Aggregation across providers and policy evaluation build on this foundation.
