@@ -5,11 +5,19 @@
   "type": "object",
   "additionalProperties": false,
   "minProperties": 1,
-  "maxProperties": 1,
+  "maxProperties": 2,
+  "dependentRequired": {
+    "submittedPurl": ["purl"]
+  },
   "properties": {
     "purl": {
       "type": "string",
-      "pattern": "^pkg:[a-zA-Z0-9._-]+/.+"
+      "description": "The Package URL (ECMA-427). A create request may send any valid form, such as 'pkg://npm/x' or an uppercase scheme or type. A response holds the canonical form. There is no length limit.",
+      "pattern": "^[pP][kK][gG]:/*[a-zA-Z][a-zA-Z0-9.-]*/.+"
+    },
+    "submittedPurl": {
+      "type": "string",
+      "description": "The Package URL as the client wrote it. Set by the server, and only when it differs from the canonical purl. A create request must not send it."
     },
     "digest": {
       "type": "object",

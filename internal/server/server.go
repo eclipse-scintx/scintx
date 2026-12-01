@@ -7,7 +7,11 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -29,10 +33,23 @@ const (
 	StateStopped  LifecycleState = 3
 )
 
-// uploadReadTimeout bounds how long one whole request, body included, may
-// take to arrive. Five minutes lets a 64 MiB upload finish on a slow link
-// (about 1.7 Mbit/s) while still cutting off a client that stalls.
-const uploadReadTimeout = 5 * time.Minute
+// MaxConcurrentUploads caps how many multipart requests may run at the same
+// time, so a burst of uploads cannot fill the blob directory with staging
+// files.
+const MaxConcurrentUploads = 16
+
+// The timeouts below, together with GatewaySettings.UploadReadTimeout, stop
+// a slow client from holding a connection open forever.
+const (
+	// readHeaderTimeout bounds how long the request headers may take.
+	// Headers are small, so a slow sender here is stalling.
+	readHeaderTimeout = 10 * time.Second
+	// writeTimeoutMargin is the time left to write the response after an
+	// upload that used the whole UploadReadTimeout.
+	writeTimeoutMargin = 30 * time.Second
+	// idleTimeout closes a keep-alive connection that sends no new request.
+	idleTimeout = 2 * time.Minute
+)
 
 // Server wraps the HTTP mux, configuration, store, orchestrator, and server
 // lifecycle state machine.
@@ -42,6 +59,7 @@ type Server struct {
 	orchestrator *gateway.Orchestrator
 	httpServer   *http.Server
 	state        atomic.Int32
+	uploadSlots  chan struct{}
 }
 
 // New creates a configured HTTP gateway Server in StateReady.
@@ -50,18 +68,17 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 		cfg:          cfg,
 		store:        store,
 		orchestrator: orch,
+		uploadSlots:  make(chan struct{}, MaxConcurrentUploads),
 	}
 	s.state.Store(int32(StateReady))
+	readTimeout := cfg.Gateway.UploadReadTimeout()
 	s.httpServer = &http.Server{
 		Addr:              cfg.Gateway.ListenAddr,
 		Handler:           s.Routes(),
-		ReadHeaderTimeout: 10 * time.Second,
-		// The three timeouts below stop a slow client from holding a
-		// connection open forever. Before, only the header read was bounded,
-		// so a client could trickle an upload body with no time limit.
-		ReadTimeout:  uploadReadTimeout,
-		WriteTimeout: uploadReadTimeout + 30*time.Second,
-		IdleTimeout:  2 * time.Minute,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      readTimeout + writeTimeoutMargin,
+		IdleTimeout:       idleTimeout,
 	}
 	return s
 }
@@ -69,6 +86,15 @@ func New(cfg *config.Config, store gateway.Store, orch *gateway.Orchestrator) *S
 // State returns the current server lifecycle state.
 func (s *Server) State() LifecycleState {
 	return LifecycleState(s.state.Load())
+}
+
+func (s *Server) acquireUploadSlot() (func(), bool) {
+	select {
+	case s.uploadSlots <- struct{}{}:
+		return func() { <-s.uploadSlots }, true
+	default:
+		return nil, false
+	}
 }
 
 // Routes returns the HTTP handler with all gateway endpoints wired.
@@ -86,9 +112,29 @@ func (s *Server) Routes() http.Handler {
 	return auth.Middleware(s.cfg.Auth.BearerToken, mux)
 }
 
-// Start begins listening and serving HTTP requests.
+// Start begins listening and serving HTTP, or HTTPS when TLS is configured.
+// The key pair loads before the listener opens, so a bad certificate stops
+// startup without a "listening" line. The listening log uses the bound
+// address, so a port of 0 shows the port the kernel chose.
 func (s *Server) Start() error {
-	return s.httpServer.ListenAndServe()
+	g := s.cfg.Gateway
+	if g.TLSEnabled() {
+		cert, err := tls.LoadX509KeyPair(g.TLSCertFile, g.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("load TLS key pair: %w", err)
+		}
+		s.httpServer.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	}
+	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	if err != nil {
+		return err
+	}
+	if g.TLSEnabled() {
+		slog.Info("listening", "address", ln.Addr().String(), "scheme", "https")
+		return s.httpServer.ServeTLS(ln, "", "")
+	}
+	slog.Info("listening", "address", ln.Addr().String(), "scheme", "http")
+	return s.httpServer.Serve(ln)
 }
 
 // Shutdown transitions the server from StateReady to StateDraining, drains
@@ -118,4 +164,28 @@ func writeProblem(w http.ResponseWriter, status int, title, detail string) {
 		Status: status,
 		Detail: detail,
 	})
+}
+
+// problem is a problem response with a fixed, public detail text.
+type problem struct {
+	status int
+	title  string
+	detail string
+}
+
+// storageError is the 500 problem for a failed read or write of our own
+// storage.
+func storageError(detail string) problem {
+	return problem{http.StatusInternalServerError, "storage_error", detail}
+}
+
+// writeHiddenError logs the real error and sends the caller the fixed
+// problem p. A storage error can name hosts, users, databases, and file
+// paths, and one endpoint that reports them (/readyz) needs no login. So
+// the real error goes to the log only.
+//
+// logAttrs are extra key-value pairs for the log line.
+func writeHiddenError(w http.ResponseWriter, level slog.Level, logMsg string, err error, p problem, logAttrs ...any) {
+	slog.Log(context.Background(), level, logMsg, append(logAttrs, "error", err)...)
+	writeProblem(w, p.status, p.title, p.detail)
 }

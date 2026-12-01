@@ -22,11 +22,11 @@ import (
 //     new submission ID, just before the submission row is written.
 //  3. OpenContent: a provider adapter streams the bytes while it runs.
 //  4. deleteContent: the blob is deleted the moment the submission reaches
-//     "completed" or "failed" (see outcome.go).
+//     "completed", "partial" or "failed" (see outcome.go).
 //
 // A blob is kept across retries and across a graceful shutdown, because the
-// next attempt still needs it. Anything a crash leaves behind is removed by
-// the sweeper in blob_sweep.go.
+// next attempt still needs it. Anything a crash or a failed row write leaves
+// behind is removed by the sweeper in blob_sweep.go.
 
 // withBlobs returns an option that installs the blob store.
 func withBlobs(blobs blob.Store) orchestratorOption {
@@ -57,6 +57,18 @@ func (o *Orchestrator) OpenContent(submissionID string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("%w: no blob store is configured", blob.ErrNotFound)
 	}
 	return o.blobs.Open(submissionID)
+}
+
+// artifactWithOpenContent returns a copy of the submission's artifact. When
+// the submission has uploaded content, the copy has OpenContent set, so a
+// provider can stream the bytes via Artifact.OpenContent() (#70).
+func (o *Orchestrator) artifactWithOpenContent(sub api.Submission) api.ArtifactInput {
+	art := sub.Artifact
+	if art.ContentMeta != nil && o.blobs != nil {
+		id := sub.ID
+		art.OpenContent = func() (io.ReadCloser, error) { return o.OpenContent(id) }
+	}
+	return art
 }
 
 // deleteContent removes the stored bytes of a submission that no longer

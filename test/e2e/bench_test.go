@@ -8,132 +8,99 @@ import (
 	"bytes"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/eclipse-scintx/scintx/internal/config"
-	"github.com/eclipse-scintx/scintx/internal/gateway"
-	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
-func newKeepAliveClient(ts *httptest.Server) *http.Client {
-	c := ts.Client()
-	if tr, ok := c.Transport.(*http.Transport); ok {
-		tr = tr.Clone()
-		tr.MaxIdleConns = 128
-		tr.MaxIdleConnsPerHost = 128
-		c.Transport = tr
+// benchWorkers is the worker pool size of every benchmark gateway.
+const benchWorkers = 8
+
+// benchPayload is the submission that every benchmark request posts.
+var benchPayload = []byte(`{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+
+// startBenchGateway starts a gateway with benchWorkers workers on dsn.
+func startBenchGateway(b *testing.B, dsn string) *testGateway {
+	b.Helper()
+	cfg := config.Default()
+	cfg.Gateway.Workers = benchWorkers
+	return startGateway(b, cfg, dsn)
+}
+
+// sqliteBenchDSN returns the DSN of a fresh on-disk SQLite database.
+func sqliteBenchDSN(b *testing.B, fileName string) string {
+	b.Helper()
+	return "file:" + filepath.ToSlash(filepath.Join(b.TempDir(), fileName))
+}
+
+// postSubmission posts benchPayload and returns the response status.
+func postSubmission(client *http.Client, g *testGateway) (int, error) {
+	resp, err := client.Post(g.url(submissionsPath), "application/json", bytes.NewReader(benchPayload))
+	if err != nil {
+		return 0, err
 	}
-	return c
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }
 
 // BenchmarkHTTPSQLiteSequential measures end-to-end HTTP POST /v1/submissions
 // and worker completion throughput against on-disk SQLite from a single client.
 func BenchmarkHTTPSQLiteSequential(b *testing.B) {
-	cfg := config.Default()
-	cfg.Gateway.Workers = 8
-	dsn := "file:" + filepath.ToSlash(filepath.Join(b.TempDir(), "bench-seq.db"))
-
-	store, err := gateway.OpenStore(dsn)
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer store.Close()
-
-	orch := gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
-	defer orch.Shutdown()
-	srv := server.New(cfg, store, orch)
-	ts := httptest.NewServer(srv.Routes())
-	defer ts.Close()
-
-	client := newKeepAliveClient(ts)
-	payload := []byte(`{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+	g := startBenchGateway(b, sqliteBenchDSN(b, "bench-seq.db"))
+	client := newKeepAliveClient(g)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		resp, err := client.Post(ts.URL+"/v1/submissions", "application/json", bytes.NewReader(payload))
+		status, err := postSubmission(client, g)
 		if err != nil {
 			b.Fatal(err)
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusAccepted {
-			b.Fatalf("status=%d, want 202", resp.StatusCode)
+		if status != http.StatusAccepted {
+			b.Fatalf("status=%d, want 202", status)
 		}
 	}
-	orch.Wait()
+	g.orch.Wait()
 }
 
 // BenchmarkHTTPSQLiteParallel measures concurrent multi-client HTTP submission,
 // worker execution, and status verification against on-disk SQLite.
 func BenchmarkHTTPSQLiteParallel(b *testing.B) {
-	cfg := config.Default()
-	cfg.Gateway.Workers = 8
-	dsn := "file:" + filepath.ToSlash(filepath.Join(b.TempDir(), "bench-par.db"))
-
-	store, err := gateway.OpenStore(dsn)
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer store.Close()
-
-	orch := gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
-	defer orch.Shutdown()
-	srv := server.New(cfg, store, orch)
-	ts := httptest.NewServer(srv.Routes())
-	defer ts.Close()
-
-	client := newKeepAliveClient(ts)
-	payload := []byte(`{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+	g := startBenchGateway(b, sqliteBenchDSN(b, "bench-par.db"))
+	client := newKeepAliveClient(g)
 
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			resp, err := client.Post(ts.URL+"/v1/submissions", "application/json", bytes.NewReader(payload))
+			status, err := postSubmission(client, g)
 			if err != nil {
 				b.Error(err)
 				return
 			}
-			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusAccepted {
-				b.Errorf("status=%d, want 202", resp.StatusCode)
+			if status != http.StatusAccepted {
+				b.Errorf("status=%d, want 202", status)
 				return
 			}
 		}
 	})
-	orch.Wait()
+	g.orch.Wait()
 }
 
 // BenchmarkHTTPMemoryParallel measures raw HTTP + worker pool throughput using
 // the in-memory store over keep-alive HTTP connections.
 func BenchmarkHTTPMemoryParallel(b *testing.B) {
-	cfg := config.Default()
-	cfg.Gateway.Workers = 8
-	store := gateway.NewMemoryStore()
-	defer store.Close()
-
-	orch := gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
-	defer orch.Shutdown()
-	srv := server.New(cfg, store, orch)
-	ts := httptest.NewServer(srv.Routes())
-	defer ts.Close()
-
-	client := newKeepAliveClient(ts)
-	payload := []byte(`{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+	g := startBenchGateway(b, "memory")
+	client := newKeepAliveClient(g)
 
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			resp, err := client.Post(ts.URL+"/v1/submissions", "application/json", bytes.NewReader(payload))
-			if err != nil {
+			if _, err := postSubmission(client, g); err != nil {
 				b.Error(err)
 				return
 			}
-			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
 		}
 	})
-	orch.Wait()
+	g.orch.Wait()
 }

@@ -15,9 +15,10 @@ import (
 
 // This file holds the final storage writes of one execution attempt:
 // completed, failed, retry later, and released for shutdown. Every write
-// logs its error. They used to be dropped, which hid storage problems.
+// logs its error, so storage problems stay visible.
 
-// finalWriteTimeout bounds each of those final writes.
+// finalWriteTimeout bounds each final write except a completed result,
+// which is bounded by its lease (see saveWhileLeaseHeld).
 const finalWriteTimeout = 10 * time.Second
 
 // finalWriteContext returns a fresh context for a final write.
@@ -30,18 +31,21 @@ func finalWriteContext() (context.Context, context.CancelFunc) {
 }
 
 // completeSubmission records a successful attempt as "completed".
-func (o *Orchestrator) completeSubmission(sub api.Submission) {
+//
+// status is api.SubmissionCompleted, or api.SubmissionPartial when at least
+// one adapter failed while another produced a report. Both are saved the same
+// way, so they share this function. leaseDeadline is the local deadline of
+// this attempt's lease (see startLeaseHeartbeat).
+func (o *Orchestrator) completeSubmission(sub api.Submission, status api.SubmissionStatus, leaseDeadline time.Time) {
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	// Transition a copy so sub stays "running" if the transition is refused.
 	completedSub := sub
-	if err := completedSub.TransitionTo(api.SubmissionCompleted, "", time.Now().UTC()); err != nil {
-		log.Error("cannot mark submission completed", "error", err)
+	if err := completedSub.TransitionTo(status, "", time.Now().UTC()); err != nil {
+		log.Error("cannot mark submission "+string(status), "error", err)
 		o.failSubmission(&sub, "internal execution error")
 		return
 	}
-	ctx, cancel := finalWriteContext()
-	defer cancel()
-	err := o.store.PutSubmission(ctx, completedSub)
+	err := o.saveWhileLeaseHeld(completedSub, leaseDeadline)
 	switch {
 	case err == nil:
 		// The submission is finished and saved. Nobody needs its uploaded
@@ -51,10 +55,43 @@ func (o *Orchestrator) completeSubmission(sub api.Submission) {
 		log.Warn("completed result discarded: a newer attempt owns this submission")
 	default:
 		// Do NOT mark the submission failed here. The work succeeded and only
-		// the save failed. The old code turned one brief database error into
-		// a permanent "failed". Now the row stays "running", its lease runs
-		// out, and a worker runs it again.
-		log.Error("saving the completed result failed; the submission will run again after its lease expires", "error", err)
+		// the save failed. The row stays "running", and the next claim runs
+		// it again, or fails it when no try is left.
+		log.Error("saving the completed result failed until the lease ran out", "error", err)
+	}
+}
+
+// saveWhileLeaseHeld saves a finished result until the save sticks, a newer
+// attempt fences it, or this attempt's lease runs out.
+//
+// Once the lease runs out, the next claim may find the try budget spent and
+// mark the submission "failed". So a brief database error on the last try
+// would throw away a finished scan if the save were not retried. While the
+// lease holds, no other worker can claim the row, so retrying is safe.
+//
+// The retries use the heartbeat's cadence: a lease always has room for more
+// than one of them.
+func (o *Orchestrator) saveWhileLeaseHeld(sub api.Submission, leaseDeadline time.Time) error {
+	ctx, cancel := context.WithDeadline(context.Background(), leaseDeadline)
+	defer cancel()
+	followWall := o.storeFollowsWallClock()
+	retry := time.NewTicker(o.heartbeatInterval())
+	defer retry.Stop()
+	for {
+		err := o.store.PutSubmission(ctx, sub)
+		if err == nil || errors.Is(err, ErrStaleAttempt) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case now := <-retry.C:
+			if leaseDeadlineReached(now, leaseDeadline, followWall) {
+				return err
+			}
+			slog.Warn("saving the completed result failed; retrying while the lease holds",
+				"id", sub.ID, "attempt", sub.Attempts, "error", err)
+		}
 	}
 }
 
@@ -78,7 +115,6 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
 		// this submission (or the newer attempt that owns it) still runs.
 		return
 	}
-	// The failed state is saved and final. Delete the uploaded bytes now.
 	o.deleteContent(*sub)
 }
 
@@ -91,20 +127,24 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
 // (see pollLoop in worker.go), so the retry starts up to one second after
 // the delay has run out.
 //
-// The old code cleared the lease instead. The retry then ran at once, and a
-// provider answering "429" used up every attempt within a millisecond.
+// Clearing the lease instead would run the retry at once, and a provider
+// answering "429" would use up every attempt within a millisecond.
 //
-// This used to call RenewLease. RenewLease now only moves a lease forward
-// (see the Store interface), and a retry delay is often shorter than the
-// lease that is left. So the delay has its own store method.
+// RenewLease cannot set the delay. It only moves a lease forward (see the
+// Store interface), and a retry delay is often shorter than the lease that
+// is left. So the delay has its own store method.
 func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
-	delay := o.retryDelay(sub)
+	delay := o.retryDelay(sub, cause)
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	log.Warn("attempt failed with a retryable error; retrying after backoff", "retryIn", delay.String(), "error", cause)
 	ctx, cancel := finalWriteContext()
 	defer cancel()
+	// Uncommitted reports from a failed attempt are not written to the
+	// "running" row during retry backoff: if a subsequent attempt's lease
+	// expires at maxAttempts, ClaimNextSubmission marks that row "failed",
+	// and a "failed" submission must never retain a "completed" provider
+	// report from an earlier partial attempt.
 	if err := o.store.DelayRetry(ctx, sub.ID, sub.Attempts, time.Now(), delay); err != nil {
-		// Nothing more to do. The current lease still runs out by itself.
 		log.Error("scheduling the retry failed; it will run when the current lease expires", "error", err)
 	}
 }
@@ -113,18 +153,21 @@ func (o *Orchestrator) scheduleRetry(sub api.Submission, cause error) {
 // attempt short. It does two things:
 //
 //  1. It adds one to Interruptions, so this attempt does not count toward
-//     the attempt cap. Before, each deploy during a long scan used up one
-//     attempt, and the third deploy failed the scan for good.
+//     the attempt cap. Otherwise each deploy during a long scan would use
+//     up one attempt, and the third deploy would fail the scan for good.
 //  2. It clears the lease, so the next gateway instance can claim the
 //     submission with no wait.
 //
-// These are two writes. If the first fails, the attempt simply counts as
-// before. If the second fails, the lease runs out by itself.
+// These are two writes. If the first fails, the attempt counts toward the
+// cap. If the second fails, the lease runs out by itself.
 func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	sub.Interruptions++
+	// Clear any reports produced before shutdown canceled the attempt so a
+	// "running" submission never exposes aborted attempt reports.
+	sub.Reports = nil
 	if err := o.store.PutSubmission(ctx, sub); err != nil {
 		if errors.Is(err, ErrStaleAttempt) {
 			return // A newer attempt owns the submission. Leave it alone.

@@ -1,0 +1,296 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/adapter/ossindex"
+	"github.com/eclipse-scintx/scintx/adapter/osv"
+	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/config"
+)
+
+// TestOrchestratorWithOSVAdapter verifies that NewOrchestratorWithAdapters
+// executes the OSV adapter on PURL submissions, retries transient 429
+// responses, and fails closed on unsupported digest-only artifacts (#94, #97).
+func TestOrchestratorWithOSVAdapter(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","summary":"Command Injection in lodash","database_specific":{"severity":"HIGH"}}]}`))
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+	orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+		o.adapters = []adapter.ProviderAdapter{osvAdapter}
+		o.retryBackoff = 0
+		o.pollInterval = 10 * time.Millisecond
+	})
+	defer orch.Shutdown()
+
+	t.Run("a 429 is retried and the finding is stored", func(t *testing.T) {
+		sub, err := orch.Submit(context.Background(), api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+		if err != nil {
+			t.Fatalf("Submit failed: %v", err)
+		}
+		got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+		if got.Attempts != 2 || len(got.Reports) != 1 {
+			t.Fatalf("expected 2 attempts and 1 OSV report after 429 retry, got attempts=%d reports=%d", got.Attempts, len(got.Reports))
+		}
+		var rep adapter.ProviderReport
+		if err := json.Unmarshal(got.Reports[osvReport], &rep); err != nil || rep.Provider != osv.AdapterSlug {
+			t.Fatalf("unexpected OSV report: %+v err=%v", rep, err)
+		}
+		// Check the finding itself, not only how many there are.
+		if ids := vulnFindingIDs(t, got.Reports[osvReport]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
+			t.Fatalf("unexpected normalized findings on submission: %v", ids)
+		}
+	})
+
+	t.Run("a digest-only artifact fails closed on attempt 1 with provenance", func(t *testing.T) {
+		digestSub := mustSubmit(t, orch, api.ArtifactInput{
+			Digest: &api.Digest{Algorithm: "sha256", Value: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+		})
+		if fd := waitForStatus(t, store, digestSub.ID, api.SubmissionFailed); fd.Attempts != 1 || fd.Error == "" || len(fd.Reports) != 1 {
+			t.Fatalf("expected 1 attempt and 1 provenance report on unsupported digest, got %+v", fd)
+		}
+	})
+}
+
+// TestOrchestratorWithOSVAndOSSIndexAdapters verifies multi-adapter successful
+// responses, empty results, single-provider ecosystem routing, and unsupported
+// PURL ecosystems across both OSV and OSS Index (#43, #96, #97).
+func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
+	// cleanMode makes both stub providers answer "no findings".
+	var cleanMode atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/query":
+			if cleanMode.Load() {
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","summary":"Command Injection","database_specific":{"severity":"HIGH"}}]}`))
+		case "/api/v3/component-report":
+			if cleanMode.Load() {
+				_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.21","vulnerabilities":[]}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[{"id":"sonatype-2021-0001","title":"Command Injection","cvssScore":7.4,"cve":"CVE-2021-23337"}]}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+	ossAdapter := ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "guide-pat"}, srv.Client())
+	orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+		o.adapters = []adapter.ProviderAdapter{osvAdapter, ossAdapter}
+	})
+	defer orch.Shutdown()
+
+	t.Run("a vulnerable package gets a report from both providers", func(t *testing.T) {
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+		if got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted); len(got.Reports) != 2 {
+			t.Fatalf("expected 2 provider reports (osv + ossindex), got %d", len(got.Reports))
+		}
+	})
+
+	t.Run("a clean package gets two reports with no findings (#97)", func(t *testing.T) {
+		cleanMode.Store(true)
+		defer cleanMode.Store(false)
+		cleanSub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		cleanGot := waitForStatus(t, store, cleanSub.ID, api.SubmissionCompleted)
+		if len(cleanGot.Reports) != 2 {
+			t.Fatalf("expected 2 clean provider reports, got %d", len(cleanGot.Reports))
+		}
+		for _, raw := range cleanGot.Reports {
+			if ids := vulnFindingIDs(t, raw); len(ids) != 0 {
+				t.Fatalf("expected no findings on clean package, got %v in %s", ids, raw)
+			}
+		}
+	})
+
+	t.Run("an ecosystem only OSV supports skips OSS Index (#96, #97)", func(t *testing.T) {
+		vsxSub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:vscode-extension/acme/theme-pro@1.0.2?repository_url=https://open-vsx.org"})
+		if got := waitForStatus(t, store, vsxSub.ID, api.SubmissionCompleted); len(got.Reports) != 1 {
+			t.Fatalf("expected 1 report (osv only) for vscode-extension, got %d", len(got.Reports))
+		}
+	})
+
+	t.Run("an unsupported PURL ecosystem fails closed and names the ecosystem (#97)", func(t *testing.T) {
+		genSub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:generic/foo@1.0.0"})
+		fg := waitForStatus(t, store, genSub.ID, api.SubmissionFailed)
+		if fg.Attempts != 1 || len(fg.Reports) != 2 || !strings.Contains(string(fg.Reports[osvReport]), `PURL ecosystem \"generic\"`) {
+			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %s", fg.Reports)
+		}
+	})
+
+	t.Run("a malformed PURL does not match ecosystem-scoped adapters", func(t *testing.T) {
+		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL); len(matched) != 0 {
+			t.Fatalf("expected no adapters to match a malformed PURL, got %d", len(matched))
+		}
+	})
+}
+
+type sizeCappedContentAdapter struct {
+	maxBytes int64
+}
+
+func (a sizeCappedContentAdapter) Descriptor() adapter.AdapterDescriptor {
+	return adapter.AdapterDescriptor{
+		Slug:                   "capped-scanner",
+		AdapterVersion:         "0.1.0",
+		SupportedSchemaVersion: api.SchemaVersionV1,
+		SupportedInputs: adapter.SupportedInputs{
+			Types:           []adapter.ArtifactInputType{adapter.InputTypeContent},
+			MaxContentBytes: a.maxBytes,
+		},
+		Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+			adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+		},
+	}
+}
+
+func (sizeCappedContentAdapter) CheckAvailability(context.Context) adapter.AvailabilityStatus {
+	return adapter.AvailabilityStatus{Available: true}
+}
+
+func (sizeCappedContentAdapter) Evaluate(_ context.Context, req adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
+	return &adapter.EvaluationResult{
+		Report: adapter.ProviderReport{
+			SchemaVersion: api.SchemaVersionV1,
+			Provider:      "capped-scanner",
+			ProviderRunID: req.ProviderRunID,
+			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
+				adapter.CapabilityVulnerabilities: adapter.NewCompletedCapabilityReport(adapter.CheckKnownVulnerabilities, nil),
+			},
+		},
+	}, nil
+}
+
+func TestContentAdapterMaxContentBytesMatching(t *testing.T) {
+	blobs, store := newTestBlobs(t), NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(config.Default(), store, blobs, sizeCappedContentAdapter{maxBytes: 8})
+	defer orch.Shutdown()
+
+	small := submitContent(t, orch, []byte("12345678"))
+	if got := waitForStatus(t, store, small.ID, api.SubmissionCompleted); len(got.Reports) != 1 {
+		t.Fatalf("expected 8-byte upload to match and complete, got %+v", got)
+	}
+
+	large := submitContent(t, orch, []byte("123456789"))
+	failed := waitForStatus(t, store, large.ID, api.SubmissionFailed)
+	if len(failed.Reports) != 1 || !strings.Contains(string(failed.Reports[0]), "content artifacts of 9 bytes") {
+		t.Fatalf("expected 9-byte upload to fail closed naming size, got %s", failed.Reports)
+	}
+}
+
+func TestOrchestratorRespectsRetryAfterAndDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		headerFunc func() string
+	}{
+		{"seconds", func() string { return "1" }},
+		{"http-date", func() string { return time.Now().UTC().Add(time.Second).Format(http.TimeFormat) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []time.Time
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				calls = append(calls, time.Now())
+				n := len(calls)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				if n == 1 {
+					w.Header().Set("Retry-After", tc.headerFunc())
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+
+			store := NewMemoryStore()
+			osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+			orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+				o.adapters = []adapter.ProviderAdapter{osvAdapter}
+				o.retryBackoff = 10 * time.Millisecond
+				o.pollInterval = 5 * time.Millisecond
+			})
+			defer orch.Shutdown()
+
+			sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+			got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(calls) != 2 || got.Attempts != 2 {
+				t.Fatalf("expected 2 calls and 2 attempts, got calls=%d attempts=%d", len(calls), got.Attempts)
+			}
+			if gap := calls[1].Sub(calls[0]); gap < time.Second {
+				t.Fatalf("expected at least 1s between calls for %s, got %s", tc.name, gap)
+			}
+		})
+	}
+
+	t.Run("wait exceeding remaining deadline finishes provider as rate_limited", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+		}))
+		defer srv.Close()
+
+		store := NewMemoryStore()
+		osvAdapter := osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client())
+		orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+			o.adapters = []adapter.ProviderAdapter{osvAdapter}
+			o.maxExecutionDuration = 2 * time.Second
+			o.retryBackoff = 10 * time.Millisecond
+			o.pollInterval = 5 * time.Millisecond
+		})
+		defer orch.Shutdown()
+
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+		if got.Attempts != 1 || calls.Load() != 1 || len(got.Reports) != 1 {
+			t.Fatalf("expected 1 attempt, 1 call, and 1 report when Retry-After exceeds deadline, got attempts=%d calls=%d reports=%d",
+				got.Attempts, calls.Load(), len(got.Reports))
+		}
+		var rep adapter.ProviderReport
+		if err := json.Unmarshal(got.Reports[0], &rep); err != nil {
+			t.Fatalf("unmarshal report: %v", err)
+		}
+		chk := rep.Capabilities[adapter.CapabilityVulnerabilities].Checks[adapter.CheckKnownVulnerabilities]
+		if chk.Status != adapter.CheckStatusErrored || chk.Error == nil ||
+			chk.Error.Code != adapter.ErrRateLimited || chk.Error.Retryable {
+			t.Fatalf("expected non-retryable rate_limited check report, got %+v (error=%+v)", chk, chk.Error)
+		}
+	})
+}

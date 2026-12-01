@@ -28,6 +28,16 @@ const DefaultMaxContentBytes int64 = 64 * 1024 * 1024
 // (exclusive artifact types).
 type ArtifactInput struct {
 	PURL string `json:"purl,omitempty"`
+	// SubmittedPURL is the purl exactly as the client wrote it. Only the
+	// server sets it, and only when the canonical form in PURL is a
+	// different string. A client that sends it is rejected.
+	//
+	// It exists because canonical form can lose letter case: types such as
+	// vscode-extension are not case sensitive, so PURL is lowercase. Some
+	// providers still compare names case sensitively. Their conformance
+	// layer needs the spelling the client used (OSV-2 in
+	// docs/CONFORMANCE.md). Everything else must use PURL.
+	SubmittedPURL string `json:"submittedPurl,omitempty"`
 	// Digest holds a structured hash algorithm and hex value (#68, #70).
 	// Using a struct instead of a single "<algorithm>:<hex>" string lets
 	// policies and provider adapters inspect both fields without string parsing.
@@ -36,15 +46,14 @@ type ArtifactInput struct {
 	// Upload holds what the server measured while streaming an uploaded file
 	// (see HashContent). It is tagged json:"-" so a client can never set it.
 	//
-	// It replaces the old Content []byte, Filename, and MediaType fields. Those
-	// forced the whole upload into memory just to hash it. Only the hash and
-	// size were ever kept, so the bytes are no longer buffered at all.
+	// It holds no file bytes. Only the hash and size are kept, so the upload
+	// is never buffered in memory.
 	Upload *ContentMetadata `json:"-"`
 
 	// ContentMeta is the validated, public form of Upload. Only the server
 	// fills it in. It keeps its JSON tag because stored submissions are read
 	// back through it, but it is rejected when a client sends it.
-	// Updated from json:"content" to json:"contentMeta" to match #70.
+	// The JSON name "contentMeta" follows #70.
 	ContentMeta *ContentMetadata `json:"contentMeta,omitempty"`
 
 	// OpenContent opens a read stream to the uploaded artifact bytes when
@@ -89,10 +98,14 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 		maxBytes = DefaultMaxContentBytes
 	}
 	// A client must not hand us "contentMeta" metadata in JSON. The server
-	// computes it from real bytes. Before this check the object was silently
-	// dropped, so a request could look like it carried content when it did not.
+	// computes it from real bytes. Dropping the object silently would let a
+	// request look like it carried content when it did not.
 	if in.ContentMeta != nil {
 		return ArtifactInput{}, fmt.Errorf("%w: content metadata is computed by the server; upload the file with multipart/form-data", ErrValidation)
+	}
+	// The same goes for "submittedPurl". The server derives it from "purl".
+	if in.SubmittedPURL != "" {
+		return ArtifactInput{}, fmt.Errorf("%w: submittedPurl is set by the server; send only purl", ErrValidation)
 	}
 	out := ArtifactInput{
 		PURL: strings.TrimSpace(in.PURL),
@@ -103,7 +116,6 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 		providedCount++
 	}
 	if in.Digest != nil {
-		// Normalize both algorithm and hex value to lowercase and trim whitespace.
 		out.Digest = &Digest{
 			Algorithm: strings.ToLower(strings.TrimSpace(in.Digest.Algorithm)),
 			Value:     strings.ToLower(strings.TrimSpace(in.Digest.Value)),
@@ -121,6 +133,11 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 		canonical, err := CanonicalPurl(out.PURL)
 		if err != nil {
 			return ArtifactInput{}, fmt.Errorf("%w: invalid purl: %w", ErrValidation, err)
+		}
+		// Keep the client's spelling next to the canonical form, but only
+		// when the two differ. See the SubmittedPURL field comment.
+		if canonical != out.PURL {
+			out.SubmittedPURL = out.PURL
 		}
 		out.PURL = canonical
 	}
@@ -147,23 +164,28 @@ func ValidateAndNormalizeArtifact(in ArtifactInput, maxBytes int64) (ArtifactInp
 	return out, nil
 }
 
+// digestSHA256 is the algorithm of the digest the server computes for an
+// uploaded file.
+const digestSHA256 = "sha256"
+
+// digestHexLen maps each supported digest algorithm to the length of its
+// value in hexadecimal characters.
+var digestHexLen = map[string]int{
+	digestSHA256: 64,
+	"sha384":     96,
+	"sha512":     128,
+}
+
 // ValidateDigest verifies that a Digest struct uses a supported algorithm
-// (sha256, sha384, sha512) and valid hexadecimal characters of the right length.
+// (a key of digestHexLen) and valid hexadecimal characters of the right length.
 func ValidateDigest(d Digest) error {
 	alg := strings.ToLower(strings.TrimSpace(d.Algorithm))
 	val := strings.ToLower(strings.TrimSpace(d.Value))
 	if alg == "" || val == "" {
 		return fmt.Errorf("%w: invalid digest: both algorithm and value are required", ErrValidation)
 	}
-	var expectedLen int
-	switch alg {
-	case "sha256":
-		expectedLen = 64
-	case "sha384":
-		expectedLen = 96
-	case "sha512":
-		expectedLen = 128
-	default:
+	expectedLen, supported := digestHexLen[alg]
+	if !supported {
 		return fmt.Errorf("%w: unsupported digest algorithm %q", ErrValidation, alg)
 	}
 	if len(val) != expectedLen {

@@ -17,61 +17,37 @@ func TestBearerAuthMiddleware(t *testing.T) {
 	})
 	handler := auth.Middleware("secret-gateway-token", inner)
 
-	// Health probes bypass bearer auth.
-	reqHealth := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	recHealth := httptest.NewRecorder()
-	handler.ServeHTTP(recHealth, reqHealth)
-	if recHealth.Code != http.StatusOK {
-		t.Fatalf("got %d on /healthz, want 200", recHealth.Code)
+	const submissionPath = "/v1/submissions/123"
+	tests := []struct {
+		name          string
+		path          string
+		authorization string // No header is sent when this is empty.
+		want          int
+	}{
+		{"health probe needs no token", "/healthz", "", http.StatusOK},
+		{"missing token", submissionPath, "", http.StatusUnauthorized},
+		{"wrong token, shorter", submissionPath, "Bearer short", http.StatusUnauthorized},
+		{"wrong token, same length", submissionPath, "Bearer secret-gateway-tokeX", http.StatusUnauthorized},
+		// The scheme name is case-insensitive (RFC 7235, section 2.1).
+		{"lower-case scheme", submissionPath, "bearer secret-gateway-token", http.StatusOK},
+		{"upper-case scheme", submissionPath, "BEARER secret-gateway-token", http.StatusOK},
+		{"mixed-case scheme", submissionPath, "BeArEr secret-gateway-token", http.StatusOK},
+		{"other scheme", submissionPath, "Basic secret-gateway-token", http.StatusUnauthorized},
+		{"scheme without token", submissionPath, "Bearer", http.StatusUnauthorized},
+		{"scheme that only starts with Bearer", submissionPath, "Bearertoken secret-gateway-token", http.StatusUnauthorized},
+		{"valid token", submissionPath, "Bearer secret-gateway-token", http.StatusOK},
 	}
-
-	// Missing token on /v1/submissions returns 401.
-	reqUnauth := httptest.NewRequest(http.MethodGet, "/v1/submissions/123", nil)
-	recUnauth := httptest.NewRecorder()
-	handler.ServeHTTP(recUnauth, reqUnauth)
-	if recUnauth.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d without token, want 401", recUnauth.Code)
-	}
-
-	// Wrong token (both shorter and same length) returns 401.
-	for _, bad := range []string{"short", "secret-gateway-tokeX"} {
-		reqBad := httptest.NewRequest(http.MethodGet, "/v1/submissions/123", nil)
-		reqBad.Header.Set("Authorization", "Bearer "+bad)
-		recBad := httptest.NewRecorder()
-		handler.ServeHTTP(recBad, reqBad)
-		if recBad.Code != http.StatusUnauthorized {
-			t.Fatalf("got %d with invalid token %q, want 401", recBad.Code, bad)
-		}
-	}
-
-	// The scheme name is case-insensitive, so other letter cases also work.
-	for _, scheme := range []string{"bearer", "BEARER", "BeArEr"} {
-		reqCase := httptest.NewRequest(http.MethodGet, "/v1/submissions/123", nil)
-		reqCase.Header.Set("Authorization", scheme+" secret-gateway-token")
-		recCase := httptest.NewRecorder()
-		handler.ServeHTTP(recCase, reqCase)
-		if recCase.Code != http.StatusOK {
-			t.Fatalf("got %d with scheme %q, want 200", recCase.Code, scheme)
-		}
-	}
-
-	// A different scheme, or a scheme with no token, is still refused.
-	for _, hdr := range []string{"Basic secret-gateway-token", "Bearer", "Bearertoken secret-gateway-token"} {
-		reqScheme := httptest.NewRequest(http.MethodGet, "/v1/submissions/123", nil)
-		reqScheme.Header.Set("Authorization", hdr)
-		recScheme := httptest.NewRecorder()
-		handler.ServeHTTP(recScheme, reqScheme)
-		if recScheme.Code != http.StatusUnauthorized {
-			t.Fatalf("got %d with header %q, want 401", recScheme.Code, hdr)
-		}
-	}
-
-	// Valid token succeeds.
-	reqAuth := httptest.NewRequest(http.MethodGet, "/v1/submissions/123", nil)
-	reqAuth.Header.Set("Authorization", "Bearer secret-gateway-token")
-	recAuth := httptest.NewRecorder()
-	handler.ServeHTTP(recAuth, reqAuth)
-	if recAuth.Code != http.StatusOK {
-		t.Fatalf("got %d with valid token, want 200", recAuth.Code)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			if tt.authorization != "" {
+				req.Header.Set("Authorization", tt.authorization)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("GET %s with Authorization %q returned %d, want %d", tt.path, tt.authorization, rec.Code, tt.want)
+			}
+		})
 	}
 }

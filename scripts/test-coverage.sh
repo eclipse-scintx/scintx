@@ -6,7 +6,6 @@
 # Run tests with coverage summary (race when CGO is available).
 # Usage: ./scripts/test-coverage.sh
 # Writes coverage profile to coverage.out and prints per-package + total.
-# Set COVER_PROFILE=0 to skip the profile file.
 
 set -euo pipefail
 # shellcheck source=lib.sh

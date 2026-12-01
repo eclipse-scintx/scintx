@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
@@ -32,34 +33,32 @@ type Orchestrator struct {
 	retryBackoff time.Duration
 	// execHook runs one claimed submission. It must return nil only when the
 	// work really finished, and an error in every other case (including when
-	// its context is canceled). A nil hook means no provider adapters are
-	// wired in yet. Then every submission fails closed (see ErrNoExecutor).
-	// Before, it completed without being scanned.
+	// its context is canceled). A nil hook and empty adapters slice means no
+	// provider adapters are wired in yet, so every submission fails closed.
 	execHook func(ctx context.Context, sub api.Submission) error
+	adapters []adapter.ProviderAdapter
 	// blobs holds the bytes of uploaded content until its submission is
 	// finished (see content.go). Nil means content uploads are disabled.
-	blobs blob.Store
-	// These three settings drive the blob sweeper (see blob_sweep.go).
+	blobs          blob.Store
 	sweepInterval  time.Duration
 	orphanGrace    time.Duration
 	staleUploadAge time.Duration
 
-	workerCtx    context.Context
-	cancelWorker context.CancelFunc
-	wakeCh       chan struct{}
-	idleNotify   chan struct{}
-	stopCh       chan struct{}
-	stopOnce     sync.Once
-	wg           sync.WaitGroup
-	inFlight     atomic.Int32
-	// lastClaimErrLog is when a claim error was last logged (Unix nanoseconds).
-	// It limits the log to one line every few seconds during a storage outage.
+	workerCtx       context.Context
+	cancelWorker    context.CancelFunc
+	wakeCh          chan struct{}
+	idleNotify      chan struct{}
+	stopCh          chan struct{}
+	stopOnce        sync.Once
+	wg              sync.WaitGroup
+	inFlight        atomic.Int32
 	lastClaimErrLog atomic.Int64
+	settledMu       sync.Mutex
+	settledRuns     map[string]map[string]adapterRun
 }
 
-// HasExecutor reports whether an execution hook is installed. The serve
-// command uses it to warn that every submission fails closed without one.
-func (o *Orchestrator) HasExecutor() bool { return o.execHook != nil }
+// HasExecutor reports whether an execution hook or provider adapter is installed.
+func (o *Orchestrator) HasExecutor() bool { return o.execHook != nil || len(o.adapters) > 0 }
 
 // orchestratorOption adjusts an Orchestrator before its workers start.
 // Tests use it to shorten leases or install an execution hook.
@@ -72,8 +71,7 @@ func NewOrchestrator(cfg *config.Config, store Store) *Orchestrator {
 }
 
 // NewOrchestratorWithBlobs is NewOrchestrator plus a blob store, which turns
-// on content uploads. It is a second constructor so the many callers that
-// never upload content did not have to change. The serve command uses it.
+// on content uploads. The serve command uses it.
 func NewOrchestratorWithBlobs(cfg *config.Config, store Store, blobs blob.Store) *Orchestrator {
 	return newOrchestrator(cfg, store, withBlobs(blobs))
 }
@@ -95,8 +93,7 @@ func NewOrchestratorWithExecutor(cfg *config.Config, store Store, blobs blob.Sto
 
 // newOrchestrator builds the orchestrator, applies opts, and only then starts
 // the workers. Settings must never change after the workers start: the
-// workers read them without a lock, so a later write is a data race. (Tests
-// used to set fields after construction, which the race detector caught.)
+// workers read them without a lock, so a later write is a data race.
 func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption) *Orchestrator {
 	if cfg == nil {
 		cfg = config.Default()
@@ -106,25 +103,25 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		workers = config.DefaultWorkers()
 	}
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	uploadTimeout := cfg.Gateway.UploadReadTimeout()
 	o := &Orchestrator{
 		cfg:                  cfg,
 		store:                store,
 		workers:              workers,
 		leaseDuration:        DefaultLeaseDuration,
 		maxAttempts:          DefaultMaxAttempts,
-		maxExecutionDuration: DefaultMaxExecutionDuration,
+		maxExecutionDuration: max(DefaultMaxExecutionDuration, uploadTimeout),
 		pollInterval:         defaultPollInterval,
 		retryBackoff:         DefaultRetryBackoff,
 		sweepInterval:        defaultSweepInterval,
 		orphanGrace:          defaultOrphanGrace,
-		staleUploadAge:       defaultStaleUploadAge,
+		staleUploadAge:       staleUploadMultiplier * uploadTimeout,
 		workerCtx:            workerCtx,
 		cancelWorker:         cancelWorker,
 		wakeCh:               make(chan struct{}, workers),
 		idleNotify:           make(chan struct{}, 1),
 		stopCh:               make(chan struct{}),
 	}
-	// Apply options BEFORE starting any goroutine that reads these fields.
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -144,8 +141,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 	return o
 }
 
-// Submit and SubmitWithContent now live in submit.go. They moved there when
-// blob storage was added, to keep this file small.
+// Submit and SubmitWithContent are in submit.go.
 
 // DrainUntilIdle claims and executes all claimable submissions and waits for
 // all concurrent in-flight worker executions to finish.

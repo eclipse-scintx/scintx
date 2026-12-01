@@ -14,8 +14,9 @@
       "pattern": "^submission-[0-9a-f]{32}$"
     },
     "status": {
+      "description": "completed: every provider that ran produced a report. partial: at least one provider produced a report and at least one failed; the failed provider's report is marked errored. failed: no provider produced a report.",
       "type": "string",
-      "enum": ["accepted", "running", "completed", "failed"]
+      "enum": ["accepted", "running", "completed", "partial", "failed"]
     },
     "attempts": {
       "type": "integer",
@@ -36,6 +37,13 @@
     },
     "artifact": {
       "$ref": "artifact.schema.json"
+    },
+    "reports": {
+      "description": "Normalized provider adapter evaluation reports produced for this submission.",
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
     },
     "error": {
       "type": "string"

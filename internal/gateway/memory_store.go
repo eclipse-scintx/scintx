@@ -52,6 +52,8 @@ func (s *MemoryStore) PutSubmission(_ context.Context, sub api.Submission) error
 		if prev.sub.Attempts != sub.Attempts {
 			return fmt.Errorf("%w: submission %s is at attempt %d, got %d", ErrStaleAttempt, sub.ID, prev.sub.Attempts, sub.Attempts)
 		}
+	} else if sub.Status == api.SubmissionAccepted && sub.Attempts != 0 {
+		return fmt.Errorf("invalid submission state transition for %s: a claimed submission cannot return to %q", sub.ID, sub.Status)
 	}
 	if !api.CanTransition(from, sub.Status) {
 		return fmt.Errorf("invalid submission state transition for %s: %q -> %q", sub.ID, from, sub.Status)
@@ -79,11 +81,9 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// nowUTC stamps completedAt. Lease math uses now itself. now.UTC() strips
-	// the monotonic clock, and the heartbeat's deadline keeps that clock. A
-	// wall-clock step would then expire this lease while the worker still
-	// had time left, and a second worker would claim the same submission.
-	nowUTC := now.UTC()
+	// recordedAt goes into the submission's own timestamps. Lease math uses
+	// now itself (see Store).
+	recordedAt := now.UTC()
 	for {
 		var (
 			bestID    string
@@ -114,7 +114,7 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 		// short, so deploys cannot use up a submission's attempt budget.
 		if sub.AttemptsExhausted(maxAttempts) {
 			reason := fmt.Sprintf("submission exceeded maximum execution attempts (%d)", maxAttempts)
-			if err := sub.TransitionTo(api.SubmissionFailed, reason, nowUTC); err != nil {
+			if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 				return api.Submission{}, false, err
 			}
 			s.submissions[bestID] = memoryEntry{sub: sub}
@@ -122,7 +122,7 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 			continue
 		}
 
-		if err := sub.TransitionTo(api.SubmissionRunning, "", nowUTC); err != nil {
+		if err := sub.TransitionTo(api.SubmissionRunning, "", recordedAt); err != nil {
 			return api.Submission{}, false, err
 		}
 		sub.Attempts++

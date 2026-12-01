@@ -23,8 +23,7 @@ log "check: license headers (SPDX-License-Identifier: EPL-2.0)"
 
 "${SCRIPTS_DIR}/vet.sh"
 # The linter runs after vet and before the tests. It is fast, so a finding
-# shows up before the slow test run starts. Before this line was added, CI
-# installed golangci-lint but nothing ever ran it.
+# shows up before the slow test run starts.
 "${SCRIPTS_DIR}/lint.sh"
 "${SCRIPTS_DIR}/test-race.sh"
 "${SCRIPTS_DIR}/schemas.sh"

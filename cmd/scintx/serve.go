@@ -9,21 +9,29 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/adapter/ossindex"
+	"github.com/eclipse-scintx/scintx/adapter/osv"
+	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
 	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
-// warnAboutRiskyDefaults logs a warning for each default that is fine for a
-// local demo but unsafe or misleading in production. Both used to be silent.
-func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator) {
+// warnAboutRiskyDefaults logs a warning for each default or setting that is
+// fine for a local demo but unsafe or incomplete in production.
+func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator, adapters []adapter.ProviderAdapter) {
 	if cfg.Auth.BearerToken == "" {
 		slog.Warn("no bearer token is configured: anyone who can reach this address can create and read submissions; " +
 			"set SCINTX_AUTH_BEARER_TOKEN or SCINTX_AUTH_BEARER_TOKEN_FILE")
@@ -31,6 +39,56 @@ func warnAboutRiskyDefaults(cfg *config.Config, orch *gateway.Orchestrator) {
 	if !orch.HasExecutor() {
 		slog.Warn("no provider adapters are configured: every submission will end as \"failed\" " +
 			"(fail closed), because nothing can scan the artifact")
+	}
+	warnAboutUploadLimit(cfg, adapters)
+}
+
+// activeBlobBudget is the most bytes the blob directory holds at once: one
+// file per upload slot and one per worker. It saturates at math.MaxInt64,
+// because both factors are operator settings with no upper bound.
+func activeBlobBudget(g config.GatewaySettings) int64 {
+	slots := int64(g.Workers)
+	if slots > math.MaxInt64-server.MaxConcurrentUploads {
+		return math.MaxInt64
+	}
+	slots += server.MaxConcurrentUploads
+	if g.MaxContentBytes > math.MaxInt64/slots {
+		return math.MaxInt64
+	}
+	return slots * g.MaxContentBytes
+}
+
+func warnAboutUploadLimit(cfg *config.Config, adapters []adapter.ProviderAdapter) {
+	if cfg.Gateway.MaxContentBytes > api.DefaultMaxContentBytes {
+		slog.Warn("maxContentBytes is above the 64 MiB default: ensure blob storage and any reverse proxy are sized for it",
+			"maxContentBytes", cfg.Gateway.MaxContentBytes,
+			"blobDir", cfg.Storage.BlobDir,
+			"activeBlobBudgetBytes", activeBlobBudget(cfg.Gateway),
+			"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
+		)
+	}
+	hasContentAdapter := false
+	for _, prov := range adapters {
+		if prov == nil {
+			continue
+		}
+		desc := prov.Descriptor()
+		if !slices.Contains(desc.SupportedInputs.Types, adapter.InputTypeContent) {
+			continue
+		}
+		hasContentAdapter = true
+		if desc.SupportedInputs.MaxContentBytes > 0 && desc.SupportedInputs.MaxContentBytes < cfg.Gateway.MaxContentBytes {
+			slog.Warn("maxContentBytes exceeds provider adapter limit: uploads above the adapter limit will skip this provider",
+				"provider", desc.Slug,
+				"adapterMaxContentBytes", desc.SupportedInputs.MaxContentBytes,
+				"gatewayMaxContentBytes", cfg.Gateway.MaxContentBytes,
+			)
+		}
+	}
+	if cfg.Gateway.MaxContentBytes != api.DefaultMaxContentBytes && len(adapters) > 0 && !hasContentAdapter {
+		slog.Warn("maxContentBytes was customized, but no configured provider adapter supports content uploads: uploaded files will end as \"failed\" (fail closed)",
+			"maxContentBytes", cfg.Gateway.MaxContentBytes,
+		)
 	}
 }
 
@@ -55,8 +113,7 @@ func runServe() error {
 	// listener that fails to start). On a normal shutdown srv.Shutdown has
 	// already closed the store, and closing it a second time does nothing.
 	// The process is exiting and nothing can act on a close error, so the
-	// error is dropped on purpose. It was dropped before too, but silently.
-	// The linter (errcheck) flagged that, so it is now spelled out.
+	// error is dropped on purpose.
 	defer func() { _ = store.Close() }()
 
 	// Open the blob directory now, before serving. A missing or read-only
@@ -67,25 +124,27 @@ func runServe() error {
 		return fmt.Errorf("open blob storage %q: %w", cfg.Storage.BlobDir, err)
 	}
 
-	orch := gateway.NewOrchestratorWithBlobs(cfg, store, blobs)
+	adapters := []adapter.ProviderAdapter{
+		osv.NewAdapter(osv.Config{
+			BaseURL:     os.Getenv("SCINTX_OSV_BASE_URL"),
+			BearerToken: os.Getenv("SCINTX_OSV_BEARER_TOKEN"),
+		}, nil),
+	}
+	// The Sonatype Guide OSS Index Compatibility API adapter (#95) is
+	// registered only when its environment configures it.
+	if ossCfg, ok := ossindex.ConfigFromEnv(); ok {
+		adapters = append(adapters, ossindex.NewAdapter(ossCfg, nil))
+	}
+	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
 	srv := server.New(cfg, store, orch)
-	warnAboutRiskyDefaults(cfg, orch)
+	logStartup(cfg, cfgPath, adapters)
+	warnAboutRiskyDefaults(cfg, orch, adapters)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("starting Eclipse SCINTX gateway",
-			"instanceId", cfg.Gateway.InstanceID,
-			"version", cfg.Gateway.Version,
-			"listenAddr", cfg.Gateway.ListenAddr,
-			// The revision is a short hash of the resolved configuration. It
-			// was computed before but never shown. Logging it lets an
-			// operator see at a glance whether two instances run the same
-			// configuration.
-			"configRevision", cfg.Revision,
-		)
 		if serveErr := srv.Start(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
@@ -101,4 +160,115 @@ func runServe() error {
 		defer cancel()
 		return srv.Shutdown(shutCtx)
 	}
+}
+
+// logStartup reports what this process is, the configuration it resolved,
+// and each provider adapter it will call. It runs before the listener opens,
+// so a failure to bind still leaves a record of what was about to start.
+// Secrets stay out of these lines: the bearer token is only "bearer" or
+// "disabled", and the database location comes from gateway.DescribeStorage.
+func logStartup(cfg *config.Config, cfgPath string, adapters []adapter.ProviderAdapter) {
+	slog.Info("starting Eclipse SCINTX gateway",
+		"version", cfg.Gateway.Version,
+		"instanceId", cfg.Gateway.InstanceID,
+		"go", runtime.Version(),
+	)
+	slog.Info("configuration", configLogAttrs(cfg, cfgPath)...)
+	for _, prov := range adapters {
+		if prov == nil {
+			continue
+		}
+		slog.Info("using provider adapter", providerLogAttrs(prov.Descriptor())...)
+	}
+}
+
+func configLogAttrs(cfg *config.Config, cfgPath string) []any {
+	source := "defaults"
+	if cfgPath != "" {
+		source = cfgPath
+	}
+	authMode := "disabled"
+	if cfg.Auth.BearerToken != "" {
+		authMode = "bearer"
+	}
+	driver, database := gateway.DescribeStorage(cfg.Storage.DSN)
+	attrs := []any{
+		"config", source,
+		// The revision is a short hash of the resolved configuration.
+		// Logging it lets an operator see at a glance whether two
+		// instances run the same configuration.
+		"revision", cfg.Revision,
+		"listenAddr", cfg.Gateway.ListenAddr,
+		"workers", cfg.Gateway.Workers,
+		"maxContentBytes", cfg.Gateway.MaxContentBytes,
+		"uploadReadTimeout", cfg.Gateway.UploadReadTimeout().String(),
+		"storage", driver,
+	}
+	if database != "" {
+		attrs = append(attrs, "database", database)
+	}
+	return append(attrs,
+		"blobDir", cfg.Storage.BlobDir,
+		"auth", authMode,
+	)
+}
+
+func providerLogAttrs(desc adapter.AdapterDescriptor) []any {
+	attrs := []any{
+		"provider", desc.Slug,
+		"version", desc.AdapterVersion,
+		"inputs", joinInputTypes(desc.SupportedInputs.Types),
+	}
+	if len(desc.SupportedInputs.Ecosystems) > 0 {
+		attrs = append(attrs, "ecosystems", joinEcosystems(desc.SupportedInputs.Ecosystems))
+	}
+	if desc.SupportedInputs.MaxContentBytes > 0 {
+		attrs = append(attrs, "maxContentBytes", desc.SupportedInputs.MaxContentBytes)
+	}
+	if caps := formatCapabilities(desc.Capabilities); caps != "" {
+		attrs = append(attrs, "capabilities", caps)
+	}
+	return attrs
+}
+
+func joinInputTypes(types []adapter.ArtifactInputType) string {
+	names := make([]string, len(types))
+	for i, typ := range types {
+		names[i] = string(typ)
+	}
+	return strings.Join(names, ",")
+}
+
+func joinEcosystems(ecosystems []adapter.Ecosystem) string {
+	names := make([]string, len(ecosystems))
+	for i, eco := range ecosystems {
+		names[i] = string(eco)
+	}
+	return strings.Join(names, ",")
+}
+
+// formatCapabilities lists capabilities in sorted order. Map iteration order
+// is random, and this line is compared across restarts.
+func formatCapabilities(caps map[adapter.Capability]adapter.CapabilityDescriptor) string {
+	if len(caps) == 0 {
+		return ""
+	}
+	names := make([]adapter.Capability, 0, len(caps))
+	for name := range caps {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		checks := make([]string, len(caps[name].Checks))
+		for i, check := range caps[name].Checks {
+			checks[i] = string(check)
+		}
+		if len(checks) == 0 {
+			parts = append(parts, string(name))
+			continue
+		}
+		parts = append(parts, string(name)+":"+strings.Join(checks, "+"))
+	}
+	return strings.Join(parts, ",")
 }
