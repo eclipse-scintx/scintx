@@ -16,7 +16,7 @@ import (
 type purlComponents struct {
 	typ string
 	// namespace and name are lists of path segments. A name has one segment
-	// for every type except git (see parsePath).
+	// unless hasMultiSegmentName says otherwise.
 	namespace  []string
 	name       []string
 	version    string
@@ -30,10 +30,9 @@ func (c *purlComponents) parsePath(path string) error {
 	// specification says "split once from right on '@'". Looking only at the
 	// last segment keeps the "@" of an npm scope ("@babel/core") out of it.
 	// A name may hold an unencoded "@" itself ("node@20@20.10.0" in brew).
-	// The old code refused a second "@".
 	if at := strings.LastIndexByte(path, '@'); at > strings.LastIndexByte(path, '/') {
 		// An "@" with nothing after it gives an empty version. That is the
-		// same as no version. The old code refused it.
+		// same as no version.
 		var err error
 		if c.version, err = decodePurlComponent(path[at+1:], "version"); err != nil {
 			return err
@@ -41,18 +40,13 @@ func (c *purlComponents) parsePath(path string) error {
 		path = path[:at]
 	}
 
-	// Leading, trailing, and doubled slashes are not significant. Empty
-	// segments are dropped.
+	// A segment that is "." or ".." is kept as it is. The specification
+	// forbids these two only in the subpath (clause 5.6.7). A PURL is not a
+	// file path: no code may resolve these segments.
 	var segments []string
-	for _, raw := range strings.Split(path, "/") {
-		if raw == "" {
-			continue
-		}
+	for _, raw := range splitSegments(path) {
 		decoded, err := decodePurlComponent(raw, "path")
 		if err != nil {
-			return err
-		}
-		if err = checkPathSegment(decoded); err != nil {
 			return err
 		}
 		segments = append(segments, decoded)
@@ -61,34 +55,36 @@ func (c *purlComponents) parsePath(path string) error {
 		return fmt.Errorf("invalid purl: a name is required")
 	}
 
-	// The name is the last segment. git is the one exception: its namespace
-	// is the host, and its name is the whole repository path on that host
-	// ("pkg:git/codeberg.org/forgejo/forgejo").
+	// The name is the last segment. A multi-segment name is everything
+	// after the first segment, which is the namespace.
 	nameStart := len(segments) - 1
-	if c.typ == "git" && len(segments) > 2 {
+	if hasMultiSegmentName(c.typ) && len(segments) > 2 {
 		nameStart = 1
 	}
 	c.namespace, c.name = segments[:nameStart], segments[nameStart:]
-	// A decoded "/" inside a namespace segment would add a segment that the
-	// split above did not see (clause 5.6.3).
+	// A namespace segment holds no "/" (clause 5.6.3).
 	for _, seg := range c.namespace {
-		if strings.Contains(seg, "/") {
-			return fmt.Errorf("invalid purl namespace segment %q", seg)
+		if err := rejectDecodedSlash(seg, "namespace"); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// checkPathSegment refuses a namespace or name segment that is "." or "..".
-//
-// This is a gateway input limit, like MaxPurlLength. The specification
-// forbids these two segments only in the subpath. No package has such a
-// name, and adapters put the namespace and name into provider URL paths,
-// where ".." would point at a different resource. This also blocks the
-// encoded form "%2e%2e", because the check runs after decoding.
-func checkPathSegment(seg string) error {
-	if seg == "." || seg == ".." {
-		return fmt.Errorf("invalid purl path segment %q", seg)
+// hasMultiSegmentName reports whether the name of a type may have more than
+// one segment. git is the only such type: its namespace is the host, and its
+// name is the whole repository path on that host
+// ("pkg:git/codeberg.org/forgejo/forgejo").
+func hasMultiSegmentName(typ string) bool {
+	return typ == "git"
+}
+
+// rejectDecodedSlash refuses a segment that holds a "/" after decoding. That
+// "/" would add a segment that the split on "/" did not see. "How to parse a
+// PURL" says to report an error. what names the component in the error.
+func rejectDecodedSlash(seg, what string) error {
+	if strings.Contains(seg, "/") {
+		return fmt.Errorf("invalid purl %s segment %q", what, seg)
 	}
 	return nil
 }
@@ -103,8 +99,7 @@ func parseQualifiers(raw string) (map[string]string, error) {
 		if pair == "" {
 			continue
 		}
-		// Split once from the left. The value may hold "=" itself. The old
-		// code refused that.
+		// Split once from the left. The value may hold "=" itself.
 		rawKey, rawValue, found := strings.Cut(pair, "=")
 		key := strings.ToLower(rawKey)
 		if !found || !qualifierKeyRe.MatchString(key) {
@@ -117,8 +112,7 @@ func parseQualifiers(raw string) (map[string]string, error) {
 		if _, exists := out[key]; exists {
 			return nil, fmt.Errorf("duplicate purl qualifier %q", key)
 		}
-		// A pair with an empty value is the same as no pair at all. The old
-		// code refused it.
+		// A pair with an empty value is the same as no pair at all.
 		if value != "" {
 			out[key] = value
 		}
@@ -129,24 +123,31 @@ func parseQualifiers(raw string) (map[string]string, error) {
 // parseSubpath parses "seg/seg" (clause 5.6.7).
 func parseSubpath(raw string) ([]string, error) {
 	var out []string
-	for _, rawSeg := range strings.Split(raw, "/") {
-		// Leading, trailing, and doubled slashes are not significant. The
-		// old code refused them.
-		if rawSeg == "" {
-			continue
-		}
+	for _, rawSeg := range splitSegments(raw) {
 		seg, err := decodePurlComponent(rawSeg, "subpath")
 		if err != nil {
 			return nil, err
 		}
-		// A segment shall not be "." or "..", and shall not hold a "/".
-		// This also blocks the encoded forms "%2e%2e" and "%2F".
-		if seg == "." || seg == ".." || strings.Contains(seg, "/") {
-			return nil, fmt.Errorf("invalid purl subpath segment %q", seg)
+		// A subpath segment shall not be "." or ".." (clause 5.6.7). "How to
+		// parse a PURL" says what a parser does with one: discard it, like
+		// an empty segment. The canonical subpath then has none. This also
+		// covers the encoded form "%2e%2e", because the segment is decoded
+		// first.
+		if isDotSegment(seg) {
+			continue
+		}
+		if err := rejectDecodedSlash(seg, "subpath"); err != nil {
+			return nil, err
 		}
 		out = append(out, seg)
 	}
 	return out, nil
+}
+
+// isDotSegment reports whether seg is "." or "..". Only the subpath treats
+// these two specially.
+func isDotSegment(seg string) bool {
+	return seg == "." || seg == ".."
 }
 
 // encode writes the decoded components in canonical, percent-encoded form.

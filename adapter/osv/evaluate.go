@@ -7,14 +7,11 @@ package osv
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 )
-
-// This file implements the canonical OSV v1 evaluation flow (#94, #96, #98).
-// All OSV.dev deviations from the canonical PURL specification are isolated
-// behind adaptPURL in conformance.go and conformance_vscode.go.
 
 // malwareIDPrefix identifies OSV malicious-package advisories (MAL-*).
 const malwareIDPrefix = "MAL-"
@@ -32,15 +29,8 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		return nil, err
 	}
 
-	var wantVulns, wantThreats bool
-	for _, c := range req.RequestedCapabilities {
-		switch c {
-		case adapter.CapabilityVulnerabilities:
-			wantVulns = true
-		case adapter.CapabilityThreats:
-			wantThreats = true
-		}
-	}
+	wantVulns := slices.Contains(req.RequestedCapabilities, adapter.CapabilityVulnerabilities)
+	wantThreats := slices.Contains(req.RequestedCapabilities, adapter.CapabilityThreats)
 	if !wantVulns && !wantThreats {
 		return nil, &adapter.AdapterError{
 			Code:      adapter.ErrUnsupportedInput,
@@ -54,82 +44,19 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		return nil, err
 	}
 
-	// Bound the entire evaluation (pagination, fallback queries, and stub
-	// hydration collectively) by the adapter's configured timeout (#94, #97).
-	if a.httpClient != nil && a.httpClient.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, a.httpClient.Timeout)
-		defer cancel()
-	}
+	evalCtx, cancel := adapter.WithClientTimeout(ctx, a.httpClient)
+	defer cancel()
 
-	// 1. Execute the primary canonical PURL query when supported by OSV.
-	var vulns []Vulnerability
-	var rawPages []json.RawMessage
-	if plan.SendPURLQuery {
-		vulns, rawPages, err = a.queryAllPages(ctx, QueryRequest{
-			Package: &PackageQuery{PURL: plan.QueryPURL},
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// 2. Execute conformance fallback queries when OSV's PURL index misses
-	// canonical PURLs, deduplicating returned advisories by ID (#96).
-	var fallbackEco, fallbackPkg string
-	var fallbackTried []string
-	if len(vulns) == 0 {
-		seenIDs := make(map[string]struct{})
-		for _, fbReq := range plan.FallbackQueries {
-			fbVulns, fbPages, fbErr := a.queryAllPages(ctx, fbReq)
-			if fbErr != nil {
-				return nil, fbErr
-			}
-			if fbReq.Package != nil {
-				fallbackTried = append(fallbackTried, fbReq.Package.Ecosystem+"/"+fbReq.Package.Name)
-			}
-			rawPages = append(rawPages, fbPages...)
-			if len(fbVulns) > 0 && fallbackEco == "" && fbReq.Package != nil {
-				fallbackEco = fbReq.Package.Ecosystem
-				fallbackPkg = fbReq.Package.Name
-			}
-			for _, v := range fbVulns {
-				if v.ID != "" {
-					if _, dup := seenIDs[v.ID]; dup {
-						continue
-					}
-					seenIDs[v.ID] = struct{}{}
-				}
-				vulns = append(vulns, v)
-			}
-		}
-	}
-
-	// 3. Retrieve full records via GET /v1/vulns/{id} for any stub entries (#94).
-	hydratedVulns, hydratedRaw, err := a.hydrateRecords(ctx, vulns)
+	answer, err := a.runQueryPlan(evalCtx, plan)
 	if err != nil {
-		return nil, err
+		return nil, adapter.CapRetryAfter(ctx, err)
+	}
+	records, fetchedRaw, err := a.hydrateRecords(evalCtx, answer.vulns)
+	if err != nil {
+		return nil, adapter.CapRetryAfter(ctx, err)
 	}
 
-	// 4. Normalize active records into the requested SCINTX capabilities and checks.
-	// Withdrawn advisories are excluded from active findings (#94, #98).
-	vulnFindings := make([]adapter.Finding, 0)
-	threatFindings := make([]adapter.Finding, 0)
-	for _, v := range hydratedVulns {
-		if strings.TrimSpace(v.Withdrawn) != "" {
-			continue
-		}
-		if strings.HasPrefix(v.ID, malwareIDPrefix) {
-			if wantThreats {
-				threatFindings = append(threatFindings, normalizeFinding(v, canonical.String, true))
-			}
-			continue
-		}
-		if wantVulns {
-			vulnFindings = append(vulnFindings, normalizeFinding(v, canonical.String, false))
-		}
-	}
-
+	vulnFindings, threatFindings := partitionFindings(records, canonical.String, wantVulns, wantThreats)
 	capabilities := make(map[adapter.Capability]adapter.CapabilityReport)
 	if wantVulns {
 		capabilities[adapter.CapabilityVulnerabilities] = adapter.NewCompletedCapabilityReport(adapter.CheckKnownVulnerabilities, vulnFindings)
@@ -138,27 +65,9 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 		capabilities[adapter.CapabilityThreats] = adapter.NewCompletedCapabilityReport(adapter.CheckMalware, threatFindings)
 	}
 
-	respMeta := map[string]any{
-		adapter.RespMetaKeyEndpoint:  adapter.RedactEndpoint(a.cfg.BaseURL),
-		adapter.RespMetaKeyPageCount: len(rawPages),
-	}
-	if plan.SendPURLQuery {
-		respMeta[adapter.RespMetaKeyQueryPURL] = plan.QueryPURL
-	}
-	if len(fallbackTried) > 0 {
-		respMeta[adapter.RespMetaKeyFallbackQueries] = fallbackTried
-	}
-	if len(hydratedRaw) > 0 {
-		respMeta[adapter.RespMetaKeyHydratedRecordCount] = len(hydratedRaw)
-	}
-	if fallbackEco != "" {
-		respMeta[adapter.RespMetaKeyFallbackEcosystem] = fallbackEco
-		respMeta[adapter.RespMetaKeyFallbackPackageName] = fallbackPkg
-	}
-
-	evidenceMap := map[string]any{adapter.EvidenceKeyPages: rawPages, adapter.EvidenceKeyCount: len(hydratedVulns)}
-	if len(hydratedRaw) > 0 {
-		evidenceMap[adapter.EvidenceKeyHydratedRecords] = hydratedRaw
+	evidenceMap := map[string]any{adapter.EvidenceKeyPages: answer.rawPages, adapter.EvidenceKeyCount: len(records)}
+	if len(fetchedRaw) > 0 {
+		evidenceMap[adapter.EvidenceKeyHydratedRecords] = fetchedRaw
 	}
 	rawEvidence, err := json.Marshal(evidenceMap)
 	if err != nil {
@@ -177,8 +86,56 @@ func (a *Adapter) Evaluate(ctx context.Context, req adapter.EvaluationRequest) (
 			Provider:         AdapterSlug,
 			AdapterVersion:   AdapterVersion,
 			Capabilities:     capabilities,
-			ResponseMetadata: respMeta,
+			ResponseMetadata: a.responseMetadata(plan, answer, len(fetchedRaw)),
 		},
 		RawProviderResponse: rawEvidence,
 	}, nil
+}
+
+// partitionFindings normalizes the active records into the findings of the
+// requested capabilities. A MAL-* record is a threat finding. Every other
+// record is a vulnerability finding. Withdrawn advisories are left out
+// (#94, #98).
+//
+// Both results are non-nil, so a clean report holds an empty list.
+func partitionFindings(records []Vulnerability, artifactPURL string, wantVulns, wantThreats bool) (vulns, threats []adapter.Finding) {
+	vulns = make([]adapter.Finding, 0)
+	threats = make([]adapter.Finding, 0)
+	for _, v := range records {
+		if strings.TrimSpace(v.Withdrawn) != "" {
+			continue
+		}
+		isMalware := strings.HasPrefix(v.ID, malwareIDPrefix)
+		switch {
+		case isMalware && wantThreats:
+			threats = append(threats, normalizeFinding(v, artifactPURL, true))
+		case !isMalware && wantVulns:
+			vulns = append(vulns, normalizeFinding(v, artifactPURL, false))
+		}
+	}
+	return vulns, threats
+}
+
+// responseMetadata records where the answer came from: the endpoint, the
+// queries that were sent, and how many pages and full records were fetched.
+// The endpoint is redacted, because the base URL may hold credentials (#98).
+func (a *Adapter) responseMetadata(plan osvQueryPlan, answer queryPlanAnswer, fetchedRecordCount int) map[string]any {
+	meta := map[string]any{
+		adapter.RespMetaKeyEndpoint:  adapter.RedactEndpoint(a.cfg.BaseURL),
+		adapter.RespMetaKeyPageCount: len(answer.rawPages),
+	}
+	if plan.SendPURLQuery {
+		meta[adapter.RespMetaKeyQueryPURL] = plan.QueryPURL
+	}
+	if len(answer.fallbackTried) > 0 {
+		meta[adapter.RespMetaKeyFallbackQueries] = answer.fallbackTried
+	}
+	if fetchedRecordCount > 0 {
+		meta[adapter.RespMetaKeyHydratedRecordCount] = fetchedRecordCount
+	}
+	if answer.fallbackEcosystem != "" {
+		meta[adapter.RespMetaKeyFallbackEcosystem] = answer.fallbackEcosystem
+		meta[adapter.RespMetaKeyFallbackPackageName] = answer.fallbackPackage
+	}
+	return meta
 }

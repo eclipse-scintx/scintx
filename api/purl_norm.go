@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // purlEncode percent-encodes one component for the canonical form
@@ -15,8 +16,7 @@ import (
 //
 // Kept as is: ASCII letters, digits, "-", ".", "_", "~", and ":".
 // The specification says the colon "shall not be percent-encoded", so a
-// Debian epoch stays "1:2.4" and a digest stays "sha256:ab12". This function
-// used to write "%3A". That was a deviation and is fixed.
+// Debian epoch stays "1:2.4" and a digest stays "sha256:ab12".
 //
 // Slash is not left raw: callers encode one path segment at a time and join
 // the segments with "/" themselves.
@@ -43,27 +43,37 @@ func hasControlOrSpace(s string) bool {
 	return strings.ContainsRune(s, ' ') || hasControl(s)
 }
 
-// hasControl reports an ASCII control character (below 0x20, or 0x7f).
+// hasControl reports an ASCII control character.
 func hasControl(s string) bool {
 	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x7f {
+		if isASCIIControl(s[i]) {
 			return true
 		}
 	}
 	return false
 }
 
+// isASCIIControl reports whether c is an ASCII control character: C0
+// (below space) or DEL.
+func isASCIIControl(c byte) bool {
+	const del = 0x7f
+	return c < ' ' || c == del
+}
+
 // decodePurlComponent percent-decodes one purl component. Invalid escapes
 // fail closed.
 //
 // A decoded space is allowed. The specification says a space is written as
-// "%20", and real versions use it ("1.0.0%20Final"). This function used to
-// refuse it. That was a deviation and is fixed.
+// "%20", and real versions use it ("1.0.0%20Final").
 //
-// A decoded control character (tab, newline, NUL, ...) still fails closed.
-// This is a gateway input limit, like MaxPurlLength. No package name or
-// version holds one, and letting one through would let a client put line
-// breaks into logs and reports.
+// A decoded control character (tab, newline, NUL, ...) is allowed too. The
+// specification says a component "may contain any Unicode character", and
+// its grammar lists %00 to %1F. The decoded text is safe to carry: the
+// canonical PURL writes the character percent-encoded again, JSON output
+// escapes it, and the log handler quotes it.
+//
+// The decoded bytes must be valid UTF-8 (clause 5.4). Bytes that are not,
+// such as "%FF", are no Unicode character and fail closed.
 func decodePurlComponent(raw, what string) (string, error) {
 	if raw == "" {
 		return "", nil
@@ -72,8 +82,8 @@ func decodePurlComponent(raw, what string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid purl %s encoding: %w", what, err)
 	}
-	if hasControl(decoded) {
-		return "", fmt.Errorf("invalid purl %s: contains control characters", what)
+	if !utf8.ValidString(decoded) {
+		return "", fmt.Errorf("invalid purl %s: the percent-encoded bytes are not valid UTF-8", what)
 	}
 	return decoded, nil
 }
@@ -96,24 +106,25 @@ func PurlVersion(purl string) (string, bool, error) {
 	return p.Version, p.Version != "", nil
 }
 
-// decodeSegments percent-decodes a canonical "/"-joined component. Each
-// segment is decoded on its own and they are joined with "/" again.
-func decodeSegments(canonical string) string {
+// decodeCanonical percent-decodes one canonical component in a single pass.
+// The "/" between segments is not encoded, so it stays as it is. A value
+// that is not valid percent-encoding gives "".
+func decodeCanonical(canonical string) string {
 	val, _ := url.PathUnescape(canonical)
 	return val
 }
 
 // DecodedNamespace returns the percent-decoded namespace segment(s) of p.
-func (p *ParsedPurl) DecodedNamespace() string { return decodeSegments(p.Namespace) }
+func (p *ParsedPurl) DecodedNamespace() string { return decodeCanonical(p.Namespace) }
 
 // DecodedName returns the percent-decoded package name of p.
-func (p *ParsedPurl) DecodedName() string { return decodeSegments(p.Name) }
+func (p *ParsedPurl) DecodedName() string { return decodeCanonical(p.Name) }
 
 // DecodedVersion returns the percent-decoded package version of p.
-func (p *ParsedPurl) DecodedVersion() string { return decodeSegments(p.Version) }
+func (p *ParsedPurl) DecodedVersion() string { return decodeCanonical(p.Version) }
 
 // DecodedSubpath returns the percent-decoded subpath of p.
-func (p *ParsedPurl) DecodedSubpath() string { return decodeSegments(p.Subpath) }
+func (p *ParsedPurl) DecodedSubpath() string { return decodeCanonical(p.Subpath) }
 
 // DecodedQualifier returns the percent-decoded value for qualifier key.
 func (p *ParsedPurl) DecodedQualifier(key string) string {

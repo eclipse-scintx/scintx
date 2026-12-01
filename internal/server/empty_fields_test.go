@@ -16,11 +16,10 @@ import (
 // when its value is empty.
 //
 // The rule matters because an artifact must have exactly one of purl,
-// digest, or content. Before, an empty purl was treated like a purl that was
-// never sent. So a request with an empty purl AND a digest was accepted, and
-// the gateway quietly picked the digest. The client clearly meant to name a
-// package and something went wrong on its side (an unset variable, for
-// example). Guessing is the wrong answer to that. The request must fail.
+// digest, or content. A client that sends an empty purl AND a digest clearly
+// meant to name a package, and something went wrong on its side (an unset
+// variable, for example). Picking the digest would be a guess. The request
+// must fail.
 //
 // The published schema (schema/artifact.schema.json) already says so: an
 // artifact has exactly one property, and a purl is a non-empty string.

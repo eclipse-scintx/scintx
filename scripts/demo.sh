@@ -3,21 +3,19 @@
 #
 # SPDX-License-Identifier: EPL-2.0
 
-# Demonstration of the Eclipse SCINTX gateway:
-#   1. Builds the gateway binary
-#   2. Starts the gateway backed by a persistent SQLite database
-#   3. Verifies liveness (/healthz), readiness (/readyz), and CLI health probe
-#   4. Submits a valid artifact (POST /v1/submissions)
-#   5. Retrieves submission status (GET /v1/submissions/{id})
-#   6. Restarts the gateway and verifies submission persistence across restart
-#   7. Demonstrates a validation failure (HTTP 422)
+# Demonstration of the Eclipse SCINTX gateway. It builds the gateway binary,
+# starts it backed by a persistent SQLite database, and then runs the steps
+# below. The numbers match the log lines the script prints.
+#   1. Verifies liveness (GET /healthz)
+#   2. Verifies readiness (GET /readyz) and the CLI health probe
+#   3. Submits a valid artifact (POST /v1/submissions)
+#   4. Retrieves submission status (GET /v1/submissions/{id})
+#   5. Restarts the gateway and verifies submission persistence across restart
+#   6. Demonstrates a validation failure (HTTP 422)
 #
-# This demo is no longer offline. The gateway now runs the OSV provider
-# adapter, so step 4 needs network access to the OSV API (https://api.osv.dev,
-# or the mirror set in SCINTX_OSV_BASE_URL). No credentials are needed.
-# The old demo expected every submission to fail with "no provider adapters".
-# That stopped being true once the OSV adapter was wired in, and the demo
-# failed on every run.
+# This demo needs network access. The gateway runs the OSV provider adapter,
+# so step 3 calls the OSV API (https://api.osv.dev, or the mirror set in
+# SCINTX_OSV_BASE_URL). No credentials are needed.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -29,6 +27,10 @@ DEMO_DB="$(mktemp -u /tmp/scintx-demo-XXXXXX.db)"
 # The demo gets its own blob directory, so it never writes into ./data/blobs.
 DEMO_BLOBS="$(mktemp -d /tmp/scintx-demo-blobs-XXXXXX)"
 GW_PID=""
+# The demo waits up to 40 seconds for a final submission status:
+# POLL_ATTEMPTS polls, POLL_INTERVAL seconds apart.
+POLL_ATTEMPTS=200
+POLL_INTERVAL=0.2
 
 cleanup() {
   if [[ -n "${GW_PID}" ]]; then
@@ -52,6 +54,13 @@ start_gateway() {
     sleep 0.1
   done
   die "gateway failed to become ready"
+}
+
+# submission_status prints the status of the submission JSON in $1. It
+# matches at the start of the JSON only, because each check in a provider
+# report has its own "status" field further in.
+submission_status() {
+  printf '%s' "$1" | sed -n 's/^{"schemaVersion":"[^"]*","id":"[^"]*","status":"\([^"]*\)".*/\1/p'
 }
 
 "${SCRIPTS_DIR}/build.sh"
@@ -86,21 +95,16 @@ SUB_ID="$(printf '%s' "${SUB_JSON}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
 
 # Poll until the submission reaches a final status ("completed", "partial",
 # or "failed"). "partial" means one provider answered and another failed.
-# The wait is up to 40 seconds. A provider call that fails with a retryable
-# error is retried after 5s and then 10s, so a final "failed" can take a while.
-#
-# The status is read from the start of the JSON only. The response now also
-# holds provider reports, and each check inside a report has its own "status"
-# field. The old pattern matched the last one ("evaluated"), not the
-# submission's own status.
+# A provider call that fails with a retryable error is retried after 5s and
+# then 10s, so a final "failed" can take a while.
 STATUS=""
-for _ in $(seq 1 200); do
+for _ in $(seq 1 "${POLL_ATTEMPTS}"); do
   STATUS_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}")"
-  STATUS="$(printf '%s' "${STATUS_JSON}" | sed -n 's/^{"schemaVersion":"[^"]*","id":"[^"]*","status":"\([^"]*\)".*/\1/p')"
+  STATUS="$(submission_status "${STATUS_JSON}")"
   if [[ "${STATUS}" == "completed" || "${STATUS}" == "partial" || "${STATUS}" == "failed" ]]; then
     break
   fi
-  sleep 0.2
+  sleep "${POLL_INTERVAL}"
 done
 
 log "4. Retrieve submission status (GET /v1/submissions/${SUB_ID})"

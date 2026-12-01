@@ -18,6 +18,10 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/blob"
 )
 
+// maxJSONBodyBytes caps a JSON request body at 1 MiB. The body is read
+// into memory, so it must stay small.
+const maxJSONBodyBytes = 1 << 20
+
 type createSubmissionRequest struct {
 	Artifact api.ArtifactInput `json:"artifact"`
 	// content is the staged file of a multipart upload. It is nil for JSON
@@ -42,11 +46,8 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.Ping(r.Context()); err != nil {
-		// This endpoint needs no login, and a database error can name the
-		// host, user, and database. So the detail goes to the log only and
-		// the caller gets a fixed message.
-		slog.Warn("readiness check failed: storage ping error", "error", err)
-		writeProblem(w, http.StatusServiceUnavailable, "storage_unavailable", "storage is not reachable")
+		writeHiddenError(w, slog.LevelWarn, "readiness check failed: storage ping error", err,
+			problem{http.StatusServiceUnavailable, "storage_unavailable", "storage is not reachable"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -81,6 +82,12 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 	)
 	switch mediaType {
 	case "multipart/form-data":
+		release, ok := s.acquireUploadSlot()
+		if !ok {
+			writeProblem(w, http.StatusTooManyRequests, "too_many_requests", "too many concurrent uploads")
+			return
+		}
+		defer release()
 		req, err = s.parseMultipartSubmission(w, r)
 	case "application/json":
 		req, err = s.parseJSONSubmission(w, r)
@@ -90,17 +97,16 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		// An oversized upload is found while the body streams by. It is a
-		// validation failure (422), the same as before streaming was added.
+		// validation failure (422).
 		if errors.Is(err, api.ErrValidation) {
 			writeProblem(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 			return
 		}
 		// The upload could not be written to blob storage (a full disk, for
-		// example). That is our fault, not the client's, so it is a 500. The
-		// real error can name file paths, so it goes to the log only.
+		// example). That is our fault, not the client's, so it is a 500.
 		if errors.Is(err, blob.ErrStorage) {
-			slog.Error("store uploaded content failed", "error", err)
-			writeProblem(w, http.StatusInternalServerError, "storage_error", "the upload could not be stored")
+			writeHiddenError(w, slog.LevelError, "store uploaded content failed", err,
+				storageError("the upload could not be stored"))
 			return
 		}
 		writeProblem(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -115,10 +121,8 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 			writeProblem(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 			return
 		}
-		// Raw storage errors can leak database details. Log the real error
-		// and send the caller a fixed message.
-		slog.Error("store new submission failed", "error", err)
-		writeProblem(w, http.StatusInternalServerError, "storage_error", "the submission could not be stored")
+		writeHiddenError(w, slog.LevelError, "store new submission failed", err,
+			storageError("the submission could not be stored"))
 		return
 	}
 
@@ -127,12 +131,12 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) parseJSONSubmission(w http.ResponseWriter, r *http.Request) (createSubmissionRequest, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 	defer r.Body.Close()
 
 	// Read the whole body first. It is needed twice: once for the strict
 	// decode below, and once to see which fields the client really sent
-	// (rejectEmptyJSONFields). The limit above keeps it at 1 MiB or less.
+	// (rejectEmptyJSONFields).
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return createSubmissionRequest{}, err
@@ -166,9 +170,8 @@ func (s *Server) handleGetSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 	sub, ok, err := s.store.GetSubmission(r.Context(), id)
 	if err != nil {
-		// Same rule as above: real error to the log, fixed message to the caller.
-		slog.Error("read submission failed", "id", id, "error", err)
-		writeProblem(w, http.StatusInternalServerError, "storage_error", "the submission could not be read")
+		writeHiddenError(w, slog.LevelError, "read submission failed", err,
+			storageError("the submission could not be read"), "id", id)
 		return
 	}
 	if !ok {

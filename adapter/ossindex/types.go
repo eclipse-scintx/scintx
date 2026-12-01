@@ -4,9 +4,6 @@
 
 package ossindex
 
-// This file defines the JSON request and response wire structures for Sonatype
-// Guide's OSS Index Compatibility API (POST /api/v3/component-report) (#95, #98).
-
 // ComponentReportRequest is the JSON request body sent to
 // POST /api/v3/component-report.
 type ComponentReportRequest struct {

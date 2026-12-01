@@ -44,6 +44,18 @@ the field there, then run it again.
   - Each vector has a `file` field that names the file it came from.
   - The `expected_message` field was dropped. The test does not read it.
 
+Five vectors are not checked, because the vector itself is wrong. Each one
+contradicts the specification text, its own type definition, or another
+official vector for the same input. They are listed in `upstreamVectorErrors`
+in `api/purl_spec_upstream_errors_test.go`. The test fails when an entry there
+matches no vector, so the list cannot go stale.
+
+| Vector | Why it cannot pass |
+|---|---|
+| `gem` and `rpm` parse vectors with an uppercase qualifier key (`?Platform=java`, `?Arch=i386`) | They expect an error. The validate vector for the same input expects the key to be lowercased, and so does "How to parse a PURL". SCINTX lowercases the key. |
+| `git` validate vector `pkg:git/github/Package-url/purl-Spec@...` | It expects lowercase. `git-definition.json` marks namespace and name as case sensitive. SCINTX keeps the case. |
+| `pypi` parse and build vectors for `My.PyPI_.--._Package` | A data entry mistake: a message text was put in the `subpath` field. The validate vector for the same input is correct and passes. |
+
 To update the vectors: download the files listed above from a newer commit,
 join them the same way, replace `vectors.json`, and run
 `go test ./api -run TestPurlSpecOfficialVectors`.

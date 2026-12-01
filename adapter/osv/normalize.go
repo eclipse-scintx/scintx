@@ -10,10 +10,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file maps OSV records into normalized SCINTX Findings while preserving
-// identifiers, relationships, affected package context, and provider provenance
-// (#94, #98).
-
 // normalizeFinding converts a full OSV Vulnerability record into a normalized
 // SCINTX adapter.Finding for the submitted artifact PURL.
 func normalizeFinding(v Vulnerability, artifactPURL string, isMalware bool) adapter.Finding {
@@ -75,7 +71,7 @@ func buildFindingMetadata(v Vulnerability, artifactPURL ...string) map[string]an
 	if len(artifactPURL) > 0 {
 		targetPURL = artifactPURL[0]
 	}
-	if sev := collectSeverityEntries(v, targetPURL); len(sev) > 0 {
+	if sev := collectSeverityEntries(v, filterMatchingAffected(v.Affected, targetPURL)); len(sev) > 0 {
 		meta[adapter.MetaKeySeverity] = sev
 	}
 	if len(v.Affected) > 0 {
@@ -93,11 +89,13 @@ func buildFindingMetadata(v Vulnerability, artifactPURL ...string) map[string]an
 	return meta
 }
 
-// collectSeverityEntries combines top-level v.Severity and package-matched
-// affected[].severity entries (deduplicating identical type+score pairs) so
-// package-level CVSS vectors are never dropped when top-level entries also
-// exist (#98).
-func collectSeverityEntries(v Vulnerability, targetPURL string) []SeverityEntry {
+// collectSeverityEntries returns the severity entries that rate the queried
+// package: the top-level entries of the record, then the entries of
+// matchedAffected, the affected[] entries of that package. Package-level
+// CVSS vectors are kept when top-level entries exist too (#98). An entry
+// with the same type and score as an earlier one is dropped, and so is an
+// empty entry.
+func collectSeverityEntries(v Vulnerability, matchedAffected []AffectedEntry) []SeverityEntry {
 	seen := make(map[string]struct{})
 	var out []SeverityEntry
 	add := func(entries []SeverityEntry) {
@@ -114,7 +112,7 @@ func collectSeverityEntries(v Vulnerability, targetPURL string) []SeverityEntry 
 		}
 	}
 	add(v.Severity)
-	for _, aff := range filterMatchingAffected(v.Affected, targetPURL) {
+	for _, aff := range matchedAffected {
 		add(aff.Severity)
 	}
 	return out

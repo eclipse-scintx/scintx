@@ -49,7 +49,9 @@ const (
 	// AdapterVersion is the semantic version of this OSS Index adapter implementation.
 	AdapterVersion = "1.0.0"
 
-	// DefaultTimeout bounds each HTTP request when no custom http.Client is supplied.
+	// DefaultTimeout is the timeout of the http.Client that NewAdapter builds
+	// when none is supplied. Evaluate applies the client's timeout to the
+	// whole evaluation, not only to the HTTP request.
 	DefaultTimeout = 30 * time.Second
 
 	// defaultPATUsername is used as the HTTP Basic Auth username when Config.Token
@@ -163,7 +165,7 @@ func (a *Adapter) CheckAvailability(ctx context.Context) adapter.AvailabilitySta
 		)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.BaseURL+versionEndpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, adapter.EndpointURL(a.cfg.BaseURL, versionEndpoint), nil)
 	if err != nil {
 		return adapter.NewUnconfiguredStatus(
 			adapter.ReasonInvalidConfiguration,

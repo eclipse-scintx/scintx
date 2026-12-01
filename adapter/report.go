@@ -6,10 +6,6 @@ package adapter
 
 import "errors"
 
-// This file defines the normalized ProviderReport, CapabilityReport,
-// CheckReport, Finding, FindingType, and provenance metadata keys returned by
-// provider adapters (#68, #70, #72, #98).
-
 // ProviderReport is the normalized output of a single Provider Run.
 type ProviderReport struct {
 	SchemaVersion    string                          `json:"schemaVersion"`

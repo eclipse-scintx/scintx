@@ -10,10 +10,6 @@ import (
 	"github.com/eclipse-scintx/scintx/adapter"
 )
 
-// This file maps OSS Index ComponentReport and Vulnerability entries into
-// normalized SCINTX Findings while preserving CVE/Sonatype identifiers, CVSS
-// scores and vectors, CWEs, affected version ranges, and component provenance (#98).
-
 // normalizeFinding converts one OSS Index Vulnerability and its enclosing
 // ComponentReport into a normalized SCINTX adapter.Finding.
 func normalizeFinding(comp ComponentReport, v Vulnerability, artifactPURL string) adapter.Finding {
@@ -67,7 +63,7 @@ func extractSeverity(v Vulnerability) adapter.Severity {
 		}
 	}
 	if v.CVSSVector != "" {
-		if sev, ok := adapter.SeverityFromCVSSScore(v.CVSSVector); ok {
+		if sev, ok := adapter.ParseSeverity(v.CVSSVector); ok {
 			return sev
 		}
 	}

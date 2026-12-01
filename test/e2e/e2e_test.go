@@ -9,102 +9,80 @@ package e2e
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/config"
-	"github.com/eclipse-scintx/scintx/internal/gateway"
-	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
-// succeedingHook stands in for a provider adapter that always finishes. With
-// no hook a submission fails closed, so tests and benchmarks that expect the
-// "completed" path install it.
-func succeedingHook(context.Context, api.Submission) error { return nil }
+// postJSON posts a JSON body to the gateway. The caller closes the body.
+func postJSON(t *testing.T, g *testGateway, path, body string) *http.Response {
+	t.Helper()
+	resp, err := http.Post(g.url(path), "application/json", bytes.NewReader([]byte(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
 
 func TestGatewayE2E(t *testing.T) {
 	cfg := config.Default()
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "e2e.db"))
+	first := startGateway(t, cfg, dsn)
 
-	store1, err := gateway.OpenStore(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	orch1 := gateway.NewOrchestratorWithExecutor(cfg, store1, nil, succeedingHook)
-	srv1 := server.New(cfg, store1, orch1)
-
-	ts1 := httptest.NewServer(srv1.Routes())
-
-	// 1. Verify liveness (/healthz) and readiness (/readyz).
-	for _, endpoint := range []string{"/healthz", "/readyz"} {
-		resp, err := http.Get(ts1.URL + endpoint)
-		if err != nil {
-			t.Fatalf("GET %s: %v", endpoint, err)
+	t.Run("liveness and readiness probes answer 200", func(t *testing.T) {
+		for _, endpoint := range []string{"/healthz", "/readyz"} {
+			resp, err := http.Get(first.url(endpoint))
+			if err != nil {
+				t.Fatalf("GET %s: %v", endpoint, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s status=%d, want 200", endpoint, resp.StatusCode)
+			}
 		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s status=%d, want 200", endpoint, resp.StatusCode)
-		}
-	}
+	})
 
-	// 2. Submit valid artifact and wait for completion.
-	subReq := []byte(`{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
-	resp, err := http.Post(ts1.URL+"/v1/submissions", "application/json", bytes.NewReader(subReq))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("POST /v1/submissions status=%d, want 202", resp.StatusCode)
-	}
 	var created api.Submission
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
-		t.Fatal(err)
-	}
-	orch1.Wait()
-	ts1.Close()
-	orch1.Shutdown()
-	_ = store1.Close()
+	t.Run("a valid artifact is accepted", func(t *testing.T) {
+		resp := postJSON(t, first, submissionsPath, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST %s status=%d, want 202", submissionsPath, resp.StatusCode)
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+			t.Fatal(err)
+		}
+	})
+	first.orch.Wait()
 
-	// 3. Simulate gateway restart against the same persistent SQLite database.
-	store2, err := gateway.OpenStore(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store2.Close()
-	orch2 := gateway.NewOrchestratorWithExecutor(cfg, store2, nil, succeedingHook)
-	defer orch2.Shutdown()
-	srv2 := server.New(cfg, store2, orch2)
-	ts2 := httptest.NewServer(srv2.Routes())
-	defer ts2.Close()
+	// Restart the gateway on the same persistent SQLite database.
+	first.stop()
+	second := startGateway(t, cfg, dsn)
 
-	// Retrieve submission status after restart.
-	statusResp, err := http.Get(ts2.URL + "/v1/submissions/" + created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer statusResp.Body.Close()
-	var polled api.Submission
-	if err := json.NewDecoder(statusResp.Body).Decode(&polled); err != nil {
-		t.Fatal(err)
-	}
-	if polled.Status != api.SubmissionCompleted {
-		t.Fatalf("status=%q, want completed", polled.Status)
-	}
+	t.Run("the completed status survives a restart", func(t *testing.T) {
+		resp, err := http.Get(second.url(submissionsPath + "/" + created.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var polled api.Submission
+		if err := json.NewDecoder(resp.Body).Decode(&polled); err != nil {
+			t.Fatal(err)
+		}
+		if polled.Status != api.SubmissionCompleted {
+			t.Fatalf("status=%q, want completed", polled.Status)
+		}
+	})
 
-	// 4. Verify validation failure on invalid artifact input (422).
-	badReq := []byte(`{"artifact":{"purl":"invalid-purl"}}`)
-	badResp, err := http.Post(ts2.URL+"/v1/submissions", "application/json", bytes.NewReader(badReq))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer badResp.Body.Close()
-	if badResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 on invalid purl, got %d", badResp.StatusCode)
-	}
+	t.Run("an invalid PURL is refused with 422", func(t *testing.T) {
+		resp := postJSON(t, second, submissionsPath, `{"artifact":{"purl":"invalid-purl"}}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 on invalid purl, got %d", resp.StatusCode)
+		}
+	})
 }

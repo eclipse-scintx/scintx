@@ -15,7 +15,7 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 )
 
-// The two queries below find the next claimable row. They are named constants
+// The two "find" queries below find the next claimable row. They have names
 // so the tests can check their query plans. The status filter is written
 // exactly like the WHERE clause of idx_submissions_queue (see sql_schema.go).
 // That match is what lets the database use the index.
@@ -26,23 +26,40 @@ import (
 // PostgreSQL it is the lease as the DATABASE's clock sees it. Reading it
 // back lets one piece of Go code write the lease for both dialects, and it
 // means the expiry check and the new lease use the very same "now".
+//
+// The two "claim" updates recheck the row the SELECT just read. See
+// claimOneCandidate for why status and lease are in the WHERE.
 const (
 	findClaimableSQLite = `
 SELECT payload_json, attempts, ? FROM submissions
 WHERE status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ?)
 ORDER BY attempts ASC, accepted_at ASC
 LIMIT 1`
+	claimUpdateSQLite = `UPDATE submissions SET status = ?, attempts = ?, lease_until = ?, completed_at = ?, payload_json = ? WHERE id = ? AND attempts = ? AND status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ?)`
+)
+
+var (
 	findClaimablePostgres = `
-SELECT payload_json, attempts, ` + pgClockOpen + `$1` + pgClockClose + ` FROM submissions
-WHERE status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ` + pgClockOpen + `$2` + pgClockClose + `)
+SELECT payload_json, attempts, ` + pgClock("$1") + ` FROM submissions
+WHERE status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ` + pgClock("$2") + `)
 ORDER BY attempts ASC, accepted_at ASC
 LIMIT 1
 FOR UPDATE SKIP LOCKED`
+	claimUpdatePostgres = `UPDATE submissions SET status = $1, attempts = $2, lease_until = $3, completed_at = $4, payload_json = $5 WHERE id = $6 AND attempts = $7 AND status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ` + pgClock("$8") + `)`
+)
 
-	// claimUpdateSQLite rechecks the row the SELECT just read. See
-	// claimOneCandidate for why status and lease are in the WHERE.
-	claimUpdateSQLite   = `UPDATE submissions SET status = ?, attempts = ?, lease_until = ?, completed_at = ?, payload_json = ? WHERE id = ? AND attempts = ? AND status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ?)`
-	claimUpdatePostgres = `UPDATE submissions SET status = $1, attempts = $2, lease_until = $3, completed_at = $4, payload_json = $5 WHERE id = $6 AND attempts = $7 AND status IN ('accepted', 'running') AND (lease_until = '' OR lease_until <= ` + pgClockOpen + `$8` + pgClockClose + `)`
+// claimResult says what claimOneCandidate did with the best candidate row.
+type claimResult int
+
+const (
+	// queueEmpty: no row is claimable at all.
+	queueEmpty claimResult = iota
+	// candidateSkipped: the candidate is not ours to run, so the caller
+	// should look at the next row. Either it was out of attempts and is
+	// marked failed now, or another worker changed the row first.
+	candidateSkipped
+	// candidateClaimed: the submission is claimed for running.
+	candidateClaimed
 )
 
 // ClaimNextSubmission atomically claims the next eligible submission in
@@ -54,80 +71,60 @@ func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, lease
 		maxAttempts = DefaultMaxAttempts
 	}
 	for {
-		sub, tryNext, found, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts)
-		if err != nil {
+		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts)
+		switch {
+		case err != nil:
 			return api.Submission{}, false, err
-		}
-		if !found {
+		case result == queueEmpty:
 			return api.Submission{}, false, nil
+		case result == candidateClaimed:
+			return sub, true, nil
 		}
-		if tryNext {
-			// This candidate is not ours to run: it was marked failed
-			// (out of attempts) or another worker claimed it first. Look at
-			// the next candidate.
-			continue
-		}
-		return sub, true, nil
 	}
 }
 
 // RenewLease, DelayRetry and ReleaseLease are in sql_lease.go.
 
-// claimOneCandidate looks at the single best candidate row. It returns:
-//
-//   - the claimed submission,
-//   - tryNext: true when the candidate was NOT claimed for running, so the
-//     caller should look at the next row. That happens when the candidate
-//     was out of attempts (it is marked failed here) or when another worker
-//     changed the row first (the guarded UPDATE touched no row).
-//     Before, this flag was called "exhausted" and was also set for the lost
-//     race, which was misleading.
-//   - found: false when no row is claimable at all,
-//   - an error.
-func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, bool, error) {
-	// nowUTC only stamps the submission's own timestamps (such as
-	// completedAt). The lease does not use it: see leaseArg.
-	nowUTC := now.UTC()
+// claimOneCandidate looks at the single best candidate row. The submission
+// it returns is only set for candidateClaimed.
+func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, claimResult, error) {
+	// recordedAt goes into the submission's own timestamps. The lease does
+	// not use it (see leaseArg).
+	recordedAt := now.UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	findQuery := findClaimableSQLite
-	if s.postgres {
-		findQuery = findClaimablePostgres
-	}
 
 	var (
 		payload      string
 		prevAttempts int
-		// leaseStr is the new lease, as the query hands it back.
-		leaseStr string
+		newLease     string
 	)
-	err = tx.QueryRowContext(ctx, findQuery, s.leaseArg(now, leaseDuration), s.leaseArg(now, 0)).Scan(&payload, &prevAttempts, &leaseStr)
+	findQuery := s.dialect(findClaimableSQLite, findClaimablePostgres)
+	err = tx.QueryRowContext(ctx, findQuery, s.leaseArg(now, leaseDuration), s.leaseArg(now, 0)).Scan(&payload, &prevAttempts, &newLease)
 	if errors.Is(err, sql.ErrNoRows) {
-		return api.Submission{}, false, false, nil
+		return api.Submission{}, queueEmpty, nil
 	}
 	if err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
 
 	var sub api.Submission
 	if err := json.Unmarshal([]byte(payload), &sub); err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
 
 	// AttemptsExhausted leaves out attempts that a graceful shutdown cut
 	// short, so deploys cannot use up a submission's attempt budget.
 	exhausted := sub.AttemptsExhausted(maxAttempts)
-	newLease := leaseStr
 	var completedAt sql.NullString
 
 	if exhausted {
 		reason := fmt.Sprintf("submission exceeded maximum execution attempts (%d)", maxAttempts)
-		if err := sub.TransitionTo(api.SubmissionFailed, reason, nowUTC); err != nil {
-			return api.Submission{}, false, false, err
+		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
+			return api.Submission{}, queueEmpty, err
 		}
 		newLease = ""
 		completedAt = sql.NullString{
@@ -135,15 +132,15 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 			Valid:  true,
 		}
 	} else {
-		if err := sub.TransitionTo(api.SubmissionRunning, "", nowUTC); err != nil {
-			return api.Submission{}, false, false, err
+		if err := sub.TransitionTo(api.SubmissionRunning, "", recordedAt); err != nil {
+			return api.Submission{}, queueEmpty, err
 		}
 		sub.Attempts++
 	}
 
 	newPayload, err := json.Marshal(sub)
 	if err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
 
 	// Re-check status, attempt, and lease on the UPDATE. SQLite claims also
@@ -152,35 +149,36 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 	// change no row if that lock is ever missing: a "completed" row must not
 	// be written back to "running", and a lease renewed in between must not
 	// be overwritten.
-	updateQuery := claimUpdateSQLite
-	if s.postgres {
-		updateQuery = claimUpdatePostgres
-	}
-	res, err := tx.ExecContext(ctx, updateQuery,
+	res, err := tx.ExecContext(ctx, s.dialect(claimUpdateSQLite, claimUpdatePostgres),
 		string(sub.Status), sub.Attempts, newLease, completedAt, string(newPayload), sub.ID, prevAttempts, s.leaseArg(now, 0),
 	)
 	if err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
 	if rows == 0 {
-		// Another worker changed the row first. Skip it: tryNext is true.
-		return api.Submission{}, true, true, nil
+		// Another worker changed the row first.
+		return api.Submission{}, candidateSkipped, nil
 	}
 	if err := tx.Commit(); err != nil {
-		return api.Submission{}, false, false, err
+		return api.Submission{}, queueEmpty, err
 	}
-	// tryNext is true here only when the candidate was failed for running
-	// out of attempts. Then the caller must not run it.
-	return sub, exhausted, true, nil
+	if exhausted {
+		// The row is marked failed now. The caller must not run it.
+		return api.Submission{}, candidateSkipped, nil
+	}
+	return sub, candidateClaimed, nil
 }
 
-// formatTimestampUTC formats a UTC time with fixed-width 9-digit nanoseconds
-// so lexicographical string comparison in SQLite and PostgreSQL always matches
-// chronological ordering.
+// timestampLayout has fixed-width 9-digit nanoseconds, so comparing two
+// timestamps as strings in SQLite and PostgreSQL always matches their
+// chronological order.
+const timestampLayout = "2006-01-02T15:04:05.000000000Z"
+
+// formatTimestampUTC formats a time in UTC with timestampLayout.
 func formatTimestampUTC(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
+	return t.UTC().Format(timestampLayout)
 }

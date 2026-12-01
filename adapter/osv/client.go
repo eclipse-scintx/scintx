@@ -28,10 +28,6 @@ const (
 	// vulnsEndpointPrefix is the OSV HTTP v1 single-record retrieval path prefix.
 	vulnsEndpointPrefix = "/v1/vulns/"
 
-	// maxResponseBytes bounds the size of a single upstream OSV HTTP response body
-	// (16 MiB) so a misbehaving server cannot exhaust gateway memory.
-	maxResponseBytes = 16 * 1024 * 1024
-
 	// maxQueryPages caps how many pagination tokens queryAllPages will follow for
 	// a single package query so a cyclic token cannot loop forever.
 	maxQueryPages = 50
@@ -150,7 +146,7 @@ func (a *Adapter) doJSONRequest(
 		bodyReader = bytes.NewReader(reqBody)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, method, a.cfg.BaseURL+endpoint, bodyReader)
+	httpReq, err := http.NewRequestWithContext(ctx, method, adapter.EndpointURL(a.cfg.BaseURL, endpoint), bodyReader)
 	if err != nil {
 		return nil, &adapter.AdapterError{
 			Code:    adapter.ErrUpstreamUnavailable,
@@ -170,19 +166,13 @@ func (a *Adapter) doJSONRequest(
 	if err != nil {
 		return nil, adapter.ClassifyTransportError("OSV", endpoint, err)
 	}
-	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	rawBody, err := adapter.ReadLimitedBody("OSV", endpoint, resp.Body)
 	_ = resp.Body.Close()
-	if readErr != nil {
-		return nil, adapter.ClassifyTransportError("OSV", endpoint, readErr)
-	}
-	if len(rawBody) > maxResponseBytes {
-		return nil, &adapter.AdapterError{
-			Code:    adapter.ErrMalformedResponse,
-			Message: "OSV response exceeded maximum allowed size",
-		}
+	if err != nil {
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, adapter.ClassifyHTTPStatusError("OSV", endpoint, resp.StatusCode)
+		return nil, adapter.ClassifyHTTPStatusError("OSV", endpoint, resp.StatusCode, resp.Header)
 	}
 	return rawBody, nil
 }

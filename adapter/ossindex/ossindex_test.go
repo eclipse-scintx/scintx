@@ -145,8 +145,16 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
 		gotUser, gotPass, _ = r.BasicAuth()
-		if r.URL.Path == versionEndpoint {
+		if r.URL.RawQuery != "view=summary" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/mirror"+versionEndpoint {
 			_, _ = w.Write([]byte(`{"version":"1-SNAPSHOT"}`))
+			return
+		}
+		if r.URL.Path != "/mirror"+componentReportEndpoint {
+			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
@@ -155,22 +163,22 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 	defer srv.Close()
 
 	basicAdapter := NewAdapter(Config{
-		BaseURL:  srv.URL,
+		BaseURL:  srv.URL + "/mirror?view=summary",
 		Username: "dev@example.com",
 		Token:    "legacy-or-pat-token",
 	}, srv.Client())
 	if st := basicAdapter.CheckAvailability(context.Background()); st.State != adapter.StateReady || !st.Available {
 		t.Fatalf("expected ready with Username+Token, got %+v", st)
 	}
-	if gotMethod != http.MethodGet || gotPath != versionEndpoint {
-		t.Fatalf("expected CheckAvailability to probe GET %s, got %s %s", versionEndpoint, gotMethod, gotPath)
+	if gotMethod != http.MethodGet || gotPath != "/mirror"+versionEndpoint {
+		t.Fatalf("expected CheckAvailability to probe GET /mirror%s, got %s %s", versionEndpoint, gotMethod, gotPath)
 	}
 	if gotUser != "dev@example.com" || gotPass != "legacy-or-pat-token" {
 		t.Fatalf("expected explicit Basic Auth user/token, got (%q, %q)", gotUser, gotPass)
 	}
 
-	// Verify the version is sent exactly as submitted. The 'v' prefix used to be
-	// stripped. A live check showed the API handles 'v' on Go by itself (#96).
+	// Verify the version is sent exactly as submitted. A live check showed the
+	// API handles 'v' on Go by itself (#96).
 	if _, err := basicAdapter.Evaluate(context.Background(), adapter.EvaluationRequest{
 		Artifact:              adapter.ArtifactInput{PURL: "pkg:golang/golang.org/x/text@v0.3.7"},
 		RequestedCapabilities: []adapter.Capability{adapter.CapabilityVulnerabilities},
@@ -190,7 +198,7 @@ func TestExplicitBasicAuthAndCoordinateMinimization(t *testing.T) {
 	}
 	// Composer versions must keep their 'v'. OSS Index matches the version
 	// exactly as Packagist lists it: "laravel/framework@v8.0.0" has advisories
-	// and "@8.0.0" has none. Stripping the 'v' reported it as clean (#96).
+	// and "@8.0.0" has none. Without the 'v' it would look clean (#96).
 	for _, purl := range []string{"pkg:composer/laravel/framework@v8.0.0", "pkg:composer/guzzlehttp/guzzle@7.4.0", "pkg:cargo/v8@v8"} {
 		if _, coord, err := validateAndMapPURL(purl); err != nil || coord != purl {
 			t.Fatalf("expected %q to be sent unchanged, got coord=%q err=%v", purl, coord, err)
