@@ -8,7 +8,7 @@
 # (see the "docker" entry in .github/dependabot.yml).
 
 # Stage 1: Reproducible static binary build.
-FROM golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 AS builder
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS builder
 
 # The target OS and CPU type. BuildKit and Podman fill these in from
 # "--platform" (for example linux/arm64). They are empty with older builders,
