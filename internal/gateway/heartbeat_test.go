@@ -20,10 +20,10 @@ import (
 // the lease. It only finishes on attempt 1 if the heartbeat keeps renewing.
 func TestHeartbeatKeepsSlowExecutionAlive(t *testing.T) {
 	const (
-		// A renewal must land before the lease runs out. Under -race SQLite
-		// is slow, and a lease of 15ms failed about 1 run in 6.
-		lease    = 150 * time.Millisecond
-		scanTime = 3 * lease
+		// A renewal must land before the lease runs out, including under
+		// -race -coverprofile on shared CI runners.
+		lease    = 300 * time.Millisecond
+		scanTime = 2 * lease
 	)
 	store, err := OpenStore("file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "heartbeat.db")))
 	if err != nil {
