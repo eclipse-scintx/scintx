@@ -47,7 +47,8 @@ func NewOrchestratorWithAdapters(
 // sub.Reports in deterministic registration order.
 func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission) error {
 	artIn, inputType := o.prepareAdapterArtifact(sub)
-	matched := o.matchAdapters(artIn, inputType)
+	polDef := o.policyFor(*sub).Definition()
+	matched := o.matchAdapters(artIn, inputType, polDef)
 	if len(matched) == 0 {
 		return o.recordUnsupportedInput(sub, artIn, inputType)
 	}
@@ -55,7 +56,9 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 	runs := make([]adapterRun, len(matched))
 	var wg sync.WaitGroup
 	for i, prov := range matched {
-		slug := prov.Descriptor().Slug
+		desc := prov.Descriptor()
+		slug := desc.Slug
+		reqCaps := matchedCapabilities(desc, polDef)
 		if prev, ok := o.settledRun(sub.ID, slug); ok {
 			runs[i] = prev
 			continue
@@ -63,7 +66,7 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			run := runAdapter(ctx, prov, sub.ID, sub.Attempts, artIn)
+			run := runAdapter(ctx, prov, sub.ID, sub.Attempts, artIn, reqCaps)
 			// Log every adapter failure here. A permanent failure of one
 			// adapter does not fail the submission when another adapter
 			// answered (see selectAdapterError in adapter_errors.go), so
@@ -161,12 +164,44 @@ func supportsArtifact(desc adapter.AdapterDescriptor, artIn adapter.ArtifactInpu
 	return true
 }
 
-// matchAdapters returns the registered adapters whose declared capabilities
-// and input constraints cover the artifact. Registration order is kept.
-func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType) []adapter.ProviderAdapter {
+// matchedCapabilities intersects desc's declared capabilities with the active
+// policy's top-level capabilities (#68, #71).
+func matchedCapabilities(desc adapter.AdapterDescriptor, polDef api.PolicyDefinition) []adapter.Capability {
+	declared := declaredCapabilities(desc)
+	if len(polDef.Capabilities) == 0 {
+		return declared
+	}
+	matched := make([]adapter.Capability, 0, len(declared))
+	for _, capName := range declared {
+		if slices.Contains(polDef.Capabilities, capName) {
+			matched = append(matched, capName)
+		}
+	}
+	return matched
+}
+
+// allowedByPolicy reports whether desc matches the policy's capabilities (or
+// providers.requested) and passes providers.denylist and providers.allowlist (#68, #71).
+func allowedByPolicy(desc adapter.AdapterDescriptor, polDef api.PolicyDefinition) bool {
+	if slices.Contains(polDef.Providers.Denylist, desc.Slug) {
+		return false
+	}
+	if len(polDef.Providers.Allowlist) > 0 && !slices.Contains(polDef.Providers.Allowlist, desc.Slug) {
+		return false
+	}
+	if len(polDef.Capabilities) == 0 {
+		return true
+	}
+	return len(matchedCapabilities(desc, polDef)) > 0 || slices.Contains(polDef.Providers.Requested, desc.Slug)
+}
+
+// matchAdapters returns the registered adapters whose declared capabilities,
+// policy selection rules, and input constraints cover the artifact.
+func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType, polDef api.PolicyDefinition) []adapter.ProviderAdapter {
 	matched := make([]adapter.ProviderAdapter, 0, len(o.adapters))
 	for _, prov := range o.adapters {
-		if supportsArtifact(prov.Descriptor(), artIn, inputType) {
+		desc := prov.Descriptor()
+		if supportsArtifact(desc, artIn, inputType) && allowedByPolicy(desc, polDef) {
 			matched = append(matched, prov)
 		}
 	}

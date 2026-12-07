@@ -52,6 +52,21 @@
     "artifact": {
       "$ref": "artifact.schema.json"
     },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "reports": {
       "description": "Normalized provider adapter evaluation reports produced for this submission.",
       "type": "array",

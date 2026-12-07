@@ -38,6 +38,7 @@ type Orchestrator struct {
 	// provider adapters are wired in yet, so every submission fails closed.
 	execHook func(ctx context.Context, sub api.Submission) error
 	adapters []adapter.ProviderAdapter
+	policies *policy.Catalog
 	policy   *policy.Policy
 	// blobs holds the bytes of uploaded content until its submission is
 	// finished (see content.go). Nil means content uploads are disabled.
@@ -106,10 +107,11 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 	}
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	uploadTimeout := cfg.Gateway.UploadReadTimeout()
-	pol, err := policy.Load(cfg.Gateway.PolicyFile)
+	cat, err := policy.LoadCatalog(cfg.Gateway.PolicyFile, cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy)
 	if err != nil {
-		pol = policy.Default()
+		cat = policy.DefaultCatalog()
 	}
+	pol, _ := cat.Resolve("")
 	o := &Orchestrator{
 		cfg:                  cfg,
 		store:                store,
@@ -119,6 +121,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		maxExecutionDuration: max(DefaultMaxExecutionDuration, uploadTimeout),
 		pollInterval:         defaultPollInterval,
 		retryBackoff:         DefaultRetryBackoff,
+		policies:             cat,
 		policy:               pol,
 		sweepInterval:        defaultSweepInterval,
 		orphanGrace:          defaultOrphanGrace,

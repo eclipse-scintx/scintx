@@ -130,6 +130,14 @@ func TestSubmissionAndStatus(t *testing.T) {
 		if fetchedPolicyReport.ID != polled.PolicyReport.ID || fetchedPolicyReport.PolicyVerdict != api.VerdictSatisfied {
 			t.Fatalf("unexpected GET /policy-report body: %+v", fetchedPolicyReport)
 		}
+		if polled.Policy == nil || polled.Policy.ID != "baseline-security" || polled.Policy.Version != "1.0.0" {
+			t.Fatalf("expected pinned policy baseline-security@1.0.0 on submission, got %+v", polled.Policy)
+		}
+
+		badPolRec := postJSON(osvHandler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"},"policy":"unknown-policy"}`)
+		if badPolRec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 for unknown policy id, got %d: %s", badPolRec.Code, badPolRec.Body.String())
+		}
 	})
 
 	// The ID format is checked first, so a malformed ID never reaches the
@@ -177,6 +185,15 @@ func TestMultipartSubmission(t *testing.T) {
 		want  int
 	}{
 		{"content alone is accepted", addFile, http.StatusAccepted},
+		{"content with Open VSX policy and mediaType fields is accepted", func(mw *multipart.Writer) {
+			addFile(mw)
+			_ = mw.WriteField("mediaType", "application/octet-stream")
+			_ = mw.WriteField("policy", "baseline-security")
+		}, http.StatusAccepted},
+		{"content with unknown policy is a validation failure", func(mw *multipart.Writer) {
+			addFile(mw)
+			_ = mw.WriteField("policy", "does-not-exist")
+		}, http.StatusUnprocessableEntity},
 		{"purl with content is a validation failure", func(mw *multipart.Writer) {
 			_ = mw.WriteField("purl", "pkg:npm/express@4.19.2")
 			addFile(mw)

@@ -128,6 +128,7 @@ type Submission struct {
 	AcceptedAt    time.Time        `json:"acceptedAt"`
 	CompletedAt   *time.Time       `json:"completedAt,omitempty"`
 	Artifact      ArtifactInput    `json:"artifact"`
+	Policy        *PolicyReportRef `json:"policy,omitempty"`
 	Reports       []ProviderReport `json:"reports,omitempty"`
 	PolicyReport  *PolicyReport    `json:"policyReport,omitempty"`
 	Error         string           `json:"error,omitempty"`

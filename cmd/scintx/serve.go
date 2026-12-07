@@ -105,7 +105,7 @@ func runServe() error {
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
-	if _, err := policy.Load(cfg.Gateway.PolicyFile); err != nil {
+	if _, err := policy.LoadCatalog(cfg.Gateway.PolicyFile, cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy); err != nil {
 		return fmt.Errorf("load policy: %w", err)
 	}
 

@@ -63,10 +63,19 @@ func (s *Server) parseMultipartSubmission(w http.ResponseWriter, r *http.Request
 	}()
 
 	var req createSubmissionRequest
+	var formMediaType string
 	seen := map[string]bool{}
 	for {
 		part, err := reader.NextPart()
 		if errors.Is(err, io.EOF) {
+			if formMediaType != "" {
+				if req.Artifact.Upload == nil {
+					return createSubmissionRequest{}, fmt.Errorf("%w: multipart field \"mediaType\" requires a \"content\" file part", api.ErrValidation)
+				}
+				if req.Artifact.Upload.MediaType == "" || req.Artifact.Upload.MediaType == "application/octet-stream" {
+					req.Artifact.Upload.MediaType = formMediaType
+				}
+			}
 			// Hand the staged upload to the caller, who now owns it.
 			parsed = true
 			req.content = staged
@@ -97,8 +106,18 @@ func (s *Server) parseMultipartSubmission(w http.ResponseWriter, r *http.Request
 			rawDigest, err = readTextField(part, name)
 			if err == nil {
 				// Convert the "<algorithm>:<hex>" text field into the structured
-				// Digest model (#68, #70). Validation runs next in SubmitWithContent.
+				// Digest model (#68, #70). Validation runs next in SubmitWithPolicy.
 				req.Artifact.Digest = api.ParseDigest(rawDigest)
+			}
+		case name == "policy" && !isFile:
+			req.Policy, err = readTextField(part, name)
+			if err == nil && isBlank(req.Policy) {
+				err = errEmptyField(name)
+			}
+		case name == "mediaType" && !isFile:
+			formMediaType, err = readTextField(part, name)
+			if err == nil && isBlank(formMediaType) {
+				err = errEmptyField(name)
 			}
 		case name == "content" && isFile:
 			// The staging file is created only here. A request without a

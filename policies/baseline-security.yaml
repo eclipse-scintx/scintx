@@ -14,6 +14,7 @@ capabilities:
   - vulnerabilities
   - health
   - licenses
+  - integrity
 
 violations:
   known-malware:
@@ -38,8 +39,5 @@ evaluationDeadline: 10m
 providers:
   requested:
     - osv
-  allowlist:
-    - osv
-    - ossindex
   denylist:
     - acme

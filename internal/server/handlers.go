@@ -24,6 +24,7 @@ const maxJSONBodyBytes = 1 << 20
 
 type createSubmissionRequest struct {
 	Artifact api.ArtifactInput `json:"artifact"`
+	Policy   string            `json:"policy,omitempty"`
 	// content is the staged file of a multipart upload. It is nil for JSON
 	// requests. It is unexported, so a JSON body can never set it.
 	content blob.Upload
@@ -113,9 +114,9 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// SubmitWithContent takes over the staged upload (nil for JSON requests).
+	// SubmitWithPolicy takes over the staged upload (nil for JSON requests).
 	// It keeps the bytes on success and deletes them on every error.
-	sub, err := s.orchestrator.SubmitWithContent(r.Context(), req.Artifact, req.content)
+	sub, err := s.orchestrator.SubmitWithPolicy(r.Context(), req.Artifact, req.content, req.Policy)
 	if err != nil {
 		if errors.Is(err, api.ErrValidation) {
 			writeProblem(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())

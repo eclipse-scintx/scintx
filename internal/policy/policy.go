@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,6 +39,7 @@ func Default() *Policy {
 				api.CapabilityVulnerabilities,
 				api.CapabilityHealth,
 				api.CapabilityLicenses,
+				api.CapabilityIntegrity,
 			},
 			Violations: map[string]api.PolicyRule{
 				"known-malware": {
@@ -63,11 +65,109 @@ func Default() *Policy {
 			ParsedDeadline:     10 * time.Minute,
 			Providers: api.PolicyProviders{
 				Requested: []string{"osv"},
-				Allowlist: []string{"osv", "ossindex"},
 				Denylist:  []string{"acme"},
 			},
 		},
 	}
+}
+
+// Catalog holds loaded policies keyed by ID along with the gateway's default policy ID (#65, #68, #73).
+type Catalog struct {
+	policies  map[string]*Policy
+	defaultID string
+}
+
+// DefaultCatalog returns a catalog containing the built-in baseline-security policy.
+func DefaultCatalog() *Catalog {
+	def := Default()
+	return &Catalog{
+		policies:  map[string]*Policy{def.def.ID: def},
+		defaultID: def.def.ID,
+	}
+}
+
+// LoadDir reads and validates all *.yaml and *.yml policy files in dir (#68, #73).
+func LoadDir(dir string) (map[string]*Policy, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read policies directory %q: %w", dir, err)
+	}
+	policies := make(map[string]*Policy)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
+			continue
+		}
+		fullPath := filepath.Join(dir, name)
+		pol, err := Load(fullPath)
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := policies[pol.def.ID]; exists {
+			return nil, fmt.Errorf("duplicate policy id %q in %q", pol.def.ID, fullPath)
+		}
+		policies[pol.def.ID] = pol
+	}
+	if len(policies) == 0 {
+		return nil, fmt.Errorf("no policy files found in %q", dir)
+	}
+	return policies, nil
+}
+
+// LoadCatalog builds a validated Policy Catalog from optional policyFile,
+// policiesDir, and defaultPolicy settings (#68, #73).
+func LoadCatalog(policyFile, policiesDir, defaultPolicy string) (*Catalog, error) {
+	policies := make(map[string]*Policy)
+	if strings.TrimSpace(policiesDir) != "" {
+		dirPols, err := LoadDir(policiesDir)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(policies, dirPols)
+	}
+	if strings.TrimSpace(policyFile) != "" {
+		p, err := Load(policyFile)
+		if err != nil {
+			return nil, err
+		}
+		policies[p.def.ID] = p
+		if strings.TrimSpace(defaultPolicy) == "" {
+			defaultPolicy = p.def.ID
+		}
+	}
+	if len(policies) == 0 {
+		def := Default()
+		policies[def.def.ID] = def
+	}
+	if strings.TrimSpace(defaultPolicy) == "" {
+		defaultPolicy = Default().def.ID
+	}
+	if _, ok := policies[defaultPolicy]; !ok {
+		return nil, fmt.Errorf("default policy %q not found in loaded policies", defaultPolicy)
+	}
+	return &Catalog{
+		policies:  policies,
+		defaultID: defaultPolicy,
+	}, nil
+}
+
+// Resolve returns the policy for id, or the catalog's default policy when id
+// is empty. Unknown policy IDs return an api.ErrValidation error (#66, #67, #68).
+func (c *Catalog) Resolve(id string) (*Policy, error) {
+	if c == nil {
+		c = DefaultCatalog()
+	}
+	target := strings.TrimSpace(id)
+	if target == "" {
+		target = c.defaultID
+	}
+	if pol, ok := c.policies[target]; ok {
+		return pol, nil
+	}
+	return nil, fmt.Errorf("%w: unknown policy %q", api.ErrValidation, target)
 }
 
 // Definition returns the underlying PolicyDefinition.

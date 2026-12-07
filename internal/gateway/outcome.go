@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // This file holds the final storage writes of one execution attempt:
@@ -186,6 +187,18 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	}
 }
 
+func (o *Orchestrator) policyFor(sub api.Submission) *policy.Policy {
+	if sub.Policy != nil && o.policies != nil {
+		if pol, err := o.policies.Resolve(sub.Policy.ID); err == nil {
+			return pol
+		}
+	}
+	if o.policy != nil {
+		return o.policy
+	}
+	return policy.Default()
+}
+
 func (o *Orchestrator) evaluatePolicy(sub api.Submission) *api.PolicyReport {
-	return o.policy.Evaluate(sub)
+	return o.policyFor(sub).Evaluate(sub)
 }

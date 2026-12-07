@@ -52,6 +52,9 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	if maxDur <= 0 {
 		maxDur = DefaultMaxExecutionDuration
 	}
+	if polDef := o.policyFor(sub).Definition(); polDef.ParsedDeadline > 0 && polDef.ParsedDeadline < maxDur {
+		maxDur = polDef.ParsedDeadline
+	}
 
 	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)
 	var leaseLost atomic.Bool

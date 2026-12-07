@@ -50,6 +50,7 @@ func rejectEmptyJSONFields(body []byte) error {
 		// A map keeps every key the client sent, and RawMessage keeps each
 		// value exactly as it was written.
 		Artifact map[string]json.RawMessage `json:"artifact"`
+		Policy   *string                    `json:"policy"`
 	}
 	if err := json.Unmarshal(body, &sent); err != nil {
 		return err
@@ -61,6 +62,15 @@ func rejectEmptyJSONFields(body []byte) error {
 		var text string
 		if json.Unmarshal(raw, &text) == nil && isBlank(text) {
 			return errEmptyField(name)
+		}
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err == nil {
+		if rawPol, hasPol := top["policy"]; hasPol {
+			var polText string
+			if json.Unmarshal(rawPol, &polText) == nil && isBlank(polText) {
+				return errEmptyField("policy")
+			}
 		}
 	}
 	return nil

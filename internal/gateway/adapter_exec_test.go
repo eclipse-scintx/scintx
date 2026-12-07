@@ -180,7 +180,7 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 	})
 
 	t.Run("a malformed PURL does not match ecosystem-scoped adapters", func(t *testing.T) {
-		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL); len(matched) != 0 {
+		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL, api.PolicyDefinition{}); len(matched) != 0 {
 			t.Fatalf("expected no adapters to match a malformed PURL, got %d", len(matched))
 		}
 	})
@@ -455,6 +455,29 @@ func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
 		failed := waitForStatus(t, s2, sub2.ID, api.SubmissionFailed)
 		if len(failed.Reports) != 1 || vulnCheck(failed.Reports[0]).Status != adapter.CheckStatusErrored {
 			t.Fatalf("expected empty capability report to fail closed with errored report, got %+v", failed)
+		}
+	})
+
+	t.Run("policy denylist excludes denied provider", func(t *testing.T) {
+		deniedAdapter := stubSpecAdapter{
+			desc: adapter.AdapterDescriptor{
+				Slug:                   "acme",
+				AdapterVersion:         "0.1.0",
+				SupportedSchemaVersion: api.SchemaVersionV1,
+				SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+				Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+					adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+				},
+			},
+		}
+		s3 := NewMemoryStore()
+		o3 := NewOrchestratorWithAdapters(config.Default(), s3, nil, deniedAdapter, multiCapAdapter)
+		defer o3.Shutdown()
+
+		sub3 := mustSubmit(t, o3, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		got3 := waitForStatus(t, s3, sub3.ID, api.SubmissionCompleted)
+		if len(got3.Reports) != 1 || got3.Reports[0].Provider != "multi-scanner" {
+			t.Fatalf("expected denylisted acme adapter to be excluded, got %+v", got3.Reports)
 		}
 	})
 }

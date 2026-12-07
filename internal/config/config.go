@@ -47,8 +47,11 @@ type GatewaySettings struct {
 	TLSCertFile string `yaml:"tlsCertFile" json:"tlsCertFile"`
 	TLSKeyFile  string `yaml:"tlsKeyFile" json:"tlsKeyFile"`
 	// PolicyFile is an optional path to a YAML policy definition (#118).
-	// When empty, the built-in baseline-security policy is used.
-	PolicyFile string `yaml:"policyFile,omitempty" json:"policyFile,omitempty"`
+	// PoliciesDir is an optional directory of YAML policy files (#68, #73).
+	// DefaultPolicy names the default policy ID when a submission omits policy.
+	PolicyFile    string `yaml:"policyFile,omitempty" json:"policyFile,omitempty"`
+	PoliciesDir   string `yaml:"policiesDir,omitempty" json:"policiesDir,omitempty"`
+	DefaultPolicy string `yaml:"defaultPolicy,omitempty" json:"defaultPolicy,omitempty"`
 }
 
 // TLSEnabled reports whether the gateway serves HTTPS.
@@ -202,6 +205,12 @@ func applyEnvOverrides(cfg *Config) error {
 	}
 	if v := strings.TrimSpace(os.Getenv("SCINTX_POLICY_FILE")); v != "" {
 		cfg.Gateway.PolicyFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_POLICIES_DIR")); v != "" {
+		cfg.Gateway.PoliciesDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_DEFAULT_POLICY")); v != "" {
+		cfg.Gateway.DefaultPolicy = v
 	}
 
 	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")
