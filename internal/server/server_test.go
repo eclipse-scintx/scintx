@@ -10,15 +10,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/adapter/osv"
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
 )
 
-func newTestServer(t *testing.T) (*Server, *gateway.Orchestrator) {
+func newTestServer(t *testing.T, adapters ...adapter.ProviderAdapter) (*Server, *gateway.Orchestrator) {
 	t.Helper()
 	cfg := config.Default()
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "server-test.db"))
@@ -27,7 +30,13 @@ func newTestServer(t *testing.T) (*Server, *gateway.Orchestrator) {
 		t.Fatalf("OpenStore failed: %v", err)
 	}
 	// A blob store is needed since uploads are stored (see upload_test.go).
-	orch := gateway.NewOrchestratorWithExecutor(cfg, store, newTestBlobs(t), succeedingHook)
+	blobs := newTestBlobs(t)
+	var orch *gateway.Orchestrator
+	if len(adapters) > 0 {
+		orch = gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
+	} else {
+		orch = gateway.NewOrchestratorWithExecutor(cfg, store, blobs, succeedingHook)
+	}
 	t.Cleanup(func() {
 		orch.Shutdown()
 		_ = store.Close()
@@ -67,8 +76,16 @@ func TestSubmissionAndStatus(t *testing.T) {
 		}
 	})
 
-	t.Run("valid purl is accepted and completes", func(t *testing.T) {
-		rec := postJSON(handler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
+	t.Run("valid purl is accepted and returns normalized provider reports", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","aliases":["CVE-2021-23337"],"summary":"Command Injection in lodash","database_specific":{"severity":"HIGH"}}]}`))
+		}))
+		defer upstream.Close()
+		osvSrv, osvOrch := newTestServer(t, osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client()))
+		osvHandler := osvSrv.Routes()
+
+		rec := postJSON(osvHandler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("expected 202 Accepted, got %d: %s", rec.Code, rec.Body.String())
 		}
@@ -76,9 +93,9 @@ func TestSubmissionAndStatus(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 			t.Fatal(err)
 		}
-		orch.Wait()
+		osvOrch.Wait()
 
-		rec = getPath(handler, "/v1/submissions/"+created.ID)
+		rec = getPath(osvHandler, "/v1/submissions/"+created.ID)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 OK, got %d", rec.Code)
 		}
@@ -86,8 +103,17 @@ func TestSubmissionAndStatus(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status != api.SubmissionCompleted {
-			t.Fatalf("expected completed status, got %q", polled.Status)
+		if polled.Status != api.SubmissionCompleted || len(polled.Reports) != 1 {
+			t.Fatalf("expected completed status with 1 report, got %+v", polled)
+		}
+		rep := polled.Reports[0]
+		if rep.Provider != osv.AdapterSlug || rep.ProviderRunID != created.ID+"-osv-1" || rep.AdapterVersion == "" {
+			t.Fatalf("unexpected report provenance: %+v", rep)
+		}
+		findings := rep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings
+		if len(findings) != 1 || findings[0].ID != "GHSA-35jh-r3h4-6jhm" || findings[0].Severity != api.SeverityHigh ||
+			!slices.Equal(findings[0].Identifiers, []string{"GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"}) {
+			t.Fatalf("unexpected normalized findings: %+v", findings)
 		}
 	})
 

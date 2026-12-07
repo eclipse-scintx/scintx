@@ -113,16 +113,120 @@ FIXTURES = [
     ),
     (
         "submission.schema.json",
-        "submission completed response",
+        "submission completed response with normalized provider reports",
         {
             "schemaVersion": "1",
             "id": "submission-" + "a" * 32,
             "status": "completed",
+            "attempts": 1,
             "acceptedAt": "2026-04-20T21:14:03Z",
             "completedAt": "2026-04-20T21:14:05Z",
             "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+            "reports": [
+                {
+                    "schemaVersion": "1",
+                    "id": f"report-submission-{'a' * 32}-osv-1",
+                    "providerRunId": f"submission-{'a' * 32}-osv-1",
+                    "provider": "osv",
+                    "adapterVersion": "0.1.0",
+                    "capabilities": {
+                        "vulnerabilities": {
+                            "status": "completed",
+                            "checks": {
+                                "known-vulnerabilities": {
+                                    "status": "evaluated",
+                                    "findings": [
+                                        {
+                                            "id": "GHSA-35jh-r3h4-6jhm",
+                                            "type": "vulnerability",
+                                            "severity": "high",
+                                            "title": "Command Injection in lodash",
+                                            "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                                            "identifiers": [
+                                                "GHSA-35jh-r3h4-6jhm",
+                                                "CVE-2021-23337",
+                                            ],
+                                            "metadata": {
+                                                "aliases": ["CVE-2021-23337"],
+                                            },
+                                        }
+                                    ],
+                                }
+                            },
+                        }
+                    },
+                    "providerVerdict": None,
+                    "responseMetadata": {
+                        "endpoint": "https://api.osv.dev/v1/query",
+                        "queryPurl": "pkg:npm/lodash@4.17.20",
+                    },
+                }
+            ],
         },
         True,
+    ),
+    (
+        "provider-report.schema.json",
+        "provider report errored check",
+        {
+            "schemaVersion": "1",
+            "id": "report-run-ossindex-1",
+            "providerRunId": "run-ossindex-1",
+            "provider": "ossindex",
+            "adapterVersion": "0.1.0",
+            "capabilities": {
+                "vulnerabilities": {
+                    "status": "errored",
+                    "checks": {
+                        "known-vulnerabilities": {
+                            "status": "errored",
+                            "findings": [],
+                            "error": {
+                                "code": "rate_limited",
+                                "message": "HTTP 429 from upstream",
+                                "retryable": True,
+                            },
+                        }
+                    },
+                }
+            },
+            "providerVerdict": None,
+        },
+        True,
+    ),
+    (
+        "provider-report.schema.json",
+        "provider report duplicate identifiers or invalid severity (should fail)",
+        {
+            "schemaVersion": "1",
+            "id": "report-run-osv-1",
+            "providerRunId": "run-osv-1",
+            "provider": "osv",
+            "adapterVersion": "0.1.0",
+            "capabilities": {
+                "vulnerabilities": {
+                    "status": "completed",
+                    "checks": {
+                        "known-vulnerabilities": {
+                            "status": "evaluated",
+                            "findings": [
+                                {
+                                    "id": "GHSA-35jh-r3h4-6jhm",
+                                    "type": "vulnerability",
+                                    "severity": "high",
+                                    "title": "Command Injection",
+                                    "identifiers": [
+                                        "GHSA-35jh-r3h4-6jhm",
+                                        "GHSA-35jh-r3h4-6jhm",
+                                    ],
+                                }
+                            ],
+                        }
+                    },
+                }
+            },
+        },
+        False,
     ),
     (
         # A submission where one provider answered and another failed.

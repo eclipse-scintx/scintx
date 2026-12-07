@@ -12,16 +12,16 @@ import (
 	"slices"
 
 	"github.com/eclipse-scintx/scintx/adapter"
+	"github.com/eclipse-scintx/scintx/api"
 )
 
 // This file runs one provider adapter for one attempt.
 
 // adapterRun is the result of running one adapter.
 type adapterRun struct {
-	// report is the adapter's ProviderReport as JSON. It is an errored
-	// report when the adapter failed. It is empty only when no report
-	// could be encoded at all.
-	report json.RawMessage
+	// report is the adapter's normalized ProviderReport. It is an errored
+	// report when the adapter failed.
+	report api.ProviderReport
 	// err is nil only when the adapter produced a real report.
 	err error
 	// panicValue is what the adapter panicked with, or nil.
@@ -32,7 +32,7 @@ type adapterRun struct {
 // either a completed report, or a non-retryable failure that was not caused
 // by ctx being canceled.
 func (r adapterRun) settled(ctx context.Context) bool {
-	if len(r.report) == 0 || r.panicValue != nil || errors.Is(r.err, ErrRetryable) {
+	if r.report.Provider == "" || r.panicValue != nil || errors.Is(r.err, ErrRetryable) {
 		return false
 	}
 	return r.err == nil || ctx.Err() == nil
@@ -43,14 +43,34 @@ func providerRunID(submissionID string, desc adapter.AdapterDescriptor, attempt 
 	return fmt.Sprintf("%s-%s-%d", submissionID, desc.Slug, attempt)
 }
 
-// erroredReport returns an errored ProviderReport as JSON, or nil when it
-// cannot be encoded.
-func erroredReport(desc adapter.AdapterDescriptor, runID string, cause error) json.RawMessage {
-	raw, err := json.Marshal(adapter.NewErroredProviderReport(desc, runID, cause))
-	if err != nil {
-		return nil
+// withProvenance ensures a completed ProviderReport carries the descriptor's
+// provenance fields and non-nil Findings slices (#117).
+func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runID string) api.ProviderReport {
+	if rep.SchemaVersion == "" {
+		rep.SchemaVersion = api.SchemaVersionV1
 	}
-	return raw
+	if rep.ProviderRunID == "" {
+		rep.ProviderRunID = runID
+	}
+	if rep.ID == "" {
+		rep.ID = adapter.NewProviderReportID(desc.Slug, rep.ProviderRunID)
+	}
+	if rep.Provider == "" {
+		rep.Provider = desc.Slug
+	}
+	if rep.AdapterVersion == "" {
+		rep.AdapterVersion = desc.AdapterVersion
+	}
+	for capName, capRep := range rep.Capabilities {
+		for chkName, chkRep := range capRep.Checks {
+			if chkRep.Findings == nil {
+				chkRep.Findings = []api.Finding{}
+				capRep.Checks[chkName] = chkRep
+			}
+		}
+		rep.Capabilities[capName] = capRep
+	}
+	return rep
 }
 
 // runAdapter evaluates the artifact with one adapter. Every failure, a
@@ -64,7 +84,7 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 	defer func() {
 		if r := recover(); r != nil {
 			run = adapterRun{
-				report:     erroredReport(desc, runID, nil),
+				report:     adapter.NewErroredProviderReport(desc, runID, nil),
 				err:        fmt.Errorf("provider adapter panicked: %v", r),
 				panicValue: r,
 			}
@@ -82,7 +102,7 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 	})
 	if err != nil {
 		err = adapter.CapRetryAfter(ctx, err)
-		report := erroredReport(desc, runID, err)
+		report := adapter.NewErroredProviderReport(desc, runID, err)
 		var ae *adapter.AdapterError
 		if errors.As(err, &ae) && ae.Retryable {
 			return adapterRun{report: report, err: fmt.Errorf("%w: %w", ErrRetryable, err)}
@@ -94,13 +114,13 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 	// never look like the one adapter that succeeded or vanish from reports.
 	if res == nil {
 		nilErr := errors.New("adapter returned no result")
-		return adapterRun{report: erroredReport(desc, runID, nilErr), err: nilErr}
+		return adapterRun{report: adapter.NewErroredProviderReport(desc, runID, nilErr), err: nilErr}
 	}
-	raw, err := json.Marshal(res.Report)
-	if err != nil {
+	report := withProvenance(res.Report, desc, runID)
+	if _, err := json.Marshal(report); err != nil {
 		// Store an errored report as well. Without it this adapter would
 		// be missing from a submission that still completes.
-		return adapterRun{report: erroredReport(desc, runID, err), err: err}
+		return adapterRun{report: adapter.NewErroredProviderReport(desc, runID, err), err: err}
 	}
-	return adapterRun{report: raw}
+	return adapterRun{report: report}
 }

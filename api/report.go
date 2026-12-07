@@ -1,0 +1,175 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+package api
+
+import "time"
+
+// Capability names a broad SCINTX security analysis category (#68, #71).
+// Policies declare capabilities at the top level to select compatible adapters.
+type Capability string
+
+const (
+	CapabilityVulnerabilities Capability = "vulnerabilities"
+	CapabilityThreats         Capability = "threats"
+	CapabilityLicenses        Capability = "licenses"
+	CapabilityHealth          Capability = "health"
+	CapabilityIntegrity       Capability = "integrity"
+	CapabilityDependencies    Capability = "dependencies"
+)
+
+// Check identifies a specific analysis check within a Capability (#70, #71).
+type Check string
+
+const (
+	// Checks under CapabilityVulnerabilities.
+	CheckKnownVulnerabilities Check = "known-vulnerabilities"
+	CheckExploitability       Check = "exploitability"
+	CheckReachability         Check = "reachability"
+
+	// Checks under CapabilityThreats.
+	CheckMalware        Check = "malware"
+	CheckTyposquatting  Check = "typosquatting"
+	CheckInstallScripts Check = "install-scripts"
+	CheckObfuscation    Check = "obfuscation"
+
+	// Checks under CapabilityLicenses.
+	CheckLicenseDetection     Check = "license-detection"
+	CheckLicenseCompatibility Check = "license-compatibility"
+
+	// Checks under CapabilityHealth.
+	CheckMaintainerActivity Check = "maintainer-activity"
+	CheckScorecard          Check = "scorecard"
+	CheckAbandonment        Check = "abandonment"
+
+	// Checks under CapabilityIntegrity.
+	CheckSignatureVerification Check = "signature-verification"
+	CheckSLSAProvenance        Check = "slsa-provenance"
+	CheckChecksumMatch         Check = "checksum-match"
+
+	// Checks under CapabilityDependencies.
+	CheckDependencyGraph Check = "dependency-graph"
+	CheckSBOMExtraction  Check = "sbom-extraction"
+)
+
+// ProviderReport is the normalized output of a single Provider Run (#68, #72, #98, #117).
+type ProviderReport struct {
+	SchemaVersion    string                          `json:"schemaVersion"`
+	ID               string                          `json:"id,omitempty"`
+	ProviderRunID    string                          `json:"providerRunId"`
+	Provider         string                          `json:"provider"`
+	AdapterVersion   string                          `json:"adapterVersion"`
+	Capabilities     map[Capability]CapabilityReport `json:"capabilities"`
+	ProviderVerdict  *string                         `json:"providerVerdict"`
+	ResponseMetadata map[string]any                  `json:"responseMetadata,omitempty"`
+	RawEvidenceRef   string                          `json:"rawEvidenceRef,omitempty"`
+}
+
+// CapabilityStatus summarizes check evaluation coverage across a capability.
+type CapabilityStatus string
+
+const (
+	CapabilityStatusCompleted    CapabilityStatus = "completed"
+	CapabilityStatusPartial      CapabilityStatus = "partial"
+	CapabilityStatusUndetermined CapabilityStatus = "undetermined"
+	CapabilityStatusErrored      CapabilityStatus = "errored"
+)
+
+// CheckStatus indicates whether an individual check within a capability was
+// evaluated during a Provider Run.
+type CheckStatus string
+
+const (
+	CheckStatusEvaluated    CheckStatus = "evaluated"
+	CheckStatusNotEvaluated CheckStatus = "not_evaluated"
+	CheckStatusErrored      CheckStatus = "errored"
+)
+
+// CapabilityReport holds the roll-up coverage status and nested check reports
+// for one requested capability.
+type CapabilityReport struct {
+	Status CapabilityStatus      `json:"status"`
+	Checks map[Check]CheckReport `json:"checks"`
+}
+
+// CheckReport holds the evaluation status, optional error, and attributed
+// findings for a single check within a capability.
+type CheckReport struct {
+	Status   CheckStatus   `json:"status"`
+	Error    *AdapterError `json:"error,omitempty"`
+	Findings []Finding     `json:"findings"`
+}
+
+// ErrorCode classifies adapter execution failures for status tracking and policy rules.
+type ErrorCode string
+
+const (
+	ErrUnsupportedInput    ErrorCode = "unsupported_artifact_input"
+	ErrAuthFailed          ErrorCode = "authentication_failed"
+	ErrRateLimited         ErrorCode = "rate_limited"
+	ErrTimeout             ErrorCode = "provider_timeout"
+	ErrUpstreamUnavailable ErrorCode = "upstream_unavailable"
+	ErrMalformedResponse   ErrorCode = "malformed_provider_response"
+)
+
+// AdapterError represents a structured failure during provider execution.
+type AdapterError struct {
+	Code       ErrorCode     `json:"code"`
+	Message    string        `json:"message"`
+	Retryable  bool          `json:"retryable"`
+	RetryAfter time.Duration `json:"-"`
+	Cause      error         `json:"-"`
+}
+
+// Error returns a concise code-prefixed message.
+func (e *AdapterError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return string(e.Code) + ": " + e.Message
+}
+
+// Unwrap returns the underlying cause so callers can inspect it with errors.Is.
+func (e *AdapterError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+
+// Severity represents the normalized severity level of a finding.
+type Severity string
+
+const (
+	SeverityCritical Severity = "critical"
+	SeverityHigh     Severity = "high"
+	SeverityMedium   Severity = "medium"
+	SeverityLow      Severity = "low"
+	SeverityInfo     Severity = "info"
+	SeverityUnknown  Severity = "unknown"
+)
+
+// FindingType classifies a Finding within its capability (#70, #72).
+type FindingType string
+
+const (
+	FindingTypeVulnerability FindingType = "vulnerability"
+	FindingTypeMalware       FindingType = "malware"
+	FindingTypeLicense       FindingType = "license"
+	FindingTypeHealth        FindingType = "health"
+	FindingTypeIntegrity     FindingType = "integrity"
+	FindingTypeDependency    FindingType = "dependency"
+)
+
+// Finding represents an individual security issue or observation returned by a provider.
+type Finding struct {
+	ID          string         `json:"id"`
+	Type        FindingType    `json:"type"`
+	Severity    Severity       `json:"severity"`
+	Title       string         `json:"title"`
+	Description string         `json:"description,omitempty"`
+	Artifact    *ArtifactInput `json:"artifact,omitempty"`
+	Identifiers []string       `json:"identifiers,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}

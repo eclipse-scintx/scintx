@@ -6,9 +6,9 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,12 +56,12 @@ func TestOrchestratorWithOSVAdapter(t *testing.T) {
 		if got.Attempts != 2 || len(got.Reports) != 1 {
 			t.Fatalf("expected 2 attempts and 1 OSV report after 429 retry, got attempts=%d reports=%d", got.Attempts, len(got.Reports))
 		}
-		var rep adapter.ProviderReport
-		if err := json.Unmarshal(got.Reports[osvReport], &rep); err != nil || rep.Provider != osv.AdapterSlug {
-			t.Fatalf("unexpected OSV report: %+v err=%v", rep, err)
+		rep := got.Reports[osvReport]
+		if rep.Provider != osv.AdapterSlug {
+			t.Fatalf("unexpected OSV report: %+v", rep)
 		}
 		// Check the finding itself, not only how many there are.
-		if ids := vulnFindingIDs(t, got.Reports[osvReport]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
+		if ids := vulnFindingIDs(rep); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
 			t.Fatalf("unexpected normalized findings on submission: %v", ids)
 		}
 	})
@@ -113,8 +113,26 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 
 	t.Run("a vulnerable package gets a report from both providers", func(t *testing.T) {
 		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
-		if got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted); len(got.Reports) != 2 {
+		got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+		if len(got.Reports) != 2 {
 			t.Fatalf("expected 2 provider reports (osv + ossindex), got %d", len(got.Reports))
+		}
+		osvRep := got.Reports[osvReport]
+		if osvRep.Provider != osv.AdapterSlug || osvRep.ProviderRunID != sub.ID+"-osv-1" || osvRep.AdapterVersion == "" {
+			t.Fatalf("unexpected OSV provenance: %+v", osvRep)
+		}
+		osvFindings := vulnCheck(osvRep).Findings
+		if len(osvFindings) != 1 || osvFindings[0].ID != "GHSA-35jh-r3h4-6jhm" || osvFindings[0].Severity != api.SeverityHigh {
+			t.Fatalf("unexpected OSV findings: %+v", osvFindings)
+		}
+		ossRep := got.Reports[ossIndexReport]
+		if ossRep.Provider != ossindex.AdapterSlug || ossRep.ProviderRunID != sub.ID+"-ossindex-1" || ossRep.AdapterVersion == "" {
+			t.Fatalf("unexpected OSS Index provenance: %+v", ossRep)
+		}
+		ossFindings := vulnCheck(ossRep).Findings
+		if len(ossFindings) != 1 || ossFindings[0].ID != "sonatype-2021-0001" || ossFindings[0].Severity != api.SeverityHigh ||
+			!slices.Equal(ossFindings[0].Identifiers, []string{"sonatype-2021-0001", "CVE-2021-23337"}) {
+			t.Fatalf("unexpected OSS Index findings: %+v", ossFindings)
 		}
 	})
 
@@ -126,9 +144,9 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		if len(cleanGot.Reports) != 2 {
 			t.Fatalf("expected 2 clean provider reports, got %d", len(cleanGot.Reports))
 		}
-		for _, raw := range cleanGot.Reports {
-			if ids := vulnFindingIDs(t, raw); len(ids) != 0 {
-				t.Fatalf("expected no findings on clean package, got %v in %s", ids, raw)
+		for _, rep := range cleanGot.Reports {
+			if ids := vulnFindingIDs(rep); len(ids) != 0 {
+				t.Fatalf("expected no findings on clean package, got %v in %+v", ids, rep)
 			}
 		}
 	})
@@ -143,8 +161,8 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 	t.Run("an unsupported PURL ecosystem fails closed and names the ecosystem (#97)", func(t *testing.T) {
 		genSub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:generic/foo@1.0.0"})
 		fg := waitForStatus(t, store, genSub.ID, api.SubmissionFailed)
-		if fg.Attempts != 1 || len(fg.Reports) != 2 || !strings.Contains(string(fg.Reports[osvReport]), `PURL ecosystem \"generic\"`) {
-			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %s", fg.Reports)
+		if fg.Attempts != 1 || len(fg.Reports) != 2 || !strings.Contains(vulnCheck(fg.Reports[osvReport]).Error.Message, `PURL ecosystem "generic"`) {
+			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %+v", fg.Reports)
 		}
 	})
 
@@ -197,14 +215,18 @@ func TestContentAdapterMaxContentBytesMatching(t *testing.T) {
 	defer orch.Shutdown()
 
 	small := submitContent(t, orch, []byte("12345678"))
-	if got := waitForStatus(t, store, small.ID, api.SubmissionCompleted); len(got.Reports) != 1 {
+	got := waitForStatus(t, store, small.ID, api.SubmissionCompleted)
+	if len(got.Reports) != 1 {
 		t.Fatalf("expected 8-byte upload to match and complete, got %+v", got)
+	}
+	if rep := got.Reports[0]; rep.ID != adapter.NewProviderReportID("capped-scanner", small.ID+"-capped-scanner-1") || rep.AdapterVersion != "0.1.0" {
+		t.Fatalf("expected gateway to backfill missing report provenance, got %+v", rep)
 	}
 
 	large := submitContent(t, orch, []byte("123456789"))
 	failed := waitForStatus(t, store, large.ID, api.SubmissionFailed)
-	if len(failed.Reports) != 1 || !strings.Contains(string(failed.Reports[0]), "content artifacts of 9 bytes") {
-		t.Fatalf("expected 9-byte upload to fail closed naming size, got %s", failed.Reports)
+	if len(failed.Reports) != 1 || !strings.Contains(vulnCheck(failed.Reports[0]).Error.Message, "content artifacts of 9 bytes") {
+		t.Fatalf("expected 9-byte upload to fail closed naming size, got %+v", failed.Reports)
 	}
 }
 
@@ -283,11 +305,7 @@ func TestOrchestratorRespectsRetryAfterAndDeadline(t *testing.T) {
 			t.Fatalf("expected 1 attempt, 1 call, and 1 report when Retry-After exceeds deadline, got attempts=%d calls=%d reports=%d",
 				got.Attempts, calls.Load(), len(got.Reports))
 		}
-		var rep adapter.ProviderReport
-		if err := json.Unmarshal(got.Reports[0], &rep); err != nil {
-			t.Fatalf("unmarshal report: %v", err)
-		}
-		chk := rep.Capabilities[adapter.CapabilityVulnerabilities].Checks[adapter.CheckKnownVulnerabilities]
+		chk := vulnCheck(got.Reports[0])
 		if chk.Status != adapter.CheckStatusErrored || chk.Error == nil ||
 			chk.Error.Code != adapter.ErrRateLimited || chk.Error.Retryable {
 			t.Fatalf("expected non-retryable rate_limited check report, got %+v (error=%+v)", chk, chk.Error)
