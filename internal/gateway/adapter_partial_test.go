@@ -59,9 +59,10 @@ func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.Erro
 		t.Fatalf("expected an errored ossindex report with %s, got %+v", wantCode, ossRep)
 	}
 	// A partial submission is final, and it is not an error of the whole
-	// submission: the top-level error stays empty.
-	if got.CompletedAt == nil || got.Error != "" {
-		t.Fatalf("expected completedAt set and no top-level error, got completedAt=%v error=%q", got.CompletedAt, got.Error)
+	// submission: the top-level error stays empty and the completion reason is
+	// partial_provider_failure.
+	if got.CompletedAt == nil || got.Reason != api.ReasonPartialProviderFailure || got.Error != "" {
+		t.Fatalf("expected completedAt, partial_provider_failure reason, and no top-level error, got completedAt=%v reason=%q error=%q", got.CompletedAt, got.Reason, got.Error)
 	}
 }
 
@@ -108,6 +109,9 @@ func TestPURLRefusedByEveryAdapterFails(t *testing.T) {
 
 	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example"})
 	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+	if got.Reason != api.ReasonUnsupportedArtifact {
+		t.Fatalf("expected reason %q when every adapter rejects PURL as unsupported, got %q", api.ReasonUnsupportedArtifact, got.Reason)
+	}
 	for i, report := range got.Reports {
 		if chk := vulnCheck(report); chk.Error == nil || chk.Error.Code != adapter.ErrUnsupportedInput {
 			t.Fatalf("report %d: expected %s, got %+v", i, adapter.ErrUnsupportedInput, report)

@@ -103,8 +103,8 @@ func TestSubmissionAndStatus(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status != api.SubmissionCompleted || len(polled.Reports) != 1 {
-			t.Fatalf("expected completed status with 1 report, got %+v", polled)
+		if polled.Status != api.SubmissionCompleted || polled.Reason != api.ReasonAllProvidersCompleted || len(polled.Reports) != 1 {
+			t.Fatalf("expected completed status with reason %q and 1 report, got %+v", api.ReasonAllProvidersCompleted, polled)
 		}
 		rep := polled.Reports[0]
 		if rep.Provider != osv.AdapterSlug || rep.ProviderRunID != created.ID+"-osv-1" || rep.AdapterVersion == "" {

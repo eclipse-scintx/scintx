@@ -14,9 +14,23 @@
       "pattern": "^submission-[0-9a-f]{32}$"
     },
     "status": {
-      "description": "completed: every provider that ran produced a report. partial: at least one provider produced a report and at least one failed; the failed provider's report is marked errored. failed: no provider produced a report.",
+      "description": "accepted and running are active states. completed, partial, and failed are terminal states: completed means every provider that ran produced a report; partial means at least one provider produced a report and at least one failed; failed means no provider produced a report.",
       "type": "string",
       "enum": ["accepted", "running", "completed", "partial", "failed"]
+    },
+    "reason": {
+      "description": "Why the submission reached its terminal state. Present on completed, partial, and failed submissions; omitted while accepted or running.",
+      "type": "string",
+      "enum": [
+        "all_providers_completed",
+        "partial_provider_failure",
+        "all_providers_failed",
+        "unsupported_artifact",
+        "no_providers_configured",
+        "execution_timeout",
+        "max_attempts_exceeded",
+        "internal_error"
+      ]
     },
     "attempts": {
       "type": "integer",
@@ -46,7 +60,54 @@
       }
     },
     "error": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     }
-  }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "status": { "enum": ["accepted", "running"] }
+      },
+      "not": {
+        "anyOf": [
+          { "required": ["reason"] },
+          { "required": ["completedAt"] },
+          { "required": ["error"] }
+        ]
+      }
+    },
+    {
+      "required": ["reason", "completedAt"],
+      "properties": {
+        "status": { "const": "completed" },
+        "reason": { "const": "all_providers_completed" }
+      },
+      "not": { "required": ["error"] }
+    },
+    {
+      "required": ["reason", "completedAt"],
+      "properties": {
+        "status": { "const": "partial" },
+        "reason": { "const": "partial_provider_failure" }
+      },
+      "not": { "required": ["error"] }
+    },
+    {
+      "required": ["reason", "completedAt", "error"],
+      "properties": {
+        "status": { "const": "failed" },
+        "reason": {
+          "enum": [
+            "all_providers_failed",
+            "unsupported_artifact",
+            "no_providers_configured",
+            "execution_timeout",
+            "max_attempts_exceeded",
+            "internal_error"
+          ]
+        }
+      }
+    }
+  ]
 }

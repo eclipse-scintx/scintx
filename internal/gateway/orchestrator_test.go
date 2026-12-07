@@ -42,8 +42,8 @@ func TestOrchestratorSubmitAndStatus(t *testing.T) {
 	if !ok {
 		t.Fatal("expected submission in store")
 	}
-	if finalSub.Status != api.SubmissionCompleted {
-		t.Fatalf("expected status completed, got %q", finalSub.Status)
+	if finalSub.Status != api.SubmissionCompleted || finalSub.Reason != api.ReasonAllProvidersCompleted {
+		t.Fatalf("expected status completed with reason %q, got status=%q reason=%q", api.ReasonAllProvidersCompleted, finalSub.Status, finalSub.Reason)
 	}
 	if finalSub.CompletedAt == nil {
 		t.Fatal("expected completedAt timestamp")
@@ -70,8 +70,8 @@ func TestNoExecutorFailsClosed(t *testing.T) {
 		t.Fatalf("Submit failed: %v", err)
 	}
 	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
-	if got.Error != noExecutorReason {
-		t.Fatalf("got error %q, want %q", got.Error, noExecutorReason)
+	if got.Reason != api.ReasonNoProvidersConfigured || got.Error != noExecutorReason {
+		t.Fatalf("got reason=%q error=%q, want reason=%q error=%q", got.Reason, got.Error, api.ReasonNoProvidersConfigured, noExecutorReason)
 	}
 	if got.Attempts != 1 {
 		t.Fatalf("expected exactly one attempt, got %d", got.Attempts)
@@ -101,8 +101,8 @@ func TestMaxExecutionDurationTimeout(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if got.Status != api.SubmissionFailed || !strings.Contains(got.Error, "timed out") {
-		t.Fatalf("expected failed timeout status, got status=%q error=%q", got.Status, got.Error)
+	if got.Status != api.SubmissionFailed || got.Reason != api.ReasonExecutionTimeout || !strings.Contains(got.Error, "timed out") {
+		t.Fatalf("expected failed timeout status, got status=%q reason=%q error=%q", got.Status, got.Reason, got.Error)
 	}
 }
 

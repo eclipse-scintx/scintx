@@ -70,8 +70,8 @@ func TestOrchestratorWithOSVAdapter(t *testing.T) {
 		digestSub := mustSubmit(t, orch, api.ArtifactInput{
 			Digest: &api.Digest{Algorithm: "sha256", Value: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		})
-		if fd := waitForStatus(t, store, digestSub.ID, api.SubmissionFailed); fd.Attempts != 1 || fd.Error == "" || len(fd.Reports) != 1 {
-			t.Fatalf("expected 1 attempt and 1 provenance report on unsupported digest, got %+v", fd)
+		if fd := waitForStatus(t, store, digestSub.ID, api.SubmissionFailed); fd.Attempts != 1 || fd.Reason != api.ReasonUnsupportedArtifact || fd.Error == "" || len(fd.Reports) != 1 {
+			t.Fatalf("expected 1 attempt, unsupported_artifact reason, and 1 provenance report on unsupported digest, got %+v", fd)
 		}
 	})
 }
@@ -161,7 +161,7 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 	t.Run("an unsupported PURL ecosystem fails closed and names the ecosystem (#97)", func(t *testing.T) {
 		genSub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:generic/foo@1.0.0"})
 		fg := waitForStatus(t, store, genSub.ID, api.SubmissionFailed)
-		if fg.Attempts != 1 || len(fg.Reports) != 2 || !strings.Contains(vulnCheck(fg.Reports[osvReport]).Error.Message, `PURL ecosystem "generic"`) {
+		if fg.Attempts != 1 || fg.Reason != api.ReasonUnsupportedArtifact || len(fg.Reports) != 2 || !strings.Contains(vulnCheck(fg.Reports[osvReport]).Error.Message, `PURL ecosystem "generic"`) {
 			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %+v", fg.Reports)
 		}
 	})

@@ -53,7 +53,7 @@ func isPartialResult(err error) bool {
 // failing adapter is still recorded: evaluateAdapters has already stored its
 // errored ProviderReport, so a client can see which provider failed and why.
 func selectAdapterError(errs []error) error {
-	var firstRetryable, firstNonRetryable error
+	var firstRetryable, firstNonRetryable, firstUnsupported error
 	succeeded := false
 	for _, err := range errs {
 		switch {
@@ -65,6 +65,10 @@ func selectAdapterError(errs []error) error {
 			if firstRetryable == nil || retryAfterOf(err) > retryAfterOf(firstRetryable) {
 				firstRetryable = err
 			}
+		case isUnsupportedInputError(err):
+			if firstUnsupported == nil {
+				firstUnsupported = err
+			}
 		case firstNonRetryable == nil:
 			firstNonRetryable = err
 		}
@@ -74,12 +78,20 @@ func selectAdapterError(errs []error) error {
 		picked = firstNonRetryable
 	}
 	if picked == nil {
+		picked = firstUnsupported
+	}
+	if picked == nil {
 		return nil
 	}
 	if succeeded {
 		return &partialResultError{cause: picked}
 	}
 	return picked
+}
+
+func isUnsupportedInputError(err error) bool {
+	var ae *adapter.AdapterError
+	return errors.As(err, &ae) && ae.Code == adapter.ErrUnsupportedInput
 }
 
 // retryAfterOf returns the upstream Retry-After duration carried by err, or 0.

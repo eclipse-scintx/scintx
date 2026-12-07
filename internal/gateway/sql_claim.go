@@ -122,6 +122,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 	var completedAt sql.NullString
 
 	if exhausted {
+		sub.Reason = api.ReasonMaxAttemptsExceeded
 		reason := fmt.Sprintf("submission exceeded maximum execution attempts (%d)", maxAttempts)
 		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 			return api.Submission{}, queueEmpty, err
