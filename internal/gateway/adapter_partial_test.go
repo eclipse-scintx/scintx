@@ -64,6 +64,11 @@ func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.Erro
 	if got.CompletedAt == nil || got.Reason != api.ReasonPartialProviderFailure || got.Error != "" {
 		t.Fatalf("expected completedAt, partial_provider_failure reason, and no top-level error, got completedAt=%v reason=%q error=%q", got.CompletedAt, got.Reason, got.Error)
 	}
+	if got.PolicyReport == nil || got.PolicyReport.PolicyVerdict != api.VerdictViolated ||
+		len(got.PolicyReport.Violations) != 1 || got.PolicyReport.Violations[0].ID != "provider-run-incomplete" ||
+		len(got.PolicyReport.Annotations) != 1 || got.PolicyReport.Annotations[0].ID != "needs-review" {
+		t.Fatalf("expected violated policy report with provider-run-incomplete and needs-review, got %+v", got.PolicyReport)
+	}
 }
 
 // TestPermanentAdapterFailureEndsAsPartial runs OSV and OSS Index where only

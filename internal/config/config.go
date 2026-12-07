@@ -46,6 +46,9 @@ type GatewaySettings struct {
 	// address or a reverse proxy that ends TLS.
 	TLSCertFile string `yaml:"tlsCertFile" json:"tlsCertFile"`
 	TLSKeyFile  string `yaml:"tlsKeyFile" json:"tlsKeyFile"`
+	// PolicyFile is an optional path to a YAML policy definition (#118).
+	// When empty, the built-in baseline-security policy is used.
+	PolicyFile string `yaml:"policyFile,omitempty" json:"policyFile,omitempty"`
 }
 
 // TLSEnabled reports whether the gateway serves HTTPS.
@@ -196,6 +199,9 @@ func applyEnvOverrides(cfg *Config) error {
 	}
 	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_KEY_FILE")); v != "" {
 		cfg.Gateway.TLSKeyFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_POLICY_FILE")); v != "" {
+		cfg.Gateway.PolicyFile = v
 	}
 
 	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")

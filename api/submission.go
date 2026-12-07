@@ -129,6 +129,7 @@ type Submission struct {
 	CompletedAt   *time.Time       `json:"completedAt,omitempty"`
 	Artifact      ArtifactInput    `json:"artifact"`
 	Reports       []ProviderReport `json:"reports,omitempty"`
+	PolicyReport  *PolicyReport    `json:"policyReport,omitempty"`
 	Error         string           `json:"error,omitempty"`
 }
 
@@ -163,6 +164,12 @@ func (s *Submission) TransitionTo(next SubmissionStatus, errMsg string, at time.
 	}
 	if !reason.ValidFor(next) {
 		return fmt.Errorf("invalid submission reason %q for status %q", reason, next)
+	}
+	if !next.IsTerminal() && s.PolicyReport != nil {
+		return fmt.Errorf("non-terminal submission status %q cannot have a policy report", next)
+	}
+	if s.PolicyReport != nil && !s.PolicyReport.PolicyVerdict.IsValid() {
+		return fmt.Errorf("invalid policy verdict %q", s.PolicyReport.PolicyVerdict)
 	}
 	s.Status = next
 	s.Reason = reason

@@ -180,3 +180,27 @@ func (s *Server) handleGetSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, sub)
 }
+
+// handleGetPolicyReport handles GET /v1/submissions/{id}/policy-report (#67, #68).
+func (s *Server) handleGetPolicyReport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !api.IsValidSubmissionID(id) {
+		writeProblem(w, http.StatusBadRequest, "bad_request", "invalid submission id format")
+		return
+	}
+	sub, ok, err := s.store.GetSubmission(r.Context(), id)
+	if err != nil {
+		writeHiddenError(w, slog.LevelError, "read submission failed", err,
+			storageError("the submission could not be read"), "id", id)
+		return
+	}
+	if !ok {
+		writeProblem(w, http.StatusNotFound, "not_found", "submission not found")
+		return
+	}
+	if sub.PolicyReport == nil {
+		writeProblem(w, http.StatusConflict, "report_not_ready", "policy report is not ready yet")
+		return
+	}
+	writeJSON(w, http.StatusOK, sub.PolicyReport)
+}

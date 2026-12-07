@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+#
+# SPDX-License-Identifier: EPL-2.0
+
+schemaVersion: "1"
+
+id: baseline-security
+name: Baseline Security
+version: 1.0.0
+description: Basic supply chain security checks
+
+capabilities:
+  - threats
+  - vulnerabilities
+  - health
+  - licenses
+
+violations:
+  known-malware:
+    description: Artifact contains known malware
+    when: threats.checks["malware"].findings.size() > 0
+
+  critical-vulnerability:
+    description: Artifact contains critical vulnerabilities
+    when: vulnerabilities.findings.any(f => f.severity == "critical")
+
+  provider-run-incomplete:
+    description: A selected provider run did not complete successfully
+    when: aggregateReport.providerRuns.any(r => r.status != "completed")
+
+annotations:
+  needs-review:
+    description: Artifact has high-severity findings
+    when: vulnerabilities.findings.any(f => f.severity == "high")
+
+evaluationDeadline: 10m
+
+providers:
+  requested:
+    - osv
+  allowlist:
+    - osv
+    - ossindex
+  denylist:
+    - acme

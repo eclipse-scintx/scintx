@@ -163,8 +163,61 @@ FIXTURES = [
                     },
                 }
             ],
+            "policyReport": {
+                "schemaVersion": "1",
+                "id": f"policy-report-submission-{'a' * 32}",
+                "submissionId": f"submission-{'a' * 32}",
+                "policy": {
+                    "id": "baseline-security",
+                    "version": "1.0.0",
+                },
+                "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                "evaluationStatus": "completed",
+                "evidenceStatus": "complete",
+                "policyVerdict": "satisfied",
+                "violations": [],
+                "annotations": [
+                    {
+                        "id": "needs-review",
+                        "description": "Artifact has high-severity findings",
+                        "matches": [
+                            {
+                                "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                                "evidence": [
+                                    {
+                                        "type": "finding",
+                                        "capability": "vulnerabilities",
+                                        "check": "known-vulnerabilities",
+                                        "provider": "osv",
+                                        "providerRunId": f"submission-{'a' * 32}-osv-1",
+                                        "providerReportId": f"report-submission-{'a' * 32}-osv-1",
+                                        "findingId": "GHSA-35jh-r3h4-6jhm",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
         },
         True,
+    ),
+    (
+        "policy-report.schema.json",
+        "policy report invalid verdict (should fail)",
+        {
+            "schemaVersion": "1",
+            "id": f"policy-report-submission-{'a' * 32}",
+            "submissionId": f"submission-{'a' * 32}",
+            "policy": {"id": "baseline-security", "version": "1.0.0"},
+            "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+            "evaluationStatus": "completed",
+            "evidenceStatus": "complete",
+            "policyVerdict": "allow",
+            "violations": [],
+            "annotations": [],
+        },
+        False,
     ),
     (
         "provider-report.schema.json",

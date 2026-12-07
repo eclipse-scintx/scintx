@@ -19,6 +19,17 @@ const (
 	CapabilityDependencies    Capability = "dependencies"
 )
 
+// IsValid reports whether c is a recognized SCINTX capability.
+func (c Capability) IsValid() bool {
+	switch c {
+	case CapabilityVulnerabilities, CapabilityThreats, CapabilityLicenses,
+		CapabilityHealth, CapabilityIntegrity, CapabilityDependencies:
+		return true
+	default:
+		return false
+	}
+}
+
 // Check identifies a specific analysis check within a Capability (#70, #71).
 type Check string
 
@@ -52,6 +63,21 @@ const (
 	CheckDependencyGraph Check = "dependency-graph"
 	CheckSBOMExtraction  Check = "sbom-extraction"
 )
+
+// IsValid reports whether c is a recognized SCINTX check.
+func (c Check) IsValid() bool {
+	switch c {
+	case CheckKnownVulnerabilities, CheckExploitability, CheckReachability,
+		CheckMalware, CheckTyposquatting, CheckInstallScripts, CheckObfuscation,
+		CheckLicenseDetection, CheckLicenseCompatibility,
+		CheckMaintainerActivity, CheckScorecard, CheckAbandonment,
+		CheckSignatureVerification, CheckSLSAProvenance, CheckChecksumMatch,
+		CheckDependencyGraph, CheckSBOMExtraction:
+		return true
+	default:
+		return false
+	}
+}
 
 // ProviderReport is the normalized output of a single Provider Run (#68, #72, #98, #117).
 type ProviderReport struct {

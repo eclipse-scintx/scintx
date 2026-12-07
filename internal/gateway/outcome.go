@@ -45,6 +45,7 @@ func (o *Orchestrator) completeSubmission(sub api.Submission, status api.Submiss
 		o.failSubmission(&sub, api.ReasonInternalError, "internal execution error")
 		return
 	}
+	completedSub.PolicyReport = o.evaluatePolicy(completedSub)
 	err := o.saveWhileLeaseHeld(completedSub, leaseDeadline)
 	switch {
 	case err == nil:
@@ -107,6 +108,7 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason api.Submission
 		log.Error("cannot mark submission failed", "error", err)
 		return
 	}
+	sub.PolicyReport = o.evaluatePolicy(*sub)
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	if err := o.store.PutSubmission(ctx, *sub); err != nil {
@@ -167,10 +169,12 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	sub.Interruptions++
-	// Clear any reports or reason produced before shutdown canceled the
-	// attempt so a "running" submission never exposes aborted attempt state.
+	// Clear any reports, reason, or policy report produced before shutdown
+	// canceled the attempt so a "running" submission never exposes aborted
+	// attempt state.
 	sub.Reports = nil
 	sub.Reason = ""
+	sub.PolicyReport = nil
 	if err := o.store.PutSubmission(ctx, sub); err != nil {
 		if errors.Is(err, ErrStaleAttempt) {
 			return // A newer attempt owns the submission. Leave it alone.
@@ -180,4 +184,8 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	if err := o.store.ReleaseLease(ctx, sub.ID, sub.Attempts); err != nil {
 		log.Warn("releasing the lease on shutdown failed; it will expire by itself", "error", err)
 	}
+}
+
+func (o *Orchestrator) evaluatePolicy(sub api.Submission) *api.PolicyReport {
+	return o.policy.Evaluate(sub)
 }

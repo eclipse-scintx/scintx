@@ -59,6 +59,9 @@
         "$ref": "provider-report.schema.json"
       }
     },
+    "policyReport": {
+      "$ref": "policy-report.schema.json"
+    },
     "error": {
       "type": "string",
       "minLength": 1
@@ -73,6 +76,7 @@
         "anyOf": [
           { "required": ["reason"] },
           { "required": ["completedAt"] },
+          { "required": ["policyReport"] },
           { "required": ["error"] }
         ]
       }

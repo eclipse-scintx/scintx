@@ -26,6 +26,7 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
@@ -103,6 +104,9 @@ func runServe() error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
+	}
+	if _, err := policy.Load(cfg.Gateway.PolicyFile); err != nil {
+		return fmt.Errorf("load policy: %w", err)
 	}
 
 	store, err := gateway.OpenStore(cfg.Storage.DSN)

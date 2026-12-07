@@ -14,6 +14,7 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // Orchestrator accepts validated artifact submissions and runs a concurrent
@@ -37,6 +38,7 @@ type Orchestrator struct {
 	// provider adapters are wired in yet, so every submission fails closed.
 	execHook func(ctx context.Context, sub api.Submission) error
 	adapters []adapter.ProviderAdapter
+	policy   *policy.Policy
 	// blobs holds the bytes of uploaded content until its submission is
 	// finished (see content.go). Nil means content uploads are disabled.
 	blobs          blob.Store
@@ -104,6 +106,10 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 	}
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	uploadTimeout := cfg.Gateway.UploadReadTimeout()
+	pol, err := policy.Load(cfg.Gateway.PolicyFile)
+	if err != nil {
+		pol = policy.Default()
+	}
 	o := &Orchestrator{
 		cfg:                  cfg,
 		store:                store,
@@ -113,6 +119,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		maxExecutionDuration: max(DefaultMaxExecutionDuration, uploadTimeout),
 		pollInterval:         defaultPollInterval,
 		retryBackoff:         DefaultRetryBackoff,
+		policy:               pol,
 		sweepInterval:        defaultSweepInterval,
 		orphanGrace:          defaultOrphanGrace,
 		staleUploadAge:       staleUploadMultiplier * uploadTimeout,

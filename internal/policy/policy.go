@@ -1,0 +1,615 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+// Package policy loads, validates, and evaluates SCINTX YAML policies (#68, #69, #72, #75).
+package policy
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/eclipse-scintx/scintx/api"
+	"gopkg.in/yaml.v3"
+)
+
+// Policy wraps a validated PolicyDefinition.
+type Policy struct {
+	def api.PolicyDefinition
+}
+
+// Default returns the built-in baseline-security policy matching policies/baseline-security.yaml.
+func Default() *Policy {
+	return &Policy{
+		def: api.PolicyDefinition{
+			SchemaVersion: api.SchemaVersionV1,
+			ID:            "baseline-security",
+			Name:          "Baseline Security",
+			Version:       "1.0.0",
+			Description:   "Basic supply chain security checks",
+			Capabilities: []api.Capability{
+				api.CapabilityThreats,
+				api.CapabilityVulnerabilities,
+				api.CapabilityHealth,
+				api.CapabilityLicenses,
+			},
+			Violations: map[string]api.PolicyRule{
+				"known-malware": {
+					Description: "Artifact contains known malware",
+					When:        `threats.checks["malware"].findings.size() > 0`,
+				},
+				"critical-vulnerability": {
+					Description: "Artifact contains critical vulnerabilities",
+					When:        `vulnerabilities.findings.any(f => f.severity == "critical")`,
+				},
+				"provider-run-incomplete": {
+					Description: "A selected provider run did not complete successfully",
+					When:        `aggregateReport.providerRuns.any(r => r.status != "completed")`,
+				},
+			},
+			Annotations: map[string]api.PolicyRule{
+				"needs-review": {
+					Description: "Artifact has high-severity findings",
+					When:        `vulnerabilities.findings.any(f => f.severity == "high")`,
+				},
+			},
+			EvaluationDeadline: "10m",
+			ParsedDeadline:     10 * time.Minute,
+			Providers: api.PolicyProviders{
+				Requested: []string{"osv"},
+				Allowlist: []string{"osv", "ossindex"},
+				Denylist:  []string{"acme"},
+			},
+		},
+	}
+}
+
+// Definition returns the underlying PolicyDefinition.
+func (p *Policy) Definition() api.PolicyDefinition {
+	if p == nil {
+		return Default().def
+	}
+	return p.def
+}
+
+// Load reads, parses, and validates a YAML policy file from path.
+func Load(path string) (*Policy, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read policy file %q: %w", path, err)
+	}
+	p, err := ParseAndValidate(raw)
+	if err != nil {
+		return nil, fmt.Errorf("policy file %q: %w", path, err)
+	}
+	return p, nil
+}
+
+// ParseAndValidate parses YAML bytes into a PolicyDefinition and validates
+// schemaVersion, identifiers, capabilities, evaluationDeadline, and rule expressions (#68, #69).
+func ParseAndValidate(data []byte) (*Policy, error) {
+	var def api.PolicyDefinition
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&def); err != nil {
+		return nil, fmt.Errorf("parse policy YAML: %w", err)
+	}
+	if err := Validate(&def); err != nil {
+		return nil, err
+	}
+	return &Policy{def: def}, nil
+}
+
+// Validate checks that def satisfies the static policy rules in #68 and #69.
+func Validate(def *api.PolicyDefinition) error {
+	if def == nil {
+		return fmt.Errorf("policy is nil")
+	}
+	if def.SchemaVersion != api.SchemaVersionV1 {
+		return fmt.Errorf("unsupported policy schemaVersion %q (expected %q)", def.SchemaVersion, api.SchemaVersionV1)
+	}
+	if strings.TrimSpace(def.ID) == "" {
+		return fmt.Errorf("policy id is required")
+	}
+	if strings.TrimSpace(def.Version) == "" {
+		return fmt.Errorf("policy version is required")
+	}
+	if len(def.Capabilities) == 0 {
+		return fmt.Errorf("policy %q must declare at least one capability", def.ID)
+	}
+	declared := make(map[api.Capability]bool, len(def.Capabilities))
+	for _, capName := range def.Capabilities {
+		if !capName.IsValid() {
+			return fmt.Errorf("policy %q declares unknown capability %q", def.ID, capName)
+		}
+		if declared[capName] {
+			return fmt.Errorf("policy %q declares duplicate capability %q", def.ID, capName)
+		}
+		declared[capName] = true
+	}
+	if strings.TrimSpace(def.EvaluationDeadline) == "" {
+		return fmt.Errorf("policy %q evaluationDeadline is required", def.ID)
+	}
+	d, err := time.ParseDuration(def.EvaluationDeadline)
+	if err != nil || d <= 0 {
+		return fmt.Errorf("policy %q has invalid evaluationDeadline %q", def.ID, def.EvaluationDeadline)
+	}
+	def.ParsedDeadline = d
+
+	if len(def.Violations) == 0 {
+		return fmt.Errorf("policy %q must define at least one violation rule", def.ID)
+	}
+	if err := validateRuleMap(def.ID, "violation", def.Violations, declared); err != nil {
+		return err
+	}
+	return validateRuleMap(def.ID, "annotation", def.Annotations, declared)
+}
+
+func validateRuleMap(policyID, kind string, rules map[string]api.PolicyRule, declared map[api.Capability]bool) error {
+	for _, id := range slices.Sorted(maps.Keys(rules)) {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("policy %q has a %s with an empty id", policyID, kind)
+		}
+		expr, err := parseExpression(rules[id].When)
+		if err != nil {
+			return fmt.Errorf("policy %q %s %q: %w", policyID, kind, id, err)
+		}
+		for _, refCap := range expr.referencedCapabilities() {
+			if !refCap.IsValid() {
+				return fmt.Errorf("policy %q %s %q references unknown capability %q", policyID, kind, id, refCap)
+			}
+			if !declared[refCap] {
+				return fmt.Errorf("policy %q %s %q references undeclared capability %q", policyID, kind, id, refCap)
+			}
+		}
+	}
+	return nil
+}
+
+var (
+	findingAnyRe      = regexp.MustCompile(`^([a-z-]+)(?:\.checks\["([a-z-]+)"\])?\.findings\.any\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>\s*[a-zA-Z_][a-zA-Z0-9_]*\.([a-zA-Z_]+)\s*(==|!=)\s*"([^"]*)"\s*\)$`)
+	findingSizeRe     = regexp.MustCompile(`^([a-z-]+)(?:\.checks\["([a-z-]+)"\])?\.findings\.size\(\)\s*>\s*0$`)
+	providerRunExprRe = regexp.MustCompile(`^aggregateReport\.providerRuns\.any\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>\s*[a-zA-Z_][a-zA-Z0-9_]*\.(status|error\.code)\s*(==|!=)\s*"([^"]*)"\s*\)$`)
+	capStatusClauseRe = regexp.MustCompile(`^([a-z-]+)\.status\s*(==|!=)\s*"([^"]*)"$`)
+)
+
+type capStatusClause struct {
+	capability api.Capability
+	op         string
+	value      string
+}
+
+type parsedExpr struct {
+	target     string // "findings", "providerRuns", or "capStatus"
+	capability api.Capability
+	check      api.Check
+	field      string // "" for size() > 0
+	op         string
+	value      string
+	capClauses []capStatusClause
+}
+
+func (e *parsedExpr) referencedCapabilities() []api.Capability {
+	if e.target == "findings" {
+		return []api.Capability{e.capability}
+	}
+	if e.target == "capStatus" {
+		out := make([]api.Capability, 0, len(e.capClauses))
+		for _, c := range e.capClauses {
+			out = append(out, c.capability)
+		}
+		return out
+	}
+	return nil
+}
+
+func parseExpression(raw string) (*parsedExpr, error) {
+	norm := strings.Join(strings.Fields(raw), " ")
+	if norm == "" {
+		return nil, fmt.Errorf("missing 'when' expression")
+	}
+	if m := findingAnyRe.FindStringSubmatch(norm); m != nil {
+		chk := api.Check(m[2])
+		if chk != "" && !chk.IsValid() {
+			return nil, fmt.Errorf("unknown check %q in expression %q", chk, norm)
+		}
+		if m[3] != "severity" && m[3] != "type" && m[3] != "id" {
+			return nil, fmt.Errorf("unsupported finding field %q in expression %q", m[3], norm)
+		}
+		return &parsedExpr{
+			target:     "findings",
+			capability: api.Capability(m[1]),
+			check:      chk,
+			field:      m[3],
+			op:         m[4],
+			value:      m[5],
+		}, nil
+	}
+	if m := findingSizeRe.FindStringSubmatch(norm); m != nil {
+		chk := api.Check(m[2])
+		if chk != "" && !chk.IsValid() {
+			return nil, fmt.Errorf("unknown check %q in expression %q", chk, norm)
+		}
+		return &parsedExpr{
+			target:     "findings",
+			capability: api.Capability(m[1]),
+			check:      chk,
+		}, nil
+	}
+	if m := providerRunExprRe.FindStringSubmatch(norm); m != nil {
+		return &parsedExpr{
+			target: "providerRuns",
+			field:  m[1],
+			op:     m[2],
+			value:  m[3],
+		}, nil
+	}
+	parts := strings.Split(norm, "||")
+	clauses := make([]capStatusClause, 0, len(parts))
+	for _, part := range parts {
+		m := capStatusClauseRe.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			clauses = nil
+			break
+		}
+		clauses = append(clauses, capStatusClause{
+			capability: api.Capability(m[1]),
+			op:         m[2],
+			value:      m[3],
+		})
+	}
+	if len(clauses) > 0 {
+		return &parsedExpr{target: "capStatus", capClauses: clauses}, nil
+	}
+	return nil, fmt.Errorf("unsupported policy expression %q", norm)
+}
+
+type providerRunSummary struct {
+	provider  string
+	runID     string
+	status    api.CapabilityStatus
+	errorCode api.ErrorCode
+}
+
+// Evaluate runs the Policy against sub and returns a deterministic PolicyReport (#68, #72, #75).
+func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
+	def := p.Definition()
+	runs := summarizeSelectedRuns(sub.Reports)
+	capCoverage := computeCapabilityCoverage(def.Capabilities, sub.Reports)
+
+	violations, unresolvedViolations := evaluateRules(def.Violations, sub, runs, capCoverage)
+	annotations, _ := evaluateRules(def.Annotations, sub, runs, capCoverage)
+
+	verdict := api.VerdictSatisfied
+	if len(violations) > 0 {
+		verdict = api.VerdictViolated
+	} else if len(unresolvedViolations) > 0 {
+		verdict = api.VerdictUndetermined
+	}
+
+	return &api.PolicyReport{
+		SchemaVersion: api.SchemaVersionV1,
+		ID:            "policy-report-" + sub.ID,
+		SubmissionID:  sub.ID,
+		Policy: api.PolicyReportRef{
+			ID:      def.ID,
+			Version: def.Version,
+		},
+		Artifact:         sub.Artifact,
+		EvaluationStatus: api.EvaluationCompleted,
+		EvidenceStatus:   computeEvidenceStatus(sub.Reports, runs, unresolvedViolations),
+		PolicyVerdict:    verdict,
+		UnresolvedRules:  unresolvedViolations,
+		Violations:       violations,
+		Annotations:      annotations,
+	}
+}
+
+// summarizeSelectedRuns derives the status of each selected provider run from
+// sub.Reports. A report whose checks all failed with unsupported_artifact_input
+// represents a pre-execution compatibility exclusion (#71, #72) rather than a
+// selected provider run.
+func summarizeSelectedRuns(reports []api.ProviderReport) []providerRunSummary {
+	var runs []providerRunSummary
+	for _, rep := range reports {
+		var (
+			totalChecks     int
+			unsupportedOnly = true
+			hasEvaluated    bool
+			hasErrored      bool
+			allCapCompleted = len(rep.Capabilities) > 0
+			firstErrCode    api.ErrorCode
+		)
+		for _, capName := range slices.Sorted(maps.Keys(rep.Capabilities)) {
+			capRep := rep.Capabilities[capName]
+			if capRep.Status != api.CapabilityStatusCompleted {
+				allCapCompleted = false
+			}
+			for _, chkName := range slices.Sorted(maps.Keys(capRep.Checks)) {
+				totalChecks++
+				chk := capRep.Checks[chkName]
+				if chk.Error == nil || chk.Error.Code != api.ErrUnsupportedInput {
+					unsupportedOnly = false
+				}
+				switch chk.Status {
+				case api.CheckStatusEvaluated:
+					hasEvaluated = true
+				case api.CheckStatusErrored:
+					hasErrored = true
+					if firstErrCode == "" && chk.Error != nil {
+						firstErrCode = chk.Error.Code
+					}
+				}
+			}
+		}
+		if totalChecks > 0 && unsupportedOnly {
+			continue
+		}
+		status := api.CapabilityStatusUndetermined
+		switch {
+		case allCapCompleted:
+			status = api.CapabilityStatusCompleted
+		case hasEvaluated && hasErrored:
+			status = api.CapabilityStatusPartial
+		case hasErrored:
+			status = api.CapabilityStatusErrored
+		case hasEvaluated:
+			status = api.CapabilityStatusPartial
+		}
+		runs = append(runs, providerRunSummary{
+			provider:  rep.Provider,
+			runID:     rep.ProviderRunID,
+			status:    status,
+			errorCode: firstErrCode,
+		})
+	}
+	return runs
+}
+
+func computeCapabilityCoverage(declared []api.Capability, reports []api.ProviderReport) map[api.Capability]api.CapabilityStatus {
+	cov := make(map[api.Capability]api.CapabilityStatus, len(declared))
+	for _, capName := range declared {
+		var hasCompleted, hasPartial, hasErrored bool
+		for _, rep := range reports {
+			cr, ok := rep.Capabilities[capName]
+			if !ok {
+				continue
+			}
+			switch cr.Status {
+			case api.CapabilityStatusCompleted:
+				hasCompleted = true
+			case api.CapabilityStatusPartial:
+				hasPartial = true
+			case api.CapabilityStatusErrored:
+				hasErrored = true
+			}
+		}
+		switch {
+		case hasCompleted:
+			cov[capName] = api.CapabilityStatusCompleted
+		case hasPartial:
+			cov[capName] = api.CapabilityStatusPartial
+		case hasErrored:
+			cov[capName] = api.CapabilityStatusErrored
+		default:
+			cov[capName] = api.CapabilityStatusUndetermined
+		}
+	}
+	return cov
+}
+
+func computeEvidenceStatus(reports []api.ProviderReport, runs []providerRunSummary, unresolved []string) api.EvidenceStatus {
+	hasEvaluatedCheck := false
+	for _, rep := range reports {
+		for _, capRep := range rep.Capabilities {
+			for _, chk := range capRep.Checks {
+				if chk.Status == api.CheckStatusEvaluated {
+					hasEvaluatedCheck = true
+					break
+				}
+			}
+		}
+	}
+	if len(runs) == 0 || !hasEvaluatedCheck {
+		return api.EvidenceUnavailable
+	}
+	for _, r := range runs {
+		if r.status != api.CapabilityStatusCompleted {
+			return api.EvidencePartial
+		}
+	}
+	if len(unresolved) > 0 {
+		return api.EvidencePartial
+	}
+	return api.EvidenceComplete
+}
+
+func evaluateRules(
+	rules map[string]api.PolicyRule,
+	sub api.Submission,
+	runs []providerRunSummary,
+	capCoverage map[api.Capability]api.CapabilityStatus,
+) ([]api.TriggeredRule, []string) {
+	triggered := make([]api.TriggeredRule, 0)
+	var unresolved []string
+
+	for _, id := range slices.Sorted(maps.Keys(rules)) {
+		rule := rules[id]
+		expr, err := parseExpression(rule.When)
+		if err != nil {
+			unresolved = append(unresolved, id)
+			continue
+		}
+		matches, isUnresolved := evalSingleRule(expr, sub, runs, capCoverage)
+		if len(matches) > 0 {
+			triggered = append(triggered, api.TriggeredRule{
+				ID:          id,
+				Description: rule.Description,
+				Matches:     matches,
+			})
+		} else if isUnresolved {
+			unresolved = append(unresolved, id)
+		}
+	}
+	return triggered, unresolved
+}
+
+func evalSingleRule(
+	expr *parsedExpr,
+	sub api.Submission,
+	runs []providerRunSummary,
+	capCoverage map[api.Capability]api.CapabilityStatus,
+) ([]api.RuleMatch, bool) {
+	switch expr.target {
+	case "findings":
+		var matches []api.RuleMatch
+		checkEvaluated := false
+		for _, rep := range sub.Reports {
+			capRep, ok := rep.Capabilities[expr.capability]
+			if !ok {
+				continue
+			}
+			for _, chkName := range slices.Sorted(maps.Keys(capRep.Checks)) {
+				if expr.check != "" && chkName != expr.check {
+					continue
+				}
+				chkRep := capRep.Checks[chkName]
+				if chkRep.Status != api.CheckStatusEvaluated {
+					continue
+				}
+				checkEvaluated = true
+				for _, f := range chkRep.Findings {
+					if !matchFinding(f, expr) {
+						continue
+					}
+					art := sub.Artifact
+					if f.Artifact != nil {
+						art = *f.Artifact
+					}
+					matches = append(matches, api.RuleMatch{
+						Artifact: art,
+						Evidence: []api.RuleEvidence{{
+							Type:             api.EvidenceFinding,
+							Capability:       expr.capability,
+							Check:            chkName,
+							Provider:         rep.Provider,
+							ProviderRunID:    rep.ProviderRunID,
+							ProviderReportID: rep.ID,
+							FindingID:        f.ID,
+						}},
+					})
+				}
+			}
+		}
+		if len(matches) > 0 {
+			return matches, false
+		}
+		if expr.check != "" {
+			return nil, !checkEvaluated
+		}
+		return nil, capCoverage[expr.capability] != api.CapabilityStatusCompleted
+
+	case "providerRuns":
+		var matches []api.RuleMatch
+		for _, run := range runs {
+			actual := string(run.status)
+			if expr.field == "error.code" {
+				actual = string(run.errorCode)
+			}
+			if compareString(actual, expr.op, expr.value) {
+				matches = append(matches, api.RuleMatch{
+					Artifact: sub.Artifact,
+					Evidence: []api.RuleEvidence{{
+						Type:          api.EvidenceProviderRun,
+						Provider:      run.provider,
+						ProviderRunID: run.runID,
+						Status:        run.status,
+						ErrorCode:     run.errorCode,
+					}},
+				})
+			}
+		}
+		return matches, false
+
+	case "capStatus":
+		var matches []api.RuleMatch
+		for _, clause := range expr.capClauses {
+			if compareString(string(capCoverage[clause.capability]), clause.op, clause.value) {
+				matches = append(matches, api.RuleMatch{
+					Artifact: sub.Artifact,
+					Evidence: capabilityFailureEvidence(clause.capability, sub.Reports, runs),
+				})
+			}
+		}
+		return matches, false
+	}
+	return nil, false
+}
+
+func capabilityFailureEvidence(capName api.Capability, reports []api.ProviderReport, runs []providerRunSummary) []api.RuleEvidence {
+	var ev []api.RuleEvidence
+	for _, rep := range reports {
+		cr, ok := rep.Capabilities[capName]
+		if !ok || cr.Status == api.CapabilityStatusCompleted {
+			continue
+		}
+		var errCode api.ErrorCode
+		for _, chkName := range slices.Sorted(maps.Keys(cr.Checks)) {
+			if chk := cr.Checks[chkName]; chk.Error != nil && errCode == "" {
+				errCode = chk.Error.Code
+			}
+		}
+		ev = append(ev, api.RuleEvidence{
+			Type:          api.EvidenceProviderRun,
+			Capability:    capName,
+			Provider:      rep.Provider,
+			ProviderRunID: rep.ProviderRunID,
+			Status:        cr.Status,
+			ErrorCode:     errCode,
+		})
+	}
+	if len(ev) == 0 && len(runs) > 0 {
+		ev = append(ev, api.RuleEvidence{
+			Type:          api.EvidenceProviderRun,
+			Capability:    capName,
+			Provider:      runs[0].provider,
+			ProviderRunID: runs[0].runID,
+			Status:        runs[0].status,
+			ErrorCode:     runs[0].errorCode,
+		})
+	}
+	return ev
+}
+
+func matchFinding(f api.Finding, expr *parsedExpr) bool {
+	if expr.field == "" {
+		return true
+	}
+	switch expr.field {
+	case "severity":
+		return compareString(string(f.Severity), expr.op, expr.value)
+	case "type":
+		return compareString(string(f.Type), expr.op, expr.value)
+	case "id":
+		return compareString(f.ID, expr.op, expr.value)
+	default:
+		return false
+	}
+}
+
+func compareString(actual, op, expected string) bool {
+	switch op {
+	case "==":
+		return actual == expected
+	case "!=":
+		return actual != expected
+	default:
+		return false
+	}
+}

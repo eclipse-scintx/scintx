@@ -121,6 +121,11 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		if osvRep.Provider != osv.AdapterSlug || osvRep.ProviderRunID != sub.ID+"-osv-1" || osvRep.AdapterVersion == "" {
 			t.Fatalf("unexpected OSV provenance: %+v", osvRep)
 		}
+		if got.PolicyReport == nil || got.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			len(got.PolicyReport.Annotations) != 1 || got.PolicyReport.Annotations[0].ID != "needs-review" ||
+			len(got.PolicyReport.Annotations[0].Matches) != 2 {
+			t.Fatalf("expected satisfied policy report with needs-review annotation citing both providers, got %+v", got.PolicyReport)
+		}
 		osvFindings := vulnCheck(osvRep).Findings
 		if len(osvFindings) != 1 || osvFindings[0].ID != "GHSA-35jh-r3h4-6jhm" || osvFindings[0].Severity != api.SeverityHigh {
 			t.Fatalf("unexpected OSV findings: %+v", osvFindings)
@@ -149,6 +154,11 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 				t.Fatalf("expected no findings on clean package, got %v in %+v", ids, rep)
 			}
 		}
+		if cleanGot.PolicyReport == nil || cleanGot.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			cleanGot.PolicyReport.EvidenceStatus != api.EvidenceComplete ||
+			len(cleanGot.PolicyReport.Violations) != 0 || len(cleanGot.PolicyReport.Annotations) != 0 {
+			t.Fatalf("expected satisfied policy report with complete evidence on clean package, got %+v", cleanGot.PolicyReport)
+		}
 	})
 
 	t.Run("an ecosystem only OSV supports skips OSS Index (#96, #97)", func(t *testing.T) {
@@ -163,6 +173,9 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		fg := waitForStatus(t, store, genSub.ID, api.SubmissionFailed)
 		if fg.Attempts != 1 || fg.Reason != api.ReasonUnsupportedArtifact || len(fg.Reports) != 2 || !strings.Contains(vulnCheck(fg.Reports[osvReport]).Error.Message, `PURL ecosystem "generic"`) {
 			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %+v", fg.Reports)
+		}
+		if fg.PolicyReport == nil || fg.PolicyReport.PolicyVerdict != api.VerdictUndetermined || fg.PolicyReport.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("expected undetermined policy report on unsupported ecosystem, got %+v", fg.PolicyReport)
 		}
 	})
 

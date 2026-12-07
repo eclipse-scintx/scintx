@@ -115,6 +115,21 @@ func TestSubmissionAndStatus(t *testing.T) {
 			!slices.Equal(findings[0].Identifiers, []string{"GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"}) {
 			t.Fatalf("unexpected normalized findings: %+v", findings)
 		}
+		if polled.PolicyReport == nil || polled.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			len(polled.PolicyReport.Annotations) != 1 || polled.PolicyReport.Annotations[0].ID != "needs-review" {
+			t.Fatalf("unexpected policy report: %+v", polled.PolicyReport)
+		}
+		polRec := getPath(osvHandler, "/v1/submissions/"+created.ID+"/policy-report")
+		if polRec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK from GET /policy-report, got %d: %s", polRec.Code, polRec.Body.String())
+		}
+		var fetchedPolicyReport api.PolicyReport
+		if err := json.Unmarshal(polRec.Body.Bytes(), &fetchedPolicyReport); err != nil {
+			t.Fatal(err)
+		}
+		if fetchedPolicyReport.ID != polled.PolicyReport.ID || fetchedPolicyReport.PolicyVerdict != api.VerdictSatisfied {
+			t.Fatalf("unexpected GET /policy-report body: %+v", fetchedPolicyReport)
+		}
 	})
 
 	// The ID format is checked first, so a malformed ID never reaches the
