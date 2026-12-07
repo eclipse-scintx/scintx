@@ -109,27 +109,66 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 	return aggErr
 }
 
-// matchAdapters returns the registered adapters that support the artifact's
-// input type, ecosystem (for a PURL), and size limit (for uploaded content).
-// Registration order is kept.
+// declaredCapabilities returns the sorted capabilities in desc that declare at
+// least one check (#115).
+func declaredCapabilities(desc adapter.AdapterDescriptor) []adapter.Capability {
+	caps := make([]adapter.Capability, 0, len(desc.Capabilities))
+	for capName, capDesc := range desc.Capabilities {
+		if len(capDesc.Checks) > 0 {
+			caps = append(caps, capName)
+		}
+	}
+	slices.Sort(caps)
+	return caps
+}
+
+// supportsArtifact reports whether desc's schema version, declared
+// capabilities, and supported inputs cover artIn (#115).
+func supportsArtifact(desc adapter.AdapterDescriptor, artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType) bool {
+	if desc.SupportedSchemaVersion != "" && desc.SupportedSchemaVersion != api.SchemaVersionV1 {
+		return false
+	}
+	if len(declaredCapabilities(desc)) == 0 {
+		return false
+	}
+	if !slices.Contains(desc.SupportedInputs.Types, inputType) {
+		return false
+	}
+	switch inputType {
+	case adapter.InputTypePURL:
+		if len(desc.SupportedInputs.Ecosystems) > 0 {
+			purlType, err := api.PurlType(artIn.PURL)
+			if err != nil || !slices.Contains(desc.SupportedInputs.Ecosystems, adapter.Ecosystem(purlType)) {
+				return false
+			}
+		}
+	case adapter.InputTypeDigest:
+		if artIn.Digest == nil {
+			return false
+		}
+		if len(desc.SupportedInputs.DigestAlgorithms) > 0 &&
+			!slices.Contains(desc.SupportedInputs.DigestAlgorithms, adapter.DigestAlgorithm(artIn.Digest.Algorithm)) {
+			return false
+		}
+	case adapter.InputTypeContent:
+		if artIn.ContentMeta == nil {
+			return false
+		}
+		if desc.SupportedInputs.MaxContentBytes > 0 && artIn.ContentMeta.SizeBytes > desc.SupportedInputs.MaxContentBytes {
+			return false
+		}
+	}
+	return true
+}
+
+// matchAdapters returns the registered adapters whose declared capabilities
+// and input constraints cover the artifact. Registration order is kept.
 func (o *Orchestrator) matchAdapters(artIn adapter.ArtifactInput, inputType adapter.ArtifactInputType) []adapter.ProviderAdapter {
 	matched := make([]adapter.ProviderAdapter, 0, len(o.adapters))
 	for _, prov := range o.adapters {
-		desc := prov.Descriptor()
-		if !slices.Contains(desc.SupportedInputs.Types, inputType) {
-			continue
+		if supportsArtifact(prov.Descriptor(), artIn, inputType) {
+			matched = append(matched, prov)
 		}
-		if inputType == adapter.InputTypePURL && len(desc.SupportedInputs.Ecosystems) > 0 {
-			if purlType, pErr := api.PurlType(artIn.PURL); pErr != nil || !slices.Contains(desc.SupportedInputs.Ecosystems, adapter.Ecosystem(purlType)) {
-				continue
-			}
-		}
-		if inputType == adapter.InputTypeContent && desc.SupportedInputs.MaxContentBytes > 0 {
-			if artIn.ContentMeta == nil || artIn.ContentMeta.SizeBytes > desc.SupportedInputs.MaxContentBytes {
-				continue
-			}
-		}
-		matched = append(matched, prov)
 	}
 	return matched
 }
@@ -143,6 +182,17 @@ func (o *Orchestrator) recordUnsupportedInput(sub *api.Submission, artIn adapter
 	if inputType == adapter.InputTypePURL {
 		if purlType, pErr := api.PurlType(artIn.PURL); pErr == nil && purlType != "" {
 			unsupportedInput = fmt.Sprintf("PURL ecosystem %q", purlType)
+		}
+	}
+	if inputType == adapter.InputTypeDigest && artIn.Digest != nil {
+		for _, prov := range o.adapters {
+			desc := prov.Descriptor()
+			if slices.Contains(desc.SupportedInputs.Types, adapter.InputTypeDigest) &&
+				len(desc.SupportedInputs.DigestAlgorithms) > 0 &&
+				!slices.Contains(desc.SupportedInputs.DigestAlgorithms, adapter.DigestAlgorithm(artIn.Digest.Algorithm)) {
+				unsupportedInput = fmt.Sprintf("digest algorithm %q", artIn.Digest.Algorithm)
+				break
+			}
 		}
 	}
 	if inputType == adapter.InputTypeContent && artIn.ContentMeta != nil {
@@ -160,6 +210,9 @@ func (o *Orchestrator) recordUnsupportedInput(sub *api.Submission, artIn adapter
 	sub.Reports = make([]api.ProviderReport, 0, len(o.adapters))
 	for _, prov := range o.adapters {
 		desc := prov.Descriptor()
+		if len(declaredCapabilities(desc)) == 0 {
+			continue
+		}
 		sub.Reports = append(sub.Reports, adapter.NewErroredProviderReport(desc, providerRunID(sub.ID, desc, sub.Attempts), unmatchedErr))
 	}
 	return &adapter.AdapterError{Code: adapter.ErrUnsupportedInput, Message: "no configured provider adapter supports " + unsupportedInput}
