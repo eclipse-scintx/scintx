@@ -281,4 +281,24 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			t.Fatalf("unexpected unresolvedRules: %v", rep.UnresolvedRules)
 		}
 	})
+
+	t.Run("FinalizeDefault populates aggregate and policy reports and preserves pinned policy", func(t *testing.T) {
+		sub := api.Submission{
+			ID:       "submission-55555555555555555555555555555555",
+			Status:   api.SubmissionFailed,
+			Reason:   api.ReasonMaxAttemptsExceeded,
+			Artifact: art,
+			Policy:   &api.PolicyReportRef{ID: "custom-policy", Version: "2.0.0"},
+		}
+		FinalizeDefault(&sub)
+		if sub.AggregateReport == nil || sub.AggregateReport.Policy.ID != "custom-policy" {
+			t.Fatalf("expected AggregateReport with custom-policy, got %+v", sub.AggregateReport)
+		}
+		if sub.PolicyReport == nil || sub.PolicyReport.Policy.ID != "custom-policy" || sub.PolicyReport.Policy.Version != "2.0.0" {
+			t.Fatalf("expected PolicyReport with custom-policy 2.0.0, got %+v", sub.PolicyReport)
+		}
+		if sub.PolicyVerdict != api.VerdictUndetermined || sub.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("expected undetermined/unavailable, got verdict=%q evidence=%q", sub.PolicyVerdict, sub.EvidenceStatus)
+		}
+	})
 }
