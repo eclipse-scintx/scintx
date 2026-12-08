@@ -76,8 +76,8 @@ func TestAdversarialAdapterFailures(t *testing.T) {
 	// submission then fails, because no adapter ever answered.
 	t.Run("a permanent 402 next to a 429 is retried until the attempts run out", func(t *testing.T) {
 		got := submitAndFail(t, modeAuthVs429)
-		if got.Attempts != DefaultMaxAttempts || len(got.Reports) != 2 {
-			t.Fatalf("expected %d attempts and 2 reports on 402+429, got attempts=%d reports=%d", DefaultMaxAttempts, got.Attempts, len(got.Reports))
+		if got.Attempts != DefaultMaxAttempts || got.Reason != api.ReasonAllProvidersFailed || len(got.Reports) != 2 {
+			t.Fatalf("expected %d attempts, reason %q, and 2 reports on 402+429, got attempts=%d reason=%q reports=%d", DefaultMaxAttempts, api.ReasonAllProvidersFailed, got.Attempts, got.Reason, len(got.Reports))
 		}
 		if osvCalls.Load() != DefaultMaxAttempts || ossCalls.Load() != 1 {
 			t.Fatalf("expected %d OSV calls and 1 OSS Index call, got osv=%d oss=%d", DefaultMaxAttempts, osvCalls.Load(), ossCalls.Load())
@@ -118,7 +118,7 @@ func TestAdapterPanicIsRecoveredWithProvenance(t *testing.T) {
 
 	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
 	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
-	if got.Error != "internal execution error" || len(got.Reports) != 1 {
-		t.Fatalf("expected internal execution error and 1 provenance report on panic, got err=%q reports=%d", got.Error, len(got.Reports))
+	if got.Reason != api.ReasonInternalError || got.Error != "internal execution error" || len(got.Reports) != 1 {
+		t.Fatalf("expected internal_error reason, internal execution error, and 1 provenance report on panic, got reason=%q err=%q reports=%d", got.Reason, got.Error, len(got.Reports))
 	}
 }

@@ -42,7 +42,7 @@ func (o *Orchestrator) completeSubmission(sub api.Submission, status api.Submiss
 	completedSub := sub
 	if err := completedSub.TransitionTo(status, "", time.Now().UTC()); err != nil {
 		log.Error("cannot mark submission "+string(status), "error", err)
-		o.failSubmission(&sub, "internal execution error")
+		o.failSubmission(&sub, api.ReasonInternalError, "internal execution error")
 		return
 	}
 	err := o.saveWhileLeaseHeld(completedSub, leaseDeadline)
@@ -95,13 +95,15 @@ func (o *Orchestrator) saveWhileLeaseHeld(sub api.Submission, leaseDeadline time
 	}
 }
 
-// failSubmission records a terminal "failed" state with a public reason.
-func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
+// failSubmission records a terminal "failed" state with a completion reason and
+// a public error message.
+func (o *Orchestrator) failSubmission(sub *api.Submission, reason api.SubmissionReason, errMsg string) {
 	if sub.Status.IsTerminal() {
 		return
 	}
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
-	if err := sub.TransitionTo(api.SubmissionFailed, reason, time.Now().UTC()); err != nil {
+	sub.Reason = reason
+	if err := sub.TransitionTo(api.SubmissionFailed, errMsg, time.Now().UTC()); err != nil {
 		log.Error("cannot mark submission failed", "error", err)
 		return
 	}
@@ -165,9 +167,10 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	sub.Interruptions++
-	// Clear any reports produced before shutdown canceled the attempt so a
-	// "running" submission never exposes aborted attempt reports.
+	// Clear any reports or reason produced before shutdown canceled the
+	// attempt so a "running" submission never exposes aborted attempt state.
 	sub.Reports = nil
+	sub.Reason = ""
 	if err := o.store.PutSubmission(ctx, sub); err != nil {
 		if errors.Is(err, ErrStaleAttempt) {
 			return // A newer attempt owns the submission. Leave it alone.

@@ -83,6 +83,9 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	if !sub.Status.IsValid() {
 		return fmt.Errorf("invalid submission status %q", sub.Status)
 	}
+	if !sub.Reason.ValidFor(sub.Status) {
+		return fmt.Errorf("invalid submission reason %q for status %q", sub.Reason, sub.Status)
+	}
 	payload, err := json.Marshal(sub)
 	if err != nil {
 		return fmt.Errorf("marshal submission %s: %w", sub.ID, err)

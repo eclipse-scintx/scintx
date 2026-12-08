@@ -49,6 +49,46 @@ func (s SubmissionStatus) IsTerminal() bool {
 	return s == SubmissionCompleted || s == SubmissionPartial || s == SubmissionFailed
 }
 
+// SubmissionReason states why a submission reached its terminal status (#116).
+// It is empty while a submission is accepted or running, and set when the
+// submission reaches completed, partial, or failed.
+type SubmissionReason string
+
+const (
+	ReasonAllProvidersCompleted  SubmissionReason = "all_providers_completed"
+	ReasonPartialProviderFailure SubmissionReason = "partial_provider_failure"
+	ReasonAllProvidersFailed     SubmissionReason = "all_providers_failed"
+	ReasonUnsupportedArtifact    SubmissionReason = "unsupported_artifact"
+	ReasonNoProvidersConfigured  SubmissionReason = "no_providers_configured"
+	ReasonExecutionTimeout       SubmissionReason = "execution_timeout"
+	ReasonMaxAttemptsExceeded    SubmissionReason = "max_attempts_exceeded"
+	ReasonInternalError          SubmissionReason = "internal_error"
+)
+
+// terminalReasons maps each terminal status to the completion reasons it
+// allows. The first entry for each status is its default reason. Non-terminal
+// statuses have no entry and must keep an empty reason.
+var terminalReasons = map[SubmissionStatus][]SubmissionReason{
+	SubmissionCompleted: {ReasonAllProvidersCompleted},
+	SubmissionPartial:   {ReasonPartialProviderFailure},
+	SubmissionFailed: {
+		ReasonAllProvidersFailed,
+		ReasonUnsupportedArtifact,
+		ReasonNoProvidersConfigured,
+		ReasonExecutionTimeout,
+		ReasonMaxAttemptsExceeded,
+		ReasonInternalError,
+	},
+}
+
+// ValidFor reports whether r is a valid completion reason for status.
+func (r SubmissionReason) ValidFor(status SubmissionStatus) bool {
+	if !status.IsTerminal() {
+		return r == ""
+	}
+	return slices.Contains(terminalReasons[status], r)
+}
+
 // submissionNew is the status of a submission that was not accepted yet.
 const submissionNew SubmissionStatus = ""
 
@@ -79,6 +119,7 @@ type Submission struct {
 	SchemaVersion string           `json:"schemaVersion"`
 	ID            string           `json:"id"`
 	Status        SubmissionStatus `json:"status"`
+	Reason        SubmissionReason `json:"reason,omitempty"`
 	Attempts      int              `json:"attempts,omitempty"`
 	// Interruptions counts attempts that a graceful gateway shutdown cut
 	// short. Those attempts were not the submission's fault, so they do not
@@ -116,7 +157,15 @@ func (s *Submission) TransitionTo(next SubmissionStatus, errMsg string, at time.
 	if next != SubmissionFailed && errMsg != "" {
 		return fmt.Errorf("non-failed submission status %q cannot have an error reason", next)
 	}
+	reason := s.Reason
+	if next.IsTerminal() && reason == "" {
+		reason = terminalReasons[next][0]
+	}
+	if !reason.ValidFor(next) {
+		return fmt.Errorf("invalid submission reason %q for status %q", reason, next)
+	}
 	s.Status = next
+	s.Reason = reason
 	if next == SubmissionFailed {
 		s.Error = errMsg
 	} else {

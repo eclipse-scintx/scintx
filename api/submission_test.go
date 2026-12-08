@@ -25,6 +25,9 @@ func TestSubmissionStateMachineFailClosed(t *testing.T) {
 				t.Fatalf("TransitionTo(%s) failed: %v", next, err)
 			}
 		}
+		if sub.Reason != ReasonAllProvidersCompleted {
+			t.Fatalf("expected reason %q on completed submission, got %q", ReasonAllProvidersCompleted, sub.Reason)
+		}
 
 		if err := sub.TransitionTo(SubmissionFailed, "err", now); err == nil {
 			t.Fatal("expected error transitioning from completed to failed")
@@ -44,8 +47,8 @@ func TestSubmissionStateMachineFailClosed(t *testing.T) {
 		if err := partial.TransitionTo(SubmissionPartial, "", now); err != nil {
 			t.Fatalf("TransitionTo(partial) failed: %v", err)
 		}
-		if !partial.Status.IsTerminal() || partial.CompletedAt == nil || partial.Error != "" {
-			t.Fatalf("expected a terminal partial submission with completedAt and no error, got %+v", partial)
+		if !partial.Status.IsTerminal() || partial.Reason != ReasonPartialProviderFailure || partial.CompletedAt == nil || partial.Error != "" {
+			t.Fatalf("expected a terminal partial submission with reason, completedAt and no error, got %+v", partial)
 		}
 		if err := partial.TransitionTo(SubmissionCompleted, "", now); err == nil {
 			t.Fatal("expected error transitioning from partial to completed")
@@ -60,6 +63,23 @@ func TestSubmissionStateMachineFailClosed(t *testing.T) {
 		_ = sub.TransitionTo(SubmissionAccepted, "", now)
 		if err := sub.TransitionTo(SubmissionFailed, "", now); err == nil {
 			t.Fatal("expected error when transitioning to failed with empty errMsg")
+		}
+		if err := sub.TransitionTo(SubmissionFailed, "failed", now); err != nil {
+			t.Fatalf("TransitionTo(failed) failed: %v", err)
+		}
+		if sub.Reason != ReasonAllProvidersFailed {
+			t.Fatalf("expected default failed reason %q, got %q", ReasonAllProvidersFailed, sub.Reason)
+		}
+	})
+
+	t.Run("completion reason must match status", func(t *testing.T) {
+		nonTerminal := Submission{Reason: ReasonAllProvidersCompleted}
+		if err := nonTerminal.TransitionTo(SubmissionAccepted, "", now); err == nil {
+			t.Fatal("expected error when setting completion reason on accepted submission")
+		}
+		mismatched := Submission{Status: SubmissionRunning, Reason: ReasonExecutionTimeout}
+		if err := mismatched.TransitionTo(SubmissionCompleted, "", now); err == nil {
+			t.Fatal("expected error when setting failed reason on completed submission")
 		}
 	})
 }

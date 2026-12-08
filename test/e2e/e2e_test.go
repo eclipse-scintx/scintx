@@ -89,8 +89,8 @@ func TestGatewayE2E(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status != api.SubmissionCompleted || len(polled.Reports) != 2 {
-			t.Fatalf("status=%q reports=%d, want completed with 2 reports", polled.Status, len(polled.Reports))
+		if polled.Status != api.SubmissionCompleted || polled.Reason != api.ReasonAllProvidersCompleted || len(polled.Reports) != 2 {
+			t.Fatalf("status=%q reason=%q reports=%d, want completed with 2 reports", polled.Status, polled.Reason, len(polled.Reports))
 		}
 		osvRep := polled.Reports[0]
 		osvFinding := osvRep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings[0]

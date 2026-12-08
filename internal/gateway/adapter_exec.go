@@ -162,7 +162,7 @@ func (o *Orchestrator) recordUnsupportedInput(sub *api.Submission, artIn adapter
 		desc := prov.Descriptor()
 		sub.Reports = append(sub.Reports, adapter.NewErroredProviderReport(desc, providerRunID(sub.ID, desc, sub.Attempts), unmatchedErr))
 	}
-	return fmt.Errorf("no configured provider adapter supports %s", unsupportedInput)
+	return &adapter.AdapterError{Code: adapter.ErrUnsupportedInput, Message: "no configured provider adapter supports " + unsupportedInput}
 }
 
 // prepareAdapterArtifact returns the artifact for the adapters, with
