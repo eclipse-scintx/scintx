@@ -5,6 +5,7 @@
 package policy
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -20,6 +21,41 @@ func TestBaselineSecurityYAMLMatchesDefault(t *testing.T) {
 	}
 	if !reflect.DeepEqual(loaded.Definition(), Default().Definition()) {
 		t.Fatalf("baseline-security.yaml drifted from Default():\nloaded:  %+v\ndefault: %+v", loaded.Definition(), Default().Definition())
+	}
+}
+
+func TestLoadCatalogFromCustomDirectoryKeepsBaselineAndLoadsCustomPolicy(t *testing.T) {
+	dir := t.TempDir()
+	customYAML := `schemaVersion: "1"
+id: strict-high
+name: Strict High
+version: 2.0.0
+description: Reject high and critical vulnerabilities
+capabilities:
+  - vulnerabilities
+violations:
+  high-or-critical:
+    description: High vulnerability detected
+    when: vulnerabilities.findings.any(f => f.severity == "high")
+evaluationDeadline: 5m
+`
+	if err := os.WriteFile(filepath.Join(dir, "strict-high.yaml"), []byte(customYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := LoadCatalog(dir, DefaultPolicyID)
+	if err != nil {
+		t.Fatalf("LoadCatalog failed: %v", err)
+	}
+	if len(cat.List()) != 2 {
+		t.Fatalf("expected 2 policies in catalog (baseline-security + strict-high), got %d", len(cat.List()))
+	}
+	defPol, err := cat.Resolve("")
+	if err != nil || defPol.Definition().ID != DefaultPolicyID {
+		t.Fatalf("expected default policy %q, got %+v err=%v", DefaultPolicyID, defPol, err)
+	}
+	strictPol, err := cat.Resolve("strict-high")
+	if err != nil || strictPol.Definition().Version != "2.0.0" {
+		t.Fatalf("expected custom policy strict-high@2.0.0, got %+v err=%v", strictPol, err)
 	}
 }
 

@@ -107,7 +107,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 	}
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	uploadTimeout := cfg.Gateway.UploadReadTimeout()
-	cat, err := policy.LoadCatalog(cfg.Gateway.PolicyFile, cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy)
+	cat, err := policy.LoadCatalog(cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy)
 	if err != nil {
 		cat = policy.DefaultCatalog()
 	}

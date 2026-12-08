@@ -34,9 +34,10 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 
 WORKDIR /app
 
-# Copy compiled gateway binary, default read-only configuration, and writable /data dir.
+# Copy compiled gateway binary, default read-only configuration, policies, and writable /data dir.
 COPY --from=builder /out/scintx /scintx
 COPY --from=builder /src/gateway.yaml /app/gateway.yaml
+COPY --from=builder /src/policies /app/policies
 COPY --from=builder --chown=65532:65532 /out/data /data
 
 # Listen on every interface inside the container so "docker run -p" can reach

@@ -105,8 +105,9 @@ func runServe() error {
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
-	if _, err := policy.LoadCatalog(cfg.Gateway.PolicyFile, cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy); err != nil {
-		return fmt.Errorf("load policy: %w", err)
+	cat, err := policy.LoadCatalog(cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy)
+	if err != nil {
+		return fmt.Errorf("load policies: %w", err)
 	}
 
 	store, err := gateway.OpenStore(cfg.Storage.DSN)
@@ -141,7 +142,7 @@ func runServe() error {
 	}
 	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
 	srv := server.New(cfg, store, orch)
-	logStartup(cfg, cfgPath, adapters)
+	logStartup(cfg, cfgPath, cat, adapters)
 	warnAboutRiskyDefaults(cfg, orch, adapters)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -171,13 +172,21 @@ func runServe() error {
 // so a failure to bind still leaves a record of what was about to start.
 // Secrets stay out of these lines: the bearer token is only "bearer" or
 // "disabled", and the database location comes from gateway.DescribeStorage.
-func logStartup(cfg *config.Config, cfgPath string, adapters []adapter.ProviderAdapter) {
+func logStartup(cfg *config.Config, cfgPath string, cat *policy.Catalog, adapters []adapter.ProviderAdapter) {
 	slog.Info("starting Eclipse SCINTX gateway",
 		"version", cfg.Gateway.Version,
 		"instanceId", cfg.Gateway.InstanceID,
 		"go", runtime.Version(),
 	)
 	slog.Info("configuration", configLogAttrs(cfg, cfgPath)...)
+	for _, pol := range cat.List() {
+		slog.Info("loaded policy",
+			"policy", pol.ID,
+			"version", pol.Version,
+			"default", pol.ID == cat.DefaultID(),
+			"evaluationDeadline", pol.EvaluationDeadline,
+		)
+	}
 	for _, prov := range adapters {
 		if prov == nil {
 			continue
@@ -213,6 +222,8 @@ func configLogAttrs(cfg *config.Config, cfgPath string) []any {
 	}
 	return append(attrs,
 		"blobDir", cfg.Storage.BlobDir,
+		"policiesDir", cfg.Gateway.PoliciesDir,
+		"defaultPolicy", cfg.Gateway.DefaultPolicy,
 		"auth", authMode,
 	)
 }

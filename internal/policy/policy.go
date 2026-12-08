@@ -7,6 +7,7 @@ package policy
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -71,6 +72,12 @@ func Default() *Policy {
 	}
 }
 
+// DefaultPoliciesDir is the default directory searched for *.yaml / *.yml policies.
+const DefaultPoliciesDir = "policies"
+
+// DefaultPolicyID is the built-in default policy identifier.
+const DefaultPolicyID = "baseline-security"
+
 // Catalog holds loaded policies keyed by ID along with the gateway's default policy ID (#65, #68, #73).
 type Catalog struct {
 	policies  map[string]*Policy
@@ -84,6 +91,27 @@ func DefaultCatalog() *Catalog {
 		policies:  map[string]*Policy{def.def.ID: def},
 		defaultID: def.def.ID,
 	}
+}
+
+// DefaultID returns the catalog's configured default policy ID.
+func (c *Catalog) DefaultID() string {
+	if c == nil || c.defaultID == "" {
+		return DefaultPolicyID
+	}
+	return c.defaultID
+}
+
+// List returns the loaded PolicyDefinitions sorted by policy ID.
+func (c *Catalog) List() []api.PolicyDefinition {
+	if c == nil {
+		c = DefaultCatalog()
+	}
+	ids := slices.Sorted(maps.Keys(c.policies))
+	out := make([]api.PolicyDefinition, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, c.policies[id].def)
+	}
+	return out
 }
 
 // LoadDir reads and validates all *.yaml and *.yml policy files in dir (#68, #73).
@@ -111,39 +139,29 @@ func LoadDir(dir string) (map[string]*Policy, error) {
 		}
 		policies[pol.def.ID] = pol
 	}
-	if len(policies) == 0 {
-		return nil, fmt.Errorf("no policy files found in %q", dir)
-	}
 	return policies, nil
 }
 
-// LoadCatalog builds a validated Policy Catalog from optional policyFile,
-// policiesDir, and defaultPolicy settings (#68, #73).
-func LoadCatalog(policyFile, policiesDir, defaultPolicy string) (*Catalog, error) {
-	policies := make(map[string]*Policy)
-	if strings.TrimSpace(policiesDir) != "" {
-		dirPols, err := LoadDir(policiesDir)
+// LoadCatalog builds a validated Policy Catalog from policiesDir and defaultPolicy (#68, #73).
+// The built-in baseline-security policy is always available unless overridden by
+// a policy file with id "baseline-security" in policiesDir.
+func LoadCatalog(policiesDir, defaultPolicy string) (*Catalog, error) {
+	def := Default()
+	policies := map[string]*Policy{def.def.ID: def}
+
+	dir := strings.TrimSpace(policiesDir)
+	if dir != "" {
+		dirPols, err := LoadDir(dir)
 		if err != nil {
-			return nil, err
+			if dir != DefaultPoliciesDir || !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		} else {
+			maps.Copy(policies, dirPols)
 		}
-		maps.Copy(policies, dirPols)
-	}
-	if strings.TrimSpace(policyFile) != "" {
-		p, err := Load(policyFile)
-		if err != nil {
-			return nil, err
-		}
-		policies[p.def.ID] = p
-		if strings.TrimSpace(defaultPolicy) == "" {
-			defaultPolicy = p.def.ID
-		}
-	}
-	if len(policies) == 0 {
-		def := Default()
-		policies[def.def.ID] = def
 	}
 	if strings.TrimSpace(defaultPolicy) == "" {
-		defaultPolicy = Default().def.ID
+		defaultPolicy = DefaultPolicyID
 	}
 	if _, ok := policies[defaultPolicy]; !ok {
 		return nil, fmt.Errorf("default policy %q not found in loaded policies", defaultPolicy)
