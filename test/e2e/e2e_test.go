@@ -10,6 +10,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -35,8 +36,17 @@ func postJSON(t *testing.T, g *testGateway, path, body string) *http.Response {
 func TestGatewayE2E(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path == "/v1/query" {
+			if bytes.Contains(body, []byte("log4j-core")) {
+				_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-jfh8-c2jp-5v3q","aliases":["CVE-2021-44228"],"summary":"Log4Shell RCE","database_specific":{"severity":"CRITICAL"}}]}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","aliases":["CVE-2021-23337"],"summary":"Command Injection in lodash","database_specific":{"severity":"HIGH"}}]}`))
+			return
+		}
+		if bytes.Contains(body, []byte("log4j-core")) {
+			_, _ = w.Write([]byte(`[{"coordinates":"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1","vulnerabilities":[{"id":"sonatype-2021-44228","title":"Log4Shell RCE","cvssScore":10.0,"cve":"CVE-2021-44228"}]}]`))
 			return
 		}
 		_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[{"id":"sonatype-2021-0001","title":"Command Injection","cvssScore":7.4,"cve":"CVE-2021-23337"}]}]`))
@@ -63,7 +73,7 @@ func TestGatewayE2E(t *testing.T) {
 	})
 
 	var created api.Submission
-	t.Run("a valid artifact is accepted", func(t *testing.T) {
+	t.Run("a valid artifact is accepted and pins the active policy", func(t *testing.T) {
 		resp := postJSON(t, first, submissionsPath, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}`)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusAccepted {
@@ -72,6 +82,9 @@ func TestGatewayE2E(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
 			t.Fatal(err)
 		}
+		if created.Policy == nil || created.Policy.ID != "baseline-security" || created.Policy.Version != "1.0.0" {
+			t.Fatalf("expected pinned baseline-security@1.0.0 policy, got %+v", created.Policy)
+		}
 	})
 	first.orch.Wait()
 
@@ -79,7 +92,7 @@ func TestGatewayE2E(t *testing.T) {
 	first.stop()
 	second := startGateway(t, cfg, dsn, osvAd, ossAd)
 
-	t.Run("completed status and provider reports survive a restart", func(t *testing.T) {
+	t.Run("completed status, provider reports, aggregate report, and policy decision survive a restart", func(t *testing.T) {
 		resp, err := http.Get(second.url(submissionsPath + "/" + created.ID))
 		if err != nil {
 			t.Fatal(err)
@@ -91,6 +104,10 @@ func TestGatewayE2E(t *testing.T) {
 		}
 		if polled.Status != api.SubmissionCompleted || polled.Reason != api.ReasonAllProvidersCompleted || len(polled.Reports) != 2 {
 			t.Fatalf("status=%q reason=%q reports=%d, want completed with 2 reports", polled.Status, polled.Reason, len(polled.Reports))
+		}
+		if polled.PolicyVerdict != api.VerdictSatisfied || polled.EvidenceStatus != api.EvidenceComplete ||
+			polled.ProviderSummary == nil || polled.ProviderSummary.Selected != 2 || polled.ProviderSummary.Completed != 2 {
+			t.Fatalf("unexpected top-level summary fields: verdict=%q evidence=%q providers=%+v", polled.PolicyVerdict, polled.EvidenceStatus, polled.ProviderSummary)
 		}
 		osvRep := polled.Reports[0]
 		osvFinding := osvRep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings[0]
@@ -108,6 +125,66 @@ func TestGatewayE2E(t *testing.T) {
 			len(polled.PolicyReport.Annotations) != 1 || polled.PolicyReport.Annotations[0].ID != "needs-review" ||
 			len(polled.PolicyReport.Annotations[0].Matches) != 2 {
 			t.Fatalf("unexpected policy report after restart: %+v", polled.PolicyReport)
+		}
+
+		polResp, err := http.Get(second.url(submissionsPath + "/" + created.ID + "/policy-report"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer polResp.Body.Close()
+		if polResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /policy-report status=%d, want 200", polResp.StatusCode)
+		}
+		var polReport api.PolicyReport
+		if err := json.NewDecoder(polResp.Body).Decode(&polReport); err != nil {
+			t.Fatal(err)
+		}
+		if polReport.ID != polled.PolicyReport.ID || polReport.PolicyVerdict != api.VerdictSatisfied {
+			t.Fatalf("unexpected GET /policy-report: %+v", polReport)
+		}
+
+		aggResp, err := http.Get(second.url(submissionsPath + "/" + created.ID + "/aggregate-report"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer aggResp.Body.Close()
+		if aggResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /aggregate-report status=%d, want 200", aggResp.StatusCode)
+		}
+		var aggReport api.AggregateReport
+		if err := json.NewDecoder(aggResp.Body).Decode(&aggReport); err != nil {
+			t.Fatal(err)
+		}
+		if aggReport.Submission.ID != created.ID || len(aggReport.ProviderRuns) != 2 || len(aggReport.ProviderReports) != 2 {
+			t.Fatalf("unexpected GET /aggregate-report: %+v", aggReport)
+		}
+	})
+
+	t.Run("a critical vulnerability produces a violated policy decision with rule and evidence", func(t *testing.T) {
+		resp := postJSON(t, second, submissionsPath, `{"artifact":{"purl":"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST %s status=%d, want 202", submissionsPath, resp.StatusCode)
+		}
+		var sub api.Submission
+		if err := json.NewDecoder(resp.Body).Decode(&sub); err != nil {
+			t.Fatal(err)
+		}
+		second.orch.Wait()
+
+		polResp, err := http.Get(second.url(submissionsPath + "/" + sub.ID + "/policy-report"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer polResp.Body.Close()
+		var polReport api.PolicyReport
+		if err := json.NewDecoder(polResp.Body).Decode(&polReport); err != nil {
+			t.Fatal(err)
+		}
+		if polReport.PolicyVerdict != api.VerdictViolated || polReport.EvidenceStatus != api.EvidenceComplete ||
+			len(polReport.Violations) != 1 || polReport.Violations[0].ID != "critical-vulnerability" ||
+			len(polReport.Violations[0].Matches) != 2 {
+			t.Fatalf("expected critical-vulnerability violation with 2 provider matches, got %+v", polReport)
 		}
 	})
 

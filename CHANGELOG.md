@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- End-to-end M2-1 submission workflow:
+  - Provider dispatch filters adapters by schema version, declared capability
+    and digest coverage, and policy `capabilities`, `requested`, `allowlist`,
+    `denylist`, and `evaluationDeadline` (#115).
+  - Terminal submission completion `reason` (`all_providers_completed`,
+    `partial_provider_failure`, `all_providers_failed`,
+    `unsupported_artifact`, `no_providers_configured`, `execution_timeout`,
+    `max_attempts_exceeded`, `internal_error`) (#116).
+  - Normalized `ProviderReport` results (`api/report.go`,
+    `schema/provider-report.schema.json`) preserving finding identifiers,
+    severity, provider provenance, and backfilled capability/check statuses
+    (#117).
+  - Immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`,
+    `schema/aggregate-report.schema.json`) and YAML policy evaluation
+    (`policies/baseline-security.yaml`, `SCINTX_POLICIES_DIR`,
+    `SCINTX_DEFAULT_POLICY`) producing a `PolicyReport`
+    (`GET /v1/submissions/{id}/policy-report`,
+    `schema/policy-report.schema.json`) with `verdict` (`satisfied`,
+    `violated`, `undetermined`), `evidenceStatus` (`complete`, `partial`,
+    `unavailable`), and rule/finding evidence (#118, #119).
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
   (`formal/tla/leases`), and how uploaded bytes are stored, read, and

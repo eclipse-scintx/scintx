@@ -435,12 +435,45 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	}
 }
 
-// FinalizeDefault populates PolicyReport, EvidenceStatus, PolicyVerdict, and
-// ProviderSummary on sub using Default() when a submission fails at claim time
-// due to exhausted attempts.
+// FinalizeDefault populates AggregateReport, PolicyReport, EvidenceStatus,
+// PolicyVerdict, and ProviderSummary on sub when a submission fails at claim
+// time due to exhausted attempts.
 func FinalizeDefault(sub *api.Submission) {
 	pol := Default()
+	def := pol.Definition()
+	if sub.Policy == nil {
+		sub.Policy = &api.PolicyReportRef{ID: def.ID, Version: def.Version}
+	}
+	if sub.AggregateReport == nil {
+		sub.AggregateReport = &api.AggregateReport{
+			SchemaVersion: api.SchemaVersionV1,
+			ID:            "aggregate-" + sub.ID,
+			Submission: api.SubmissionRef{
+				ID:         sub.ID,
+				AcceptedAt: sub.AcceptedAt,
+			},
+			Artifact: sub.Artifact,
+			Gateway: api.GatewayInfo{
+				InstanceID: "gateway-001",
+				Version:    "0.1.0",
+				Configuration: api.GatewayConfigRef{
+					Revision:    "default",
+					SnapshotRef: "config-snapshot-default",
+				},
+			},
+			Policy: api.PolicySummary{
+				ID:                   sub.Policy.ID,
+				Version:              sub.Policy.Version,
+				Capabilities:         def.Capabilities,
+				EvaluationDeadlineMs: def.ParsedDeadline.Milliseconds(),
+			},
+			Providers:       []api.ProviderSelection{},
+			ProviderRuns:    []api.ProviderRun{},
+			ProviderReports: []api.ProviderReport{},
+		}
+	}
 	rep := pol.Evaluate(*sub)
+	rep.Policy = *sub.Policy
 	sub.PolicyReport = rep
 	sub.EvidenceStatus = rep.EvidenceStatus
 	sub.PolicyVerdict = rep.PolicyVerdict

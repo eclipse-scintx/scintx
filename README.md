@@ -58,6 +58,7 @@ To check that the image builds, starts, and reports healthy, run `make image-che
 - **Filesystem requirements:**
   - `/scintx`: Read-only gateway executable.
   - `/app/gateway.yaml`: Read-only default gateway configuration.
+  - `/app/policies`: Read-only built-in YAML policies directory (`baseline-security.yaml`).
   - `/data`: Writable directory (owned by `65532:65532`) for the default SQLite database (`file:/data/scintx.db`) and WAL files when using embedded SQLite storage. It also holds uploaded content under `/data/blobs` (`SCINTX_BLOB_DIR`), so it must be writable even when PostgreSQL is configured. The gateway checks this at startup and stops with a clear error if it cannot write there.
   - `/tmp`: Not used. A `multipart/form-data` upload is hashed and written to `/data/blobs` as it streams in. It is never buffered in memory. The container supports `--read-only` root filesystems when `/data` is mounted.
 
@@ -77,7 +78,7 @@ The gateway exposes HTTP health endpoints and a built-in CLI probe subcommand (`
 
 Configuration values resolve in precedence order (highest to lowest):
 
-1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_TLS_CERT_FILE`, `SCINTX_TLS_KEY_FILE`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
+1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_POLICIES_DIR`, `SCINTX_DEFAULT_POLICY`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_TLS_CERT_FILE`, `SCINTX_TLS_KEY_FILE`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
 2. **Gateway configuration file** (`gateway.yaml` or `SCINTX_CONFIG`)
 3. **Built-in defaults**
 
@@ -117,13 +118,15 @@ curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
   -d '{"artifact": {"purl": "pkg:npm/lodash@4.17.20"}}'
 ```
 
-### 2. Poll submission status (`GET /v1/submissions/{id}`)
+### 2. Poll submission status and fetch reports
 
 ```bash
 curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>
+curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>/policy-report
+curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>/aggregate-report
 ```
 
-The `reports` array of a scanned submission holds one report per provider, with the findings for each capability and check.
+The `reports` array of a scanned submission holds one normalized report per provider, preserving finding identifiers, severity, and provider provenance (`providerRunId`, `adapterVersion`). When a submission finishes, the gateway builds an `AggregateReport` and evaluates the pinned policy (`policies/baseline-security.yaml` by default, or the `policy` selected at submission time) to produce a `PolicyReport` with `verdict` (`satisfied`, `violated`, or `undetermined`), `evidenceStatus` (`complete`, `partial`, or `unavailable`), and the rules and evidence that produced it.
 
 A submission has three final states:
 
@@ -169,7 +172,6 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
   - Embedded SQLite supports a single gateway container instance; multi-replica deployments require PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`).
   - Multi-replica deployments must also mount one shared volume as the blob directory on every replica. Otherwise a worker on one replica cannot read a file that another replica received.
   - The blob directory has no size quota. Raising `SCINTX_MAX_CONTENT_BYTES` (or `gateway.maxContentBytes`, 64 MiB by default) automatically scales HTTP upload timeouts, worker execution timeouts, and stale-upload cleanup windows; plan disk space on `SCINTX_BLOB_DIR` and upstream reverse-proxy body/timeout limits to match (the gateway logs the active blob budget and derived timeout at startup when `maxContentBytes` exceeds 64 MiB).
-  - Aggregation across providers and policy evaluation are staged in subsequent releases. A report lists each provider's findings; the gateway does not yet turn them into one verdict.
   - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. An error from one provider does not fail the submission when another provider answered: the submission ends as `partial`, and that provider's report is marked `errored`. A `completed` status never appears for an artifact nobody checked, and never when a provider failed.
   - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.
