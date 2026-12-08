@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // The two "find" queries below find the next claimable row. They have names
@@ -127,6 +128,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 			return api.Submission{}, queueEmpty, err
 		}
+		policy.FinalizeDefault(&sub)
 		newLease = ""
 		completedAt = sql.NullString{
 			String: formatTimestampUTC(*sub.CompletedAt),

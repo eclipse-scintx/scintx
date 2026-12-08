@@ -81,5 +81,13 @@ func TestSubmissionStateMachineFailClosed(t *testing.T) {
 		if err := mismatched.TransitionTo(SubmissionCompleted, "", now); err == nil {
 			t.Fatal("expected error when setting failed reason on completed submission")
 		}
+		withReportOnActive := Submission{PolicyReport: &PolicyReport{PolicyVerdict: VerdictSatisfied}}
+		if err := withReportOnActive.TransitionTo(SubmissionAccepted, "", now); err == nil {
+			t.Fatal("expected error when setting policy report on non-terminal submission")
+		}
+		badVerdict := Submission{Status: SubmissionRunning, PolicyReport: &PolicyReport{PolicyVerdict: "invalid"}}
+		if err := badVerdict.TransitionTo(SubmissionCompleted, "", now); err == nil {
+			t.Fatal("expected error when setting invalid policy verdict")
+		}
 	})
 }

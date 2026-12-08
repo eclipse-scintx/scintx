@@ -1,0 +1,284 @@
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
+//
+// SPDX-License-Identifier: EPL-2.0
+
+package policy
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/eclipse-scintx/scintx/api"
+)
+
+func TestBaselineSecurityYAMLMatchesDefault(t *testing.T) {
+	loaded, err := Load(filepath.Join("..", "..", "policies", "baseline-security.yaml"))
+	if err != nil {
+		t.Fatalf("Load(baseline-security.yaml) failed: %v", err)
+	}
+	if !reflect.DeepEqual(loaded.Definition(), Default().Definition()) {
+		t.Fatalf("baseline-security.yaml drifted from Default():\nloaded:  %+v\ndefault: %+v", loaded.Definition(), Default().Definition())
+	}
+}
+
+func TestLoadCatalogFromCustomDirectoryKeepsBaselineAndLoadsCustomPolicy(t *testing.T) {
+	dir := t.TempDir()
+	customYAML := `schemaVersion: "1"
+id: strict-high
+name: Strict High
+version: 2.0.0
+description: Reject high and critical vulnerabilities
+capabilities:
+  - vulnerabilities
+violations:
+  high-or-critical:
+    description: High vulnerability detected
+    when: vulnerabilities.findings.any(f => f.severity == "high")
+evaluationDeadline: 5m
+`
+	if err := os.WriteFile(filepath.Join(dir, "strict-high.yaml"), []byte(customYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := LoadCatalog(dir, DefaultPolicyID)
+	if err != nil {
+		t.Fatalf("LoadCatalog failed: %v", err)
+	}
+	if len(cat.List()) != 2 {
+		t.Fatalf("expected 2 policies in catalog (baseline-security + strict-high), got %d", len(cat.List()))
+	}
+	defPol, err := cat.Resolve("")
+	if err != nil || defPol.Definition().ID != DefaultPolicyID {
+		t.Fatalf("expected default policy %q, got %+v err=%v", DefaultPolicyID, defPol, err)
+	}
+	strictPol, err := cat.Resolve("strict-high")
+	if err != nil || strictPol.Definition().Version != "2.0.0" {
+		t.Fatalf("expected custom policy strict-high@2.0.0, got %+v err=%v", strictPol, err)
+	}
+}
+
+func TestValidateRejectsInvalidPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "undeclared capability referenced in violation",
+			yaml: `schemaVersion: "1"
+id: bad-policy
+name: Bad
+version: 1.0.0
+capabilities: [vulnerabilities]
+violations:
+  malware-check:
+    description: References threats without declaring it
+    when: threats.checks["malware"].findings.size() > 0
+evaluationDeadline: 30s
+`,
+		},
+		{
+			name: "missing capabilities",
+			yaml: `schemaVersion: "1"
+id: no-caps
+name: Bad
+version: 1.0.0
+capabilities: []
+violations:
+  incomplete:
+    description: Incomplete
+    when: aggregateReport.providerRuns.any(r => r.status != "completed")
+evaluationDeadline: 30s
+`,
+		},
+		{
+			name: "unsupported expression syntax",
+			yaml: `schemaVersion: "1"
+id: bad-expr
+name: Bad
+version: 1.0.0
+capabilities: [vulnerabilities]
+violations:
+  bad:
+    description: Invalid expression
+    when: vulnerabilities.findings.invalid()
+evaluationDeadline: 30s
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseAndValidate([]byte(tc.yaml)); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
+	pol := Default()
+	art := api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}
+
+	cleanOSVReport := api.ProviderReport{
+		SchemaVersion:  api.SchemaVersionV1,
+		ID:             "report-sub-1-osv-1",
+		ProviderRunID:  "sub-1-osv-1",
+		Provider:       "osv",
+		AdapterVersion: "0.1.0",
+		Capabilities: map[api.Capability]api.CapabilityReport{
+			api.CapabilityThreats: {
+				Status: api.CapabilityStatusCompleted,
+				Checks: map[api.Check]api.CheckReport{
+					api.CheckMalware: {Status: api.CheckStatusEvaluated, Findings: []api.Finding{}},
+				},
+			},
+			api.CapabilityVulnerabilities: {
+				Status: api.CapabilityStatusCompleted,
+				Checks: map[api.Check]api.CheckReport{
+					api.CheckKnownVulnerabilities: {Status: api.CheckStatusEvaluated, Findings: []api.Finding{}},
+				},
+			},
+		},
+	}
+
+	t.Run("clean completed evidence yields satisfied with no violations or annotations", func(t *testing.T) {
+		rep := pol.Evaluate(api.Submission{
+			ID:       "submission-11111111111111111111111111111111",
+			Status:   api.SubmissionCompleted,
+			Reason:   api.ReasonAllProvidersCompleted,
+			Artifact: art,
+			Reports:  []api.ProviderReport{cleanOSVReport},
+		})
+		if rep.PolicyVerdict != api.VerdictSatisfied || rep.EvidenceStatus != api.EvidenceComplete {
+			t.Fatalf("got verdict=%q evidenceStatus=%q, want satisfied/complete", rep.PolicyVerdict, rep.EvidenceStatus)
+		}
+		if len(rep.Violations) != 0 || len(rep.Annotations) != 0 || len(rep.UnresolvedRules) != 0 {
+			t.Fatalf("expected empty violations/annotations/unresolved, got %+v", rep)
+		}
+	})
+
+	t.Run("high severity finding triggers needs-review annotation while keeping satisfied verdict", func(t *testing.T) {
+		highReport := cleanOSVReport
+		highReport.Capabilities = map[api.Capability]api.CapabilityReport{
+			api.CapabilityThreats: cleanOSVReport.Capabilities[api.CapabilityThreats],
+			api.CapabilityVulnerabilities: {
+				Status: api.CapabilityStatusCompleted,
+				Checks: map[api.Check]api.CheckReport{
+					api.CheckKnownVulnerabilities: {
+						Status: api.CheckStatusEvaluated,
+						Findings: []api.Finding{{
+							ID:       "GHSA-35jh-r3h4-6jhm",
+							Type:     api.FindingTypeVulnerability,
+							Severity: api.SeverityHigh,
+							Title:    "Command Injection",
+						}},
+					},
+				},
+			},
+		}
+		rep := pol.Evaluate(api.Submission{
+			ID:       "submission-22222222222222222222222222222222",
+			Status:   api.SubmissionCompleted,
+			Reason:   api.ReasonAllProvidersCompleted,
+			Artifact: art,
+			Reports:  []api.ProviderReport{highReport},
+		})
+		if rep.PolicyVerdict != api.VerdictSatisfied || len(rep.Violations) != 0 {
+			t.Fatalf("expected satisfied with 0 violations, got %+v", rep)
+		}
+		if len(rep.Annotations) != 1 || rep.Annotations[0].ID != "needs-review" ||
+			len(rep.Annotations[0].Matches) != 1 || rep.Annotations[0].Matches[0].Evidence[0].FindingID != "GHSA-35jh-r3h4-6jhm" {
+			t.Fatalf("expected needs-review annotation with GHSA-35jh-r3h4-6jhm evidence, got %+v", rep.Annotations)
+		}
+	})
+
+	t.Run("critical vulnerability and incomplete provider run trigger violated with finding and providerRun evidence", func(t *testing.T) {
+		critReport := cleanOSVReport
+		critReport.Capabilities = map[api.Capability]api.CapabilityReport{
+			api.CapabilityThreats: cleanOSVReport.Capabilities[api.CapabilityThreats],
+			api.CapabilityVulnerabilities: {
+				Status: api.CapabilityStatusCompleted,
+				Checks: map[api.Check]api.CheckReport{
+					api.CheckKnownVulnerabilities: {
+						Status: api.CheckStatusEvaluated,
+						Findings: []api.Finding{{
+							ID:       "CVE-2026-9999",
+							Type:     api.FindingTypeVulnerability,
+							Severity: api.SeverityCritical,
+							Title:    "RCE",
+						}},
+					},
+				},
+			},
+		}
+		failedOSSReport := api.ProviderReport{
+			SchemaVersion:  api.SchemaVersionV1,
+			ID:             "report-sub-3-ossindex-1",
+			ProviderRunID:  "sub-3-ossindex-1",
+			Provider:       "ossindex",
+			AdapterVersion: "0.1.0",
+			Capabilities: map[api.Capability]api.CapabilityReport{
+				api.CapabilityVulnerabilities: {
+					Status: api.CapabilityStatusErrored,
+					Checks: map[api.Check]api.CheckReport{
+						api.CheckKnownVulnerabilities: {
+							Status: api.CheckStatusErrored,
+							Error:  &api.AdapterError{Code: api.ErrRateLimited, Message: "429", Retryable: true},
+						},
+					},
+				},
+			},
+		}
+		rep := pol.Evaluate(api.Submission{
+			ID:       "submission-33333333333333333333333333333333",
+			Status:   api.SubmissionPartial,
+			Reason:   api.ReasonPartialProviderFailure,
+			Artifact: art,
+			Reports:  []api.ProviderReport{critReport, failedOSSReport},
+		})
+		if rep.PolicyVerdict != api.VerdictViolated || rep.EvidenceStatus != api.EvidencePartial {
+			t.Fatalf("expected violated/partial, got verdict=%q evidence=%q", rep.PolicyVerdict, rep.EvidenceStatus)
+		}
+		if len(rep.Violations) != 2 || rep.Violations[0].ID != "critical-vulnerability" || rep.Violations[1].ID != "provider-run-incomplete" {
+			t.Fatalf("expected critical-vulnerability and provider-run-incomplete violations, got %+v", rep.Violations)
+		}
+		runEv := rep.Violations[1].Matches[0].Evidence[0]
+		if runEv.Type != api.EvidenceProviderRun || runEv.Provider != "ossindex" || runEv.ErrorCode != api.ErrRateLimited {
+			t.Fatalf("unexpected providerRun evidence: %+v", runEv)
+		}
+	})
+
+	t.Run("unsupported artifact or missing capability evidence yields undetermined", func(t *testing.T) {
+		unsupportedReport := api.ProviderReport{
+			SchemaVersion:  api.SchemaVersionV1,
+			ID:             "report-sub-4-osv-1",
+			ProviderRunID:  "sub-4-osv-1",
+			Provider:       "osv",
+			AdapterVersion: "0.1.0",
+			Capabilities: map[api.Capability]api.CapabilityReport{
+				api.CapabilityVulnerabilities: {
+					Status: api.CapabilityStatusErrored,
+					Checks: map[api.Check]api.CheckReport{
+						api.CheckKnownVulnerabilities: {
+							Status: api.CheckStatusErrored,
+							Error:  &api.AdapterError{Code: api.ErrUnsupportedInput, Message: "unsupported"},
+						},
+					},
+				},
+			},
+		}
+		rep := pol.Evaluate(api.Submission{
+			ID:       "submission-44444444444444444444444444444444",
+			Status:   api.SubmissionFailed,
+			Reason:   api.ReasonUnsupportedArtifact,
+			Artifact: art,
+			Reports:  []api.ProviderReport{unsupportedReport},
+		})
+		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("expected undetermined/unavailable on unsupported artifact, got verdict=%q evidence=%q", rep.PolicyVerdict, rep.EvidenceStatus)
+		}
+		if !slices.Equal(rep.UnresolvedRules, []string{"critical-vulnerability", "known-malware"}) {
+			t.Fatalf("unexpected unresolvedRules: %v", rep.UnresolvedRules)
+		}
+	})
+}

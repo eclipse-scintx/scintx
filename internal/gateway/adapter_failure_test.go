@@ -68,7 +68,12 @@ func TestAdversarialAdapterFailures(t *testing.T) {
 		t.Helper()
 		mode.Store(serverMode)
 		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
-		return waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+		got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+		if got.PolicyReport == nil || got.PolicyReport.PolicyVerdict != api.VerdictViolated ||
+			len(got.PolicyReport.Violations) != 1 || got.PolicyReport.Violations[0].ID != "provider-run-incomplete" {
+			t.Fatalf("expected violated policy report with provider-run-incomplete on failed submission, got %+v", got.PolicyReport)
+		}
+		return got
 	}
 
 	// A permanent error of one adapter does not fail the submission by

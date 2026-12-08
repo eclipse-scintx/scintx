@@ -41,14 +41,23 @@ const noExecutorReason = "no provider adapters are configured; the artifact was 
 //
 // decideOutcome (attempt_outcome.go) picks how the attempt ends.
 func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Submission, claimedAt time.Time) {
-	// Start each claimed attempt with a clean report slice and reason so
-	// they are persisted only when this attempt reaches a terminal state.
+	// Start each claimed attempt with a clean report slice, reason, and
+	// policy report so they are persisted only when this attempt reaches a
+	// terminal state.
 	sub.Reports = nil
 	sub.Reason = ""
+	sub.ProviderSummary = nil
+	sub.EvidenceStatus = ""
+	sub.PolicyVerdict = ""
+	sub.AggregateReport = nil
+	sub.PolicyReport = nil
 
 	maxDur := o.maxExecutionDuration
 	if maxDur <= 0 {
 		maxDur = DefaultMaxExecutionDuration
+	}
+	if polDef := o.policyFor(sub).Definition(); polDef.ParsedDeadline > 0 && polDef.ParsedDeadline < maxDur {
+		maxDur = polDef.ParsedDeadline
 	}
 
 	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)

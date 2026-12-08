@@ -91,7 +91,7 @@ SUB_JSON="$(curl -fsS -X POST "${DEMO_URL}/v1/submissions" \
   -d '{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}')"
 printf '%s\n' "${SUB_JSON}"
 
-SUB_ID="$(printf '%s' "${SUB_JSON}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+SUB_ID="$(printf '%s' "${SUB_JSON}" | sed -n 's/^{"schemaVersion":"[^"]*","id":"\([^"]*\)".*/\1/p')"
 
 # Poll until the submission reaches a final status ("completed", "partial",
 # or "failed"). "partial" means one provider answered and another failed.
@@ -123,6 +123,14 @@ if [[ "${STATUS}" == "partial" ]]; then
   log "note: status is partial; one provider failed, see the errored report above"
 fi
 log "submission ${STATUS}: the OSV adapter scanned the artifact"
+
+log "4b. Retrieve policy report (GET /v1/submissions/${SUB_ID}/policy-report)"
+curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}/policy-report"
+printf '\n'
+
+log "4c. Retrieve aggregate report (GET /v1/submissions/${SUB_ID}/aggregate-report)"
+curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}/aggregate-report"
+printf '\n'
 
 log "5. Restart gateway and verify submission persists in SQLite across restart"
 kill "${GW_PID}" >/dev/null 2>&1 || true

@@ -46,6 +46,10 @@ type GatewaySettings struct {
 	// address or a reverse proxy that ends TLS.
 	TLSCertFile string `yaml:"tlsCertFile" json:"tlsCertFile"`
 	TLSKeyFile  string `yaml:"tlsKeyFile" json:"tlsKeyFile"`
+	// PoliciesDir is the directory of YAML policy files loaded at startup (#68, #73).
+	// DefaultPolicy names the policy ID used when a submission omits policy.
+	PoliciesDir   string `yaml:"policiesDir" json:"policiesDir"`
+	DefaultPolicy string `yaml:"defaultPolicy" json:"defaultPolicy"`
 }
 
 // TLSEnabled reports whether the gateway serves HTTPS.
@@ -116,6 +120,8 @@ func Default() *Config {
 			ListenAddr:      "127.0.0.1:8080",
 			MaxContentBytes: api.DefaultMaxContentBytes,
 			Workers:         DefaultWorkers(),
+			PoliciesDir:     "policies",
+			DefaultPolicy:   "baseline-security",
 		},
 		Storage: StorageSettings{
 			DSN:     "file:data/scintx.db",
@@ -196,6 +202,12 @@ func applyEnvOverrides(cfg *Config) error {
 	}
 	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_KEY_FILE")); v != "" {
 		cfg.Gateway.TLSKeyFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_POLICIES_DIR")); v != "" {
+		cfg.Gateway.PoliciesDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_DEFAULT_POLICY")); v != "" {
+		cfg.Gateway.DefaultPolicy = v
 	}
 
 	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")

@@ -121,6 +121,11 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		if osvRep.Provider != osv.AdapterSlug || osvRep.ProviderRunID != sub.ID+"-osv-1" || osvRep.AdapterVersion == "" {
 			t.Fatalf("unexpected OSV provenance: %+v", osvRep)
 		}
+		if got.PolicyReport == nil || got.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			len(got.PolicyReport.Annotations) != 1 || got.PolicyReport.Annotations[0].ID != "needs-review" ||
+			len(got.PolicyReport.Annotations[0].Matches) != 2 {
+			t.Fatalf("expected satisfied policy report with needs-review annotation citing both providers, got %+v", got.PolicyReport)
+		}
 		osvFindings := vulnCheck(osvRep).Findings
 		if len(osvFindings) != 1 || osvFindings[0].ID != "GHSA-35jh-r3h4-6jhm" || osvFindings[0].Severity != api.SeverityHigh {
 			t.Fatalf("unexpected OSV findings: %+v", osvFindings)
@@ -149,6 +154,11 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 				t.Fatalf("expected no findings on clean package, got %v in %+v", ids, rep)
 			}
 		}
+		if cleanGot.PolicyReport == nil || cleanGot.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			cleanGot.PolicyReport.EvidenceStatus != api.EvidenceComplete ||
+			len(cleanGot.PolicyReport.Violations) != 0 || len(cleanGot.PolicyReport.Annotations) != 0 {
+			t.Fatalf("expected satisfied policy report with complete evidence on clean package, got %+v", cleanGot.PolicyReport)
+		}
 	})
 
 	t.Run("an ecosystem only OSV supports skips OSS Index (#96, #97)", func(t *testing.T) {
@@ -164,10 +174,13 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		if fg.Attempts != 1 || fg.Reason != api.ReasonUnsupportedArtifact || len(fg.Reports) != 2 || !strings.Contains(vulnCheck(fg.Reports[osvReport]).Error.Message, `PURL ecosystem "generic"`) {
 			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %+v", fg.Reports)
 		}
+		if fg.PolicyReport == nil || fg.PolicyReport.PolicyVerdict != api.VerdictUndetermined || fg.PolicyReport.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("expected undetermined policy report on unsupported ecosystem, got %+v", fg.PolicyReport)
+		}
 	})
 
 	t.Run("a malformed PURL does not match ecosystem-scoped adapters", func(t *testing.T) {
-		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL); len(matched) != 0 {
+		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL, api.PolicyDefinition{}); len(matched) != 0 {
 			t.Fatalf("expected no adapters to match a malformed PURL, got %d", len(matched))
 		}
 	})
@@ -442,6 +455,29 @@ func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
 		failed := waitForStatus(t, s2, sub2.ID, api.SubmissionFailed)
 		if len(failed.Reports) != 1 || vulnCheck(failed.Reports[0]).Status != adapter.CheckStatusErrored {
 			t.Fatalf("expected empty capability report to fail closed with errored report, got %+v", failed)
+		}
+	})
+
+	t.Run("policy denylist excludes denied provider", func(t *testing.T) {
+		deniedAdapter := stubSpecAdapter{
+			desc: adapter.AdapterDescriptor{
+				Slug:                   "acme",
+				AdapterVersion:         "0.1.0",
+				SupportedSchemaVersion: api.SchemaVersionV1,
+				SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+				Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+					adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+				},
+			},
+		}
+		s3 := NewMemoryStore()
+		o3 := NewOrchestratorWithAdapters(config.Default(), s3, nil, deniedAdapter, multiCapAdapter)
+		defer o3.Shutdown()
+
+		sub3 := mustSubmit(t, o3, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		got3 := waitForStatus(t, s3, sub3.ID, api.SubmissionCompleted)
+		if len(got3.Reports) != 1 || got3.Reports[0].Provider != "multi-scanner" {
+			t.Fatalf("expected denylisted acme adapter to be excluded, got %+v", got3.Reports)
 		}
 	})
 }

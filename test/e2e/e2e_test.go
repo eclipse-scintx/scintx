@@ -104,6 +104,11 @@ func TestGatewayE2E(t *testing.T) {
 			ossFinding.Severity != api.SeverityHigh || !slices.Equal(ossFinding.Identifiers, []string{"sonatype-2021-0001", "CVE-2021-23337"}) {
 			t.Fatalf("unexpected OSS Index report after restart: %+v", ossRep)
 		}
+		if polled.PolicyReport == nil || polled.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			len(polled.PolicyReport.Annotations) != 1 || polled.PolicyReport.Annotations[0].ID != "needs-review" ||
+			len(polled.PolicyReport.Annotations[0].Matches) != 2 {
+			t.Fatalf("unexpected policy report after restart: %+v", polled.PolicyReport)
+		}
 	})
 
 	t.Run("an invalid PURL is refused with 422", func(t *testing.T) {

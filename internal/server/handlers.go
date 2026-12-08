@@ -24,6 +24,7 @@ const maxJSONBodyBytes = 1 << 20
 
 type createSubmissionRequest struct {
 	Artifact api.ArtifactInput `json:"artifact"`
+	Policy   string            `json:"policy,omitempty"`
 	// content is the staged file of a multipart upload. It is nil for JSON
 	// requests. It is unexported, so a JSON body can never set it.
 	content blob.Upload
@@ -113,9 +114,9 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// SubmitWithContent takes over the staged upload (nil for JSON requests).
+	// SubmitWithPolicy takes over the staged upload (nil for JSON requests).
 	// It keeps the bytes on success and deletes them on every error.
-	sub, err := s.orchestrator.SubmitWithContent(r.Context(), req.Artifact, req.content)
+	sub, err := s.orchestrator.SubmitWithPolicy(r.Context(), req.Artifact, req.content, req.Policy)
 	if err != nil {
 		if errors.Is(err, api.ErrValidation) {
 			writeProblem(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
@@ -179,4 +180,52 @@ func (s *Server) handleGetSubmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sub)
+}
+
+// handleGetAggregateReport handles GET /v1/submissions/{id}/aggregate-report (#68).
+func (s *Server) handleGetAggregateReport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !api.IsValidSubmissionID(id) {
+		writeProblem(w, http.StatusBadRequest, "bad_request", "invalid submission id format")
+		return
+	}
+	sub, ok, err := s.store.GetSubmission(r.Context(), id)
+	if err != nil {
+		writeHiddenError(w, slog.LevelError, "read submission failed", err,
+			storageError("the submission could not be read"), "id", id)
+		return
+	}
+	if !ok {
+		writeProblem(w, http.StatusNotFound, "not_found", "submission not found")
+		return
+	}
+	if sub.AggregateReport == nil {
+		writeProblem(w, http.StatusConflict, "report_not_ready", "aggregate report is not ready yet")
+		return
+	}
+	writeJSON(w, http.StatusOK, sub.AggregateReport)
+}
+
+// handleGetPolicyReport handles GET /v1/submissions/{id}/policy-report (#67, #68).
+func (s *Server) handleGetPolicyReport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !api.IsValidSubmissionID(id) {
+		writeProblem(w, http.StatusBadRequest, "bad_request", "invalid submission id format")
+		return
+	}
+	sub, ok, err := s.store.GetSubmission(r.Context(), id)
+	if err != nil {
+		writeHiddenError(w, slog.LevelError, "read submission failed", err,
+			storageError("the submission could not be read"), "id", id)
+		return
+	}
+	if !ok {
+		writeProblem(w, http.StatusNotFound, "not_found", "submission not found")
+		return
+	}
+	if sub.PolicyReport == nil {
+		writeProblem(w, http.StatusConflict, "report_not_ready", "policy report is not ready yet")
+		return
+	}
+	writeJSON(w, http.StatusOK, sub.PolicyReport)
 }

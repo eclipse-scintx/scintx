@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
@@ -45,7 +46,7 @@ func providerRunID(submissionID string, desc adapter.AdapterDescriptor, attempt 
 // withProvenance ensures a completed ProviderReport carries the descriptor's
 // provenance fields, every declared capability/check outcome, and non-nil
 // Findings slices (#115, #117).
-func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runID string) api.ProviderReport {
+func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runID string, reqCaps []adapter.Capability) api.ProviderReport {
 	if rep.SchemaVersion == "" {
 		rep.SchemaVersion = api.SchemaVersionV1
 	}
@@ -63,6 +64,9 @@ func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runI
 	}
 	for capName, capDesc := range desc.Capabilities {
 		if len(capDesc.Checks) == 0 {
+			continue
+		}
+		if len(reqCaps) > 0 && !slices.Contains(reqCaps, capName) {
 			continue
 		}
 		capRep, ok := rep.Capabilities[capName]
@@ -113,7 +117,7 @@ func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runI
 // runAdapter evaluates the artifact with one adapter. Every failure, a
 // panic included, still yields an errored report, so the submission always
 // shows that this adapter ran and why it failed.
-func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID string, attempt int, artIn adapter.ArtifactInput) (run adapterRun) {
+func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID string, attempt int, artIn adapter.ArtifactInput, reqCaps []adapter.Capability) (run adapterRun) {
 	desc := p.Descriptor()
 	runID := providerRunID(submissionID, desc, attempt)
 	// This runs on a child goroutine, where an escaped panic would end the
@@ -127,7 +131,9 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 			}
 		}
 	}()
-	reqCaps := declaredCapabilities(desc)
+	if len(reqCaps) == 0 {
+		reqCaps = declaredCapabilities(desc)
+	}
 
 	res, err := p.Evaluate(ctx, adapter.EvaluationRequest{
 		SubmissionID: submissionID, ProviderRunID: runID,
@@ -150,7 +156,7 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 		nilErr := errors.New("adapter returned no result")
 		return adapterRun{report: adapter.NewErroredProviderReport(desc, runID, nilErr), err: nilErr}
 	}
-	report := withProvenance(res.Report, desc, runID)
+	report := withProvenance(res.Report, desc, runID, reqCaps)
 	if _, err := json.Marshal(report); err != nil {
 		// Store an errored report as well. Without it this adapter would
 		// be missing from a submission that still completes.

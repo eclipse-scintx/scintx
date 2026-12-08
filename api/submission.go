@@ -113,6 +113,15 @@ func CanTransition(current, next SubmissionStatus) bool {
 	return slices.Contains(submissionTransitions[current], next)
 }
 
+// ProviderSummary summarizes provider run counts on the submission status response (#75).
+type ProviderSummary struct {
+	Selected     int `json:"selected"`
+	Completed    int `json:"completed"`
+	Partial      int `json:"partial"`
+	Undetermined int `json:"undetermined"`
+	Errored      int `json:"errored"`
+}
+
 // Submission is the public resource returned by POST /v1/submissions and
 // GET /v1/submissions/{id}.
 type Submission struct {
@@ -124,12 +133,18 @@ type Submission struct {
 	// Interruptions counts attempts that a graceful gateway shutdown cut
 	// short. Those attempts were not the submission's fault, so they do not
 	// count toward the attempt cap (see AttemptsExhausted).
-	Interruptions int              `json:"interruptions,omitempty"`
-	AcceptedAt    time.Time        `json:"acceptedAt"`
-	CompletedAt   *time.Time       `json:"completedAt,omitempty"`
-	Artifact      ArtifactInput    `json:"artifact"`
-	Reports       []ProviderReport `json:"reports,omitempty"`
-	Error         string           `json:"error,omitempty"`
+	Interruptions   int              `json:"interruptions,omitempty"`
+	AcceptedAt      time.Time        `json:"acceptedAt"`
+	CompletedAt     *time.Time       `json:"completedAt,omitempty"`
+	Artifact        ArtifactInput    `json:"artifact"`
+	Policy          *PolicyReportRef `json:"policy,omitempty"`
+	ProviderSummary *ProviderSummary `json:"providerSummary,omitempty"`
+	EvidenceStatus  EvidenceStatus   `json:"evidenceStatus,omitempty"`
+	PolicyVerdict   PolicyVerdict    `json:"policyVerdict,omitempty"`
+	Reports         []ProviderReport `json:"reports,omitempty"`
+	AggregateReport *AggregateReport `json:"aggregateReport,omitempty"`
+	PolicyReport    *PolicyReport    `json:"policyReport,omitempty"`
+	Error           string           `json:"error,omitempty"`
 }
 
 // AttemptsExhausted reports whether the submission has used up its attempt
@@ -163,6 +178,15 @@ func (s *Submission) TransitionTo(next SubmissionStatus, errMsg string, at time.
 	}
 	if !reason.ValidFor(next) {
 		return fmt.Errorf("invalid submission reason %q for status %q", reason, next)
+	}
+	if !next.IsTerminal() && (s.PolicyReport != nil || s.AggregateReport != nil || s.ProviderSummary != nil || s.EvidenceStatus != "" || s.PolicyVerdict != "") {
+		return fmt.Errorf("non-terminal submission status %q cannot have terminal report fields", next)
+	}
+	if s.PolicyReport != nil && !s.PolicyReport.PolicyVerdict.IsValid() {
+		return fmt.Errorf("invalid policy verdict %q", s.PolicyReport.PolicyVerdict)
+	}
+	if s.PolicyVerdict != "" && !s.PolicyVerdict.IsValid() {
+		return fmt.Errorf("invalid policy verdict %q", s.PolicyVerdict)
 	}
 	s.Status = next
 	s.Reason = reason
