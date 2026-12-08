@@ -6,7 +6,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -83,12 +82,12 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 
 	// Always attach all completed and errored ProviderReports to sub.Reports
 	// before re-panicking or returning an error so provenance is preserved on
-	// every failure and retry path (#98).
-	sub.Reports = make([]json.RawMessage, 0, len(runs))
+	// every failure and retry path (#98, #117).
+	sub.Reports = make([]api.ProviderReport, 0, len(runs))
 	errs := make([]error, len(runs))
 	for i, run := range runs {
 		errs[i] = run.err
-		if len(run.report) > 0 {
+		if run.report.Provider != "" {
 			sub.Reports = append(sub.Reports, run.report)
 		}
 	}
@@ -158,12 +157,10 @@ func (o *Orchestrator) recordUnsupportedInput(sub *api.Submission, artIn adapter
 		}
 	}
 	unmatchedErr := &adapter.AdapterError{Code: adapter.ErrUnsupportedInput, Message: "adapter does not support " + unsupportedInput}
-	sub.Reports = make([]json.RawMessage, 0, len(o.adapters))
+	sub.Reports = make([]api.ProviderReport, 0, len(o.adapters))
 	for _, prov := range o.adapters {
 		desc := prov.Descriptor()
-		if raw := erroredReport(desc, providerRunID(sub.ID, desc, sub.Attempts), unmatchedErr); raw != nil {
-			sub.Reports = append(sub.Reports, raw)
-		}
+		sub.Reports = append(sub.Reports, adapter.NewErroredProviderReport(desc, providerRunID(sub.ID, desc, sub.Attempts), unmatchedErr))
 	}
 	return fmt.Errorf("no configured provider adapter supports %s", unsupportedInput)
 }

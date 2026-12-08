@@ -2,6 +2,6 @@
 //
 // SPDX-License-Identifier: EPL-2.0
 
-// Package api defines the Eclipse SCINTX gateway public artifact, submission, and
-// problem-details models.
+// Package api defines the Eclipse SCINTX gateway public artifact, submission,
+// provider report, and problem-details models.
 package api

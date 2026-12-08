@@ -11,9 +11,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/eclipse-scintx/scintx/adapter/ossindex"
+	"github.com/eclipse-scintx/scintx/adapter/osv"
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/config"
 )
@@ -29,9 +33,21 @@ func postJSON(t *testing.T, g *testGateway, path, body string) *http.Response {
 }
 
 func TestGatewayE2E(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/query" {
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","aliases":["CVE-2021-23337"],"summary":"Command Injection in lodash","database_specific":{"severity":"HIGH"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[{"id":"sonatype-2021-0001","title":"Command Injection","cvssScore":7.4,"cve":"CVE-2021-23337"}]}]`))
+	}))
+	defer upstream.Close()
+	osvAd := osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client())
+	ossAd := ossindex.NewAdapter(ossindex.Config{BaseURL: upstream.URL, Token: "e2e-pat"}, upstream.Client())
+
 	cfg := config.Default()
 	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "e2e.db"))
-	first := startGateway(t, cfg, dsn)
+	first := startGateway(t, cfg, dsn, osvAd, ossAd)
 
 	t.Run("liveness and readiness probes answer 200", func(t *testing.T) {
 		for _, endpoint := range []string{"/healthz", "/readyz"} {
@@ -61,9 +77,9 @@ func TestGatewayE2E(t *testing.T) {
 
 	// Restart the gateway on the same persistent SQLite database.
 	first.stop()
-	second := startGateway(t, cfg, dsn)
+	second := startGateway(t, cfg, dsn, osvAd, ossAd)
 
-	t.Run("the completed status survives a restart", func(t *testing.T) {
+	t.Run("completed status and provider reports survive a restart", func(t *testing.T) {
 		resp, err := http.Get(second.url(submissionsPath + "/" + created.ID))
 		if err != nil {
 			t.Fatal(err)
@@ -73,8 +89,20 @@ func TestGatewayE2E(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status != api.SubmissionCompleted {
-			t.Fatalf("status=%q, want completed", polled.Status)
+		if polled.Status != api.SubmissionCompleted || len(polled.Reports) != 2 {
+			t.Fatalf("status=%q reports=%d, want completed with 2 reports", polled.Status, len(polled.Reports))
+		}
+		osvRep := polled.Reports[0]
+		osvFinding := osvRep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings[0]
+		if osvRep.Provider != osv.AdapterSlug || osvRep.ProviderRunID != created.ID+"-osv-1" ||
+			osvFinding.Severity != api.SeverityHigh || !slices.Equal(osvFinding.Identifiers, []string{"GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"}) {
+			t.Fatalf("unexpected OSV report after restart: %+v", osvRep)
+		}
+		ossRep := polled.Reports[1]
+		ossFinding := ossRep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings[0]
+		if ossRep.Provider != ossindex.AdapterSlug || ossRep.ProviderRunID != created.ID+"-ossindex-1" ||
+			ossFinding.Severity != api.SeverityHigh || !slices.Equal(ossFinding.Identifiers, []string{"sonatype-2021-0001", "CVE-2021-23337"}) {
+			t.Fatalf("unexpected OSS Index report after restart: %+v", ossRep)
 		}
 	})
 

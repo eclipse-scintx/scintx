@@ -8,7 +8,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -87,14 +86,14 @@ func TestAdversarialAdapterFailures(t *testing.T) {
 
 	t.Run("malformed upstream JSON fails on attempt 1 without a retry", func(t *testing.T) {
 		got := submitAndFail(t, modeMalformed)
-		if got.Attempts != 1 || !strings.Contains(string(got.Reports[osvReport]), string(adapter.ErrMalformedResponse)) {
+		if got.Attempts != 1 || vulnCheck(got.Reports[osvReport]).Error.Code != adapter.ErrMalformedResponse {
 			t.Fatalf("expected 1 attempt with malformed_provider_response, got attempts=%d", got.Attempts)
 		}
 	})
 
 	t.Run("a persistent 429 uses up every attempt and then fails", func(t *testing.T) {
 		got := submitAndFail(t, modeAlways429)
-		if got.Attempts != DefaultMaxAttempts || !strings.Contains(string(got.Reports[osvReport]), string(adapter.ErrRateLimited)) {
+		if got.Attempts != DefaultMaxAttempts || vulnCheck(got.Reports[osvReport]).Error.Code != adapter.ErrRateLimited {
 			t.Fatalf("expected %d attempts on persistent 429, got attempts=%d", DefaultMaxAttempts, got.Attempts)
 		}
 	})

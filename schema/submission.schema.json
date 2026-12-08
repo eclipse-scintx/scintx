@@ -42,7 +42,7 @@
       "description": "Normalized provider adapter evaluation reports produced for this submission.",
       "type": "array",
       "items": {
-        "type": "object"
+        "$ref": "provider-report.schema.json"
       }
     },
     "error": {

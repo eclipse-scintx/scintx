@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
@@ -37,13 +38,18 @@ type testGateway struct {
 // startGateway opens the store behind dsn and starts a gateway on it. The
 // gateway is stopped when the test ends. A test that restarts the gateway
 // calls stop itself before it starts the next one.
-func startGateway(tb testing.TB, cfg *config.Config, dsn string) *testGateway {
+func startGateway(tb testing.TB, cfg *config.Config, dsn string, adapters ...adapter.ProviderAdapter) *testGateway {
 	tb.Helper()
 	store, err := gateway.OpenStore(dsn)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	orch := gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
+	var orch *gateway.Orchestrator
+	if len(adapters) > 0 {
+		orch = gateway.NewOrchestratorWithAdapters(cfg, store, nil, adapters...)
+	} else {
+		orch = gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
+	}
 	g := &testGateway{
 		store:  store,
 		orch:   orch,

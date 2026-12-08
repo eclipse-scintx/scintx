@@ -152,20 +152,18 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 // out a retry backoff is not claimable yet, so these return before it runs.
 func (o *Orchestrator) DrainUntilIdle(ctx context.Context) {
 	for {
-		if o.claimAndExecuteOne(ctx, false) {
-			continue
+		for o.claimAndExecuteOne(ctx, false) {
 		}
-		if o.inFlight.Load() == 0 {
-			if !o.claimAndExecuteOne(ctx, false) && o.inFlight.Load() == 0 {
+		for o.inFlight.Load() > 0 {
+			select {
+			case <-ctx.Done():
 				return
+			case <-o.idleNotify:
+			case <-time.After(2 * time.Millisecond):
 			}
-			continue
 		}
-		select {
-		case <-ctx.Done():
+		if !o.claimAndExecuteOne(ctx, false) && o.inFlight.Load() == 0 {
 			return
-		case <-o.idleNotify:
-		case <-time.After(2 * time.Millisecond):
 		}
 	}
 }
