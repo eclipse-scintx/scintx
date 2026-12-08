@@ -46,6 +46,10 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	// terminal state.
 	sub.Reports = nil
 	sub.Reason = ""
+	sub.ProviderSummary = nil
+	sub.EvidenceStatus = ""
+	sub.PolicyVerdict = ""
+	sub.AggregateReport = nil
 	sub.PolicyReport = nil
 
 	maxDur := o.maxExecutionDuration

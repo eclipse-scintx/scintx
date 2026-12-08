@@ -130,6 +130,21 @@ func TestSubmissionAndStatus(t *testing.T) {
 		if fetchedPolicyReport.ID != polled.PolicyReport.ID || fetchedPolicyReport.PolicyVerdict != api.VerdictSatisfied {
 			t.Fatalf("unexpected GET /policy-report body: %+v", fetchedPolicyReport)
 		}
+		if polled.ProviderSummary == nil || polled.ProviderSummary.Selected != 1 || polled.ProviderSummary.Completed != 1 ||
+			polled.EvidenceStatus != api.EvidenceComplete || polled.PolicyVerdict != api.VerdictSatisfied {
+			t.Fatalf("unexpected top-level summary fields on submission: %+v", polled)
+		}
+		aggRec := getPath(osvHandler, "/v1/submissions/"+created.ID+"/aggregate-report")
+		if aggRec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK from GET /aggregate-report, got %d: %s", aggRec.Code, aggRec.Body.String())
+		}
+		var fetchedAgg api.AggregateReport
+		if err := json.Unmarshal(aggRec.Body.Bytes(), &fetchedAgg); err != nil {
+			t.Fatal(err)
+		}
+		if fetchedAgg.ID != polled.AggregateReport.ID || len(fetchedAgg.Providers) != 1 || len(fetchedAgg.ProviderRuns) != 1 {
+			t.Fatalf("unexpected GET /aggregate-report body: %+v", fetchedAgg)
+		}
 		if polled.Policy == nil || polled.Policy.ID != "baseline-security" || polled.Policy.Version != "1.0.0" {
 			t.Fatalf("expected pinned policy baseline-security@1.0.0 on submission, got %+v", polled.Policy)
 		}

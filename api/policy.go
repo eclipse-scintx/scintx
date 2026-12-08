@@ -116,15 +116,16 @@ type TriggeredRule struct {
 
 // PolicyReport is the output of the Policy Engine for a submission (#67, #68, #75).
 type PolicyReport struct {
-	SchemaVersion    string           `json:"schemaVersion"`
-	ID               string           `json:"id"`
-	SubmissionID     string           `json:"submissionId"`
-	Policy           PolicyReportRef  `json:"policy"`
-	Artifact         ArtifactInput    `json:"artifact"`
-	EvaluationStatus EvaluationStatus `json:"evaluationStatus"`
-	EvidenceStatus   EvidenceStatus   `json:"evidenceStatus"`
-	PolicyVerdict    PolicyVerdict    `json:"policyVerdict"`
-	UnresolvedRules  []string         `json:"unresolvedRules,omitempty"`
-	Violations       []TriggeredRule  `json:"violations"`
-	Annotations      []TriggeredRule  `json:"annotations"`
+	SchemaVersion     string           `json:"schemaVersion"`
+	ID                string           `json:"id"`
+	SubmissionID      string           `json:"submissionId"`
+	AggregateReportID string           `json:"aggregateReportId,omitempty"`
+	Policy            PolicyReportRef  `json:"policy"`
+	Artifact          ArtifactInput    `json:"artifact"`
+	EvaluationStatus  EvaluationStatus `json:"evaluationStatus"`
+	EvidenceStatus    EvidenceStatus   `json:"evidenceStatus"`
+	PolicyVerdict     PolicyVerdict    `json:"policyVerdict"`
+	UnresolvedRules   []string         `json:"unresolvedRules,omitempty"`
+	Violations        []TriggeredRule  `json:"violations"`
+	Annotations       []TriggeredRule  `json:"annotations"`
 }

@@ -128,7 +128,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 			return api.Submission{}, queueEmpty, err
 		}
-		sub.PolicyReport = policy.Default().Evaluate(sub)
+		policy.FinalizeDefault(&sub)
 		newLease = ""
 		completedAt = sql.NullString{
 			String: formatTimestampUTC(*sub.CompletedAt),

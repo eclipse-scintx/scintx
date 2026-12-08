@@ -393,10 +393,16 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		verdict = api.VerdictUndetermined
 	}
 
+	aggID := "aggregate-" + sub.ID
+	if sub.AggregateReport != nil && sub.AggregateReport.ID != "" {
+		aggID = sub.AggregateReport.ID
+	}
+
 	return &api.PolicyReport{
-		SchemaVersion: api.SchemaVersionV1,
-		ID:            "policy-report-" + sub.ID,
-		SubmissionID:  sub.ID,
+		SchemaVersion:     api.SchemaVersionV1,
+		ID:                "policy-report-" + sub.ID,
+		SubmissionID:      sub.ID,
+		AggregateReportID: aggID,
 		Policy: api.PolicyReportRef{
 			ID:      def.ID,
 			Version: def.Version,
@@ -408,6 +414,20 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		UnresolvedRules:  unresolvedViolations,
 		Violations:       violations,
 		Annotations:      annotations,
+	}
+}
+
+// FinalizeDefault populates PolicyReport, EvidenceStatus, PolicyVerdict, and
+// ProviderSummary on sub using Default() when a submission fails at claim time
+// due to exhausted attempts.
+func FinalizeDefault(sub *api.Submission) {
+	pol := Default()
+	rep := pol.Evaluate(*sub)
+	sub.PolicyReport = rep
+	sub.EvidenceStatus = rep.EvidenceStatus
+	sub.PolicyVerdict = rep.PolicyVerdict
+	if sub.ProviderSummary == nil {
+		sub.ProviderSummary = &api.ProviderSummary{}
 	}
 }
 

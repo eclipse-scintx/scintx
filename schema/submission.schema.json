@@ -67,12 +67,35 @@
         }
       }
     },
+    "providerSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selected", "completed", "partial", "undetermined", "errored"],
+      "properties": {
+        "selected": { "type": "integer", "minimum": 0 },
+        "completed": { "type": "integer", "minimum": 0 },
+        "partial": { "type": "integer", "minimum": 0 },
+        "undetermined": { "type": "integer", "minimum": 0 },
+        "errored": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "evidenceStatus": {
+      "type": "string",
+      "enum": ["complete", "partial", "unavailable"]
+    },
+    "policyVerdict": {
+      "type": "string",
+      "enum": ["satisfied", "violated", "undetermined"]
+    },
     "reports": {
       "description": "Normalized provider adapter evaluation reports produced for this submission.",
       "type": "array",
       "items": {
         "$ref": "provider-report.schema.json"
       }
+    },
+    "aggregateReport": {
+      "$ref": "aggregate-report.schema.json"
     },
     "policyReport": {
       "$ref": "policy-report.schema.json"
@@ -91,6 +114,10 @@
         "anyOf": [
           { "required": ["reason"] },
           { "required": ["completedAt"] },
+          { "required": ["providerSummary"] },
+          { "required": ["evidenceStatus"] },
+          { "required": ["policyVerdict"] },
+          { "required": ["aggregateReport"] },
           { "required": ["policyReport"] },
           { "required": ["error"] }
         ]

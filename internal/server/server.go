@@ -105,9 +105,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 
-	// Submission creation, validation, status retrieval, and policy report retrieval.
+	// Submission creation, validation, status retrieval, and report retrieval.
 	mux.HandleFunc("POST /v1/submissions", s.handleCreateSubmission)
 	mux.HandleFunc("GET /v1/submissions/{id}", s.handleGetSubmission)
+	mux.HandleFunc("GET /v1/submissions/{id}/aggregate-report", s.handleGetAggregateReport)
 	mux.HandleFunc("GET /v1/submissions/{id}/policy-report", s.handleGetPolicyReport)
 
 	return auth.Middleware(s.cfg.Auth.BearerToken, mux)

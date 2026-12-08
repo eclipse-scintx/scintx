@@ -30,6 +30,10 @@
       "type": "string",
       "pattern": "^submission-[0-9a-f]{32}$"
     },
+    "aggregateReportId": {
+      "type": "string",
+      "minLength": 1
+    },
     "policy": {
       "type": "object",
       "additionalProperties": false,

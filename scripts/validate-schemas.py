@@ -123,6 +123,16 @@ FIXTURES = [
             "acceptedAt": "2026-04-20T21:14:03Z",
             "completedAt": "2026-04-20T21:14:05Z",
             "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+            "policy": {"id": "baseline-security", "version": "1.0.0"},
+            "providerSummary": {
+                "selected": 1,
+                "completed": 1,
+                "partial": 0,
+                "undetermined": 0,
+                "errored": 0,
+            },
+            "evidenceStatus": "complete",
+            "policyVerdict": "satisfied",
             "reports": [
                 {
                     "schemaVersion": "1",
@@ -163,10 +173,58 @@ FIXTURES = [
                     },
                 }
             ],
+            "aggregateReport": {
+                "schemaVersion": "1",
+                "id": f"aggregate-submission-{'a' * 32}",
+                "submission": {
+                    "id": f"submission-{'a' * 32}",
+                    "acceptedAt": "2026-11-23T00:00:00Z",
+                },
+                "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                "gateway": {
+                    "instanceId": "gateway-001",
+                    "version": "0.1.0",
+                    "configuration": {
+                        "revision": "abc123",
+                        "snapshotRef": "config-snapshot-abc123",
+                    },
+                },
+                "policy": {
+                    "id": "baseline-security",
+                    "version": "1.0.0",
+                    "capabilities": ["threats", "vulnerabilities"],
+                    "evaluationDeadlineMs": 600000,
+                },
+                "providers": [
+                    {
+                        "slug": "osv",
+                        "adapterVersion": "0.1.0",
+                        "available": True,
+                        "eligible": True,
+                        "selected": True,
+                        "matched_capabilities": ["vulnerabilities"],
+                        "reasons": [],
+                        "providerRunId": f"submission-{'a' * 32}-osv-1",
+                    }
+                ],
+                "providerRuns": [
+                    {
+                        "id": f"submission-{'a' * 32}-osv-1",
+                        "provider": "osv",
+                        "status": "completed",
+                        "startedAt": "2026-11-23T00:00:00Z",
+                        "completedAt": "2026-11-23T00:00:01Z",
+                        "durationMs": 1000,
+                        "reportId": f"report-submission-{'a' * 32}-osv-1",
+                    }
+                ],
+                "providerReports": [],
+            },
             "policyReport": {
                 "schemaVersion": "1",
                 "id": f"policy-report-submission-{'a' * 32}",
                 "submissionId": f"submission-{'a' * 32}",
+                "aggregateReportId": f"aggregate-submission-{'a' * 32}",
                 "policy": {
                     "id": "baseline-security",
                     "version": "1.0.0",

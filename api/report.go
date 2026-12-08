@@ -199,3 +199,67 @@ type Finding struct {
 	Identifiers []string       `json:"identifiers,omitempty"`
 	Metadata    map[string]any `json:"metadata,omitempty"`
 }
+
+// SubmissionRef identifies the submission inside an AggregateReport (#68).
+type SubmissionRef struct {
+	ID         string    `json:"id"`
+	AcceptedAt time.Time `json:"acceptedAt"`
+}
+
+// GatewayConfigRef records the gateway configuration revision and snapshot reference (#68, #73).
+type GatewayConfigRef struct {
+	Revision    string `json:"revision"`
+	SnapshotRef string `json:"snapshotRef"`
+}
+
+// GatewayInfo records gateway identity and software version in an AggregateReport (#68).
+type GatewayInfo struct {
+	InstanceID    string           `json:"instanceId"`
+	Version       string           `json:"version"`
+	Configuration GatewayConfigRef `json:"configuration"`
+}
+
+// PolicySummary records the resolved policy and deadline in an AggregateReport (#68).
+type PolicySummary struct {
+	ID                   string       `json:"id"`
+	Version              string       `json:"version"`
+	Capabilities         []Capability `json:"capabilities"`
+	EvaluationDeadlineMs int64        `json:"evaluationDeadlineMs"`
+}
+
+// ProviderSelection records availability, eligibility, and selection for one provider (#68, #71).
+type ProviderSelection struct {
+	Slug                string       `json:"slug"`
+	AdapterVersion      string       `json:"adapterVersion"`
+	Available           bool         `json:"available"`
+	Eligible            bool         `json:"eligible"`
+	Selected            bool         `json:"selected"`
+	MatchedCapabilities []Capability `json:"matched_capabilities"`
+	Reasons             []string     `json:"reasons"`
+	ProviderRunID       string       `json:"providerRunId,omitempty"`
+}
+
+// ProviderRun tracks the execution lifecycle and errors of a selected provider (#68, #72, #75).
+type ProviderRun struct {
+	ID          string           `json:"id"`
+	Provider    string           `json:"provider"`
+	Status      CapabilityStatus `json:"status"`
+	StartedAt   time.Time        `json:"startedAt"`
+	CompletedAt *time.Time       `json:"completedAt"`
+	DurationMs  int64            `json:"durationMs"`
+	ReportID    *string          `json:"reportId"`
+	Error       *AdapterError    `json:"error,omitempty"`
+}
+
+// AggregateReport is the immutable snapshot of provider selection, execution, and evidence (#68).
+type AggregateReport struct {
+	SchemaVersion   string              `json:"schemaVersion"`
+	ID              string              `json:"id"`
+	Submission      SubmissionRef       `json:"submission"`
+	Artifact        ArtifactInput       `json:"artifact"`
+	Gateway         GatewayInfo         `json:"gateway"`
+	Policy          PolicySummary       `json:"policy"`
+	Providers       []ProviderSelection `json:"providers"`
+	ProviderRuns    []ProviderRun       `json:"providerRuns"`
+	ProviderReports []ProviderReport    `json:"providerReports"`
+}

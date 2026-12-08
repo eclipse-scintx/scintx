@@ -46,7 +46,7 @@ func (o *Orchestrator) completeSubmission(sub api.Submission, status api.Submiss
 		o.failSubmission(&sub, api.ReasonInternalError, "internal execution error")
 		return
 	}
-	completedSub.PolicyReport = o.evaluatePolicy(completedSub)
+	o.finalizeTerminalReports(&completedSub)
 	err := o.saveWhileLeaseHeld(completedSub, leaseDeadline)
 	switch {
 	case err == nil:
@@ -109,7 +109,7 @@ func (o *Orchestrator) failSubmission(sub *api.Submission, reason api.Submission
 		log.Error("cannot mark submission failed", "error", err)
 		return
 	}
-	sub.PolicyReport = o.evaluatePolicy(*sub)
+	o.finalizeTerminalReports(sub)
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	if err := o.store.PutSubmission(ctx, *sub); err != nil {
@@ -175,6 +175,10 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	// attempt state.
 	sub.Reports = nil
 	sub.Reason = ""
+	sub.ProviderSummary = nil
+	sub.EvidenceStatus = ""
+	sub.PolicyVerdict = ""
+	sub.AggregateReport = nil
 	sub.PolicyReport = nil
 	if err := o.store.PutSubmission(ctx, sub); err != nil {
 		if errors.Is(err, ErrStaleAttempt) {
@@ -197,8 +201,4 @@ func (o *Orchestrator) policyFor(sub api.Submission) *policy.Policy {
 		return o.policy
 	}
 	return policy.Default()
-}
-
-func (o *Orchestrator) evaluatePolicy(sub api.Submission) *api.PolicyReport {
-	return o.policyFor(sub).Evaluate(sub)
 }

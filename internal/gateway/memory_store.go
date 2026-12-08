@@ -122,7 +122,7 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 			if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 				return api.Submission{}, false, err
 			}
-			sub.PolicyReport = policy.Default().Evaluate(sub)
+			policy.FinalizeDefault(&sub)
 			s.submissions[bestID] = memoryEntry{sub: sub}
 			delete(s.pending, bestID)
 			continue
