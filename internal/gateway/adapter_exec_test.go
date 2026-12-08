@@ -312,3 +312,136 @@ func TestOrchestratorRespectsRetryAfterAndDeadline(t *testing.T) {
 		}
 	})
 }
+
+type stubSpecAdapter struct {
+	desc adapter.AdapterDescriptor
+	rep  adapter.ProviderReport
+}
+
+func (a stubSpecAdapter) Descriptor() adapter.AdapterDescriptor { return a.desc }
+
+func (stubSpecAdapter) CheckAvailability(context.Context) adapter.AvailabilityStatus {
+	return adapter.AvailabilityStatus{Available: true}
+}
+
+func (a stubSpecAdapter) Evaluate(_ context.Context, _ adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
+	return &adapter.EvaluationResult{Report: a.rep}, nil
+}
+
+func TestDigestAdapterAlgorithmMatching(t *testing.T) {
+	sha256Adapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "sha256-scanner",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: api.SchemaVersionV1,
+			SupportedInputs: adapter.SupportedInputs{
+				Types:            []adapter.ArtifactInputType{adapter.InputTypeDigest},
+				DigestAlgorithms: []adapter.DigestAlgorithm{adapter.DigestSHA256},
+			},
+			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+				adapter.CapabilityIntegrity: {Checks: []adapter.Check{adapter.CheckChecksumMatch}},
+			},
+		},
+		rep: adapter.ProviderReport{
+			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
+				adapter.CapabilityIntegrity: adapter.NewCompletedCapabilityReport(adapter.CheckChecksumMatch, nil),
+			},
+		},
+	}
+
+	store := NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, sha256Adapter)
+	defer orch.Shutdown()
+
+	matchSub := mustSubmit(t, orch, api.ArtifactInput{
+		Digest: &api.Digest{Algorithm: "sha256", Value: strings.Repeat("a", 64)},
+	})
+	if got := waitForStatus(t, store, matchSub.ID, api.SubmissionCompleted); len(got.Reports) != 1 || got.Reports[0].Provider != "sha256-scanner" {
+		t.Fatalf("expected sha256 digest to match sha256-scanner, got %+v", got)
+	}
+
+	mismatchSub := mustSubmit(t, orch, api.ArtifactInput{
+		Digest: &api.Digest{Algorithm: "sha512", Value: strings.Repeat("b", 128)},
+	})
+	failed := waitForStatus(t, store, mismatchSub.ID, api.SubmissionFailed)
+	if failed.Reason != api.ReasonUnsupportedArtifact || len(failed.Reports) != 1 ||
+		!strings.Contains(failed.Reports[0].Capabilities[adapter.CapabilityIntegrity].Checks[adapter.CheckChecksumMatch].Error.Message, `digest algorithm "sha512"`) {
+		t.Fatalf("expected sha512 digest to fail closed naming algorithm, got %+v", failed)
+	}
+}
+
+func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
+	noCapAdapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "empty-caps",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: api.SchemaVersionV1,
+			SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+		},
+	}
+	badSchemaAdapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "v2-scanner",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: "2",
+			SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+				adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+			},
+		},
+	}
+	multiCapAdapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "multi-scanner",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: api.SchemaVersionV1,
+			SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+				adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities, adapter.CheckExploitability}},
+				adapter.CapabilityThreats:         {Checks: []adapter.Check{adapter.CheckMalware}},
+			},
+		},
+		rep: adapter.ProviderReport{
+			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
+				adapter.CapabilityVulnerabilities: adapter.NewCompletedCapabilityReport(adapter.CheckKnownVulnerabilities, nil),
+			},
+		},
+	}
+
+	store := NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, noCapAdapter, badSchemaAdapter, multiCapAdapter)
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+	if len(got.Reports) != 1 || got.Reports[0].Provider != "multi-scanner" {
+		t.Fatalf("expected only multi-scanner to be dispatched, got %+v", got.Reports)
+	}
+	rep := got.Reports[0]
+	vulnCap := rep.Capabilities[adapter.CapabilityVulnerabilities]
+	if vulnCap.Status != adapter.CapabilityStatusPartial ||
+		vulnCap.Checks[adapter.CheckExploitability].Status != adapter.CheckStatusNotEvaluated {
+		t.Fatalf("expected missing check backfilled as not_evaluated and capability downgraded to partial, got %+v", vulnCap)
+	}
+	threatCap := rep.Capabilities[adapter.CapabilityThreats]
+	if threatCap.Status != adapter.CapabilityStatusUndetermined ||
+		threatCap.Checks[adapter.CheckMalware].Status != adapter.CheckStatusNotEvaluated {
+		t.Fatalf("expected omitted capability backfilled as undetermined/not_evaluated, got %+v", threatCap)
+	}
+
+	t.Run("adapter returning empty capabilities fails closed", func(t *testing.T) {
+		emptyRepAdapter := stubSpecAdapter{
+			desc: badSchemaAdapter.desc,
+		}
+		emptyRepAdapter.desc.SupportedSchemaVersion = api.SchemaVersionV1
+		s2 := NewMemoryStore()
+		o2 := NewOrchestratorWithAdapters(config.Default(), s2, nil, emptyRepAdapter)
+		defer o2.Shutdown()
+
+		sub2 := mustSubmit(t, o2, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		failed := waitForStatus(t, s2, sub2.ID, api.SubmissionFailed)
+		if len(failed.Reports) != 1 || vulnCheck(failed.Reports[0]).Status != adapter.CheckStatusErrored {
+			t.Fatalf("expected empty capability report to fail closed with errored report, got %+v", failed)
+		}
+	})
+}

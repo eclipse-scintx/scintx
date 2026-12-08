@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
@@ -44,7 +43,8 @@ func providerRunID(submissionID string, desc adapter.AdapterDescriptor, attempt 
 }
 
 // withProvenance ensures a completed ProviderReport carries the descriptor's
-// provenance fields and non-nil Findings slices (#117).
+// provenance fields, every declared capability/check outcome, and non-nil
+// Findings slices (#115, #117).
 func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runID string) api.ProviderReport {
 	if rep.SchemaVersion == "" {
 		rep.SchemaVersion = api.SchemaVersionV1
@@ -60,6 +60,43 @@ func withProvenance(rep api.ProviderReport, desc adapter.AdapterDescriptor, runI
 	}
 	if rep.AdapterVersion == "" {
 		rep.AdapterVersion = desc.AdapterVersion
+	}
+	for capName, capDesc := range desc.Capabilities {
+		if len(capDesc.Checks) == 0 {
+			continue
+		}
+		capRep, ok := rep.Capabilities[capName]
+		if !ok {
+			checks := make(map[api.Check]api.CheckReport, len(capDesc.Checks))
+			for _, chk := range capDesc.Checks {
+				checks[chk] = api.CheckReport{
+					Status:   api.CheckStatusNotEvaluated,
+					Findings: []api.Finding{},
+				}
+			}
+			rep.Capabilities[capName] = api.CapabilityReport{
+				Status: api.CapabilityStatusUndetermined,
+				Checks: checks,
+			}
+			continue
+		}
+		if capRep.Checks == nil {
+			capRep.Checks = make(map[api.Check]api.CheckReport, len(capDesc.Checks))
+		}
+		missingCheck := false
+		for _, chk := range capDesc.Checks {
+			if _, exists := capRep.Checks[chk]; !exists {
+				capRep.Checks[chk] = api.CheckReport{
+					Status:   api.CheckStatusNotEvaluated,
+					Findings: []api.Finding{},
+				}
+				missingCheck = true
+			}
+		}
+		if missingCheck && capRep.Status == api.CapabilityStatusCompleted {
+			capRep.Status = api.CapabilityStatusPartial
+		}
+		rep.Capabilities[capName] = capRep
 	}
 	for capName, capRep := range rep.Capabilities {
 		for chkName, chkRep := range capRep.Checks {
@@ -90,11 +127,7 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 			}
 		}
 	}()
-	reqCaps := make([]adapter.Capability, 0, len(desc.Capabilities))
-	for capName := range desc.Capabilities {
-		reqCaps = append(reqCaps, capName)
-	}
-	slices.Sort(reqCaps)
+	reqCaps := declaredCapabilities(desc)
 
 	res, err := p.Evaluate(ctx, adapter.EvaluationRequest{
 		SubmissionID: submissionID, ProviderRunID: runID,
@@ -109,10 +142,11 @@ func runAdapter(ctx context.Context, p adapter.ProviderAdapter, submissionID str
 		}
 		return adapterRun{report: report, err: err}
 	}
-	// An adapter that returns neither a result nor an error did not scan
-	// anything. Count it as failed and record an errored report, so it can
-	// never look like the one adapter that succeeded or vanish from reports.
-	if res == nil {
+	// An adapter that returns neither a result nor an error, or a report
+	// with no capability outcomes, did not scan anything. Count it as failed
+	// and record an errored report, so it can never look like the one adapter
+	// that succeeded or vanish from reports.
+	if res == nil || len(res.Report.Capabilities) == 0 {
 		nilErr := errors.New("adapter returned no result")
 		return adapterRun{report: adapter.NewErroredProviderReport(desc, runID, nilErr), err: nilErr}
 	}
