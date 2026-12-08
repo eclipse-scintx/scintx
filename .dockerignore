@@ -4,7 +4,8 @@
 # EVERYTHING first, and then names the few things the build needs. The
 # reasons:
 #
-#   1. The image needs very little: the Go sources and one config file.
+#   1. The image needs very little: the Go sources, the default config, and
+#      the built-in policies.
 #      The old list left out a few things, but still sent docs, scripts,
 #      schemas, tests, and local scratch directories.
 #   2. A file that nobody thought of can never slip in. That matters for
@@ -26,8 +27,9 @@
 #    Module files. The Dockerfile copies them first, to cache the downloads.
 !go.mod
 !go.sum
-#    The default configuration. It is copied into the image as /app/gateway.yaml.
+#    The default configuration and policies, copied into /app.
 !gateway.yaml
+!policies
 #    The Go packages that ./cmd/scintx is built from.
 #    adapter is a top-level package. cmd/scintx and internal/gateway import
 #    it. Leave it out and "docker build" fails with "no required module
