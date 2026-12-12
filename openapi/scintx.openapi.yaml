@@ -94,11 +94,23 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
+                "description": "Send one artifact in the request body. Each field may appear once. Only content is a file part. Text fields are limited to 1 MiB each.",
                 "properties": {
+                  "purl": {
+                    "type": "string",
+                    "pattern": "^\\s*[pP][kK][gG]:/*[a-zA-Z][a-zA-Z0-9.-]*/.+",
+                    "description": "Package URL as a text field."
+                  },
+                  "digest": {
+                    "type": "string",
+                    "description": "Algorithm and hexadecimal value in algorithm:hex form.",
+                    "pattern": "^\\s*[sS][hH][aA](256\\s*:\\s*[a-fA-F0-9]{64}|384\\s*:\\s*[a-fA-F0-9]{96}|512\\s*:\\s*[a-fA-F0-9]{128})\\s*$"
+                  },
                   "content": {
                     "type": "string",
                     "format": "binary",
-                    "description": "The artifact bytes. The part's Content-Type is recorded as the media type."
+                    "minLength": 1,
+                    "description": "Nonempty artifact bytes. Include a nonempty filename parameter on the part's Content-Disposition header. The gateway records the part's Content-Type as the media type."
                   },
                   "mediaType": {
                     "type": "string",
@@ -111,9 +123,12 @@
                     "description": "Policy ID. The gateway's default policy applies when omitted."
                   }
                 },
-                "required": [
-                  "content"
+                "oneOf": [
+                  { "required": ["purl"] },
+                  { "required": ["digest"] },
+                  { "required": ["content"] }
                 ],
+                "dependentRequired": { "mediaType": ["content"] },
                 "additionalProperties": false
               }
             }
