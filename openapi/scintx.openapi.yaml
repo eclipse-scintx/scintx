@@ -263,7 +263,7 @@
       "get": {
         "operationId": "getPolicyReport",
         "summary": "Read the policy report for a terminal submission",
-        "description": "Evaluated once by the gateway when the submission reaches a terminal state, against the policy pinned at acceptance, and stored with it. The same report is embedded as policyReport in the terminal submission. 404 not_found for an unknown submission. 409 report_not_ready while the submission is accepted or running; the gateway sends no Retry-After.",
+        "description": "Returns the stored report for a terminal submission. When embedded, policyReport represents the same report. The gateway at this baseline records the selected policy ID and version at acceptance. A changed catalog on restart or exhausted attempts can cause it to use different rules. An unknown submission returns 404 not_found. An accepted or running submission returns 409 report_not_ready without Retry-After.",
         "parameters": [
           {
             "name": "id",
