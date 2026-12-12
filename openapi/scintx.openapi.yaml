@@ -3,7 +3,11 @@
   "info": {
     "title": "Eclipse SCINTX gateway SDK development contract",
     "version": "0.0.1",
-    "description": "Submission workflow and stored aggregate and policy reports on Eclipse SCINTX milestone-2 at db4a774."
+    "description": "Submission workflow and stored aggregate and policy reports on Eclipse SCINTX milestone-2 at db4a774. The document version is independent of the gateway release and payload schemaVersion. The response schemas describe output from this revision. Readers should tolerate additive fields and new capabilities. Preserve unfamiliar values and never infer success from an unknown state, verdict or evidence status.",
+    "license": {
+      "name": "Eclipse Public License 2.0",
+      "identifier": "EPL-2.0"
+    }
   },
   "x-gateway-baseline": "db4a774f411a93c08358ee10bc02ffe5f9503738",
   "security": [
