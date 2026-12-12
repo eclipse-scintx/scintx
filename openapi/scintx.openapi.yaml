@@ -87,6 +87,7 @@
     "/v1/submissions": {
       "post": {
         "operationId": "createSubmission",
+        "description": "Submit once. A missing receipt or storage failure can leave the outcome uncertain, even after HTTP 500. Do not replay automatically. The JSON body limit is 1 MiB (400 if exceeded). Uploads default to a configurable 64 MiB content limit (422 if exceeded), with 1 MiB additional multipart framing allowance. At most 16 multipart requests can run concurrently. Excess requests receive 429 without Retry-After.",
         "requestBody": {
           "required": true,
           "content": {
