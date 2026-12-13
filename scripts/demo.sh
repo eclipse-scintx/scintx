@@ -7,7 +7,8 @@
 # artifact submission to policy decision. The numbers match the log lines the
 # script prints:
 #   1. Verifies liveness (GET /healthz)
-#   2. Verifies readiness (GET /readyz) and the CLI health probe
+#   2. Verifies readiness (GET /readyz) and, for a gateway the script
+#      started, the CLI health probe
 #   3. Submits an artifact (pkg:npm/lodash@4.17.20), polls status, and verifies
 #      a "satisfied" policy decision with the "needs-review" annotation and
 #      finding evidence across GET /v1/submissions/{id}, /policy-report, and
@@ -19,15 +20,21 @@
 #   5. Submits an unsupported digest artifact and verifies fail-closed status
 #      ("failed", reason "unsupported_artifact") with an "undetermined" policy
 #      decision ("evidenceStatus":"unavailable" and "unresolvedRules")
-#   6. Restarts the gateway and verifies that the submission, aggregate report,
-#      and policy decision persist in SQLite across restart
+#   6. Restarts the gateway and verifies that the submission and policy
+#      decision persist in SQLite across restart. Skipped with
+#      SCINTX_DEMO_URL, because the script cannot restart that gateway.
 #   7. Demonstrates a validation failure (HTTP 422)
 #
-# By default the script starts a local server with recorded OSV and OSS Index
-# responses, so it needs no network access or provider credentials. Set
-# SCINTX_DEMO_LIVE=1 to query the live OSV API (https://api.osv.dev, or
-# SCINTX_OSV_BASE_URL), or set SCINTX_DEMO_URL to run against an already
-# running gateway.
+# The script has three modes and logs which one it runs:
+#   - Default: it starts a local server with canned OSV and OSS Index
+#     responses and points the gateway at it. It needs no network access and
+#     ignores any provider settings in the environment.
+#   - SCINTX_DEMO_LIVE=1: the gateway uses the provider settings in the
+#     environment (the live OSV API when none are set).
+#   - SCINTX_DEMO_URL=<url>: it runs against an already running gateway.
+#
+# The canned responses are hand-written (test/e2e/fixtures.go), not captures
+# of real provider responses.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -42,18 +49,20 @@ else
   DEMO_URL="http://127.0.0.1:${DEMO_PORT}"
 fi
 
+USE_FIXTURES=0
+if (( ! EXTERNAL_GATEWAY )) && [[ "${SCINTX_DEMO_LIVE:-0}" != "1" ]]; then
+  USE_FIXTURES=1
+fi
+
 DEMO_FIXTURE_PORT="${SCINTX_DEMO_FIXTURE_PORT:-$(( ${DEMO_PORT:-18080} + 1 ))}"
 FIXTURE_URL="http://127.0.0.1:${DEMO_FIXTURE_PORT}"
 FIXTURE_BINARY="${BIN_DIR}/scintx-fixture-server"
-DEMO_DB="$(mktemp -u /tmp/scintx-demo-XXXXXX.db)"
-# The demo gets its own blob directory, so it never writes into ./data/blobs.
-DEMO_BLOBS="$(mktemp -d /tmp/scintx-demo-blobs-XXXXXX)"
+FIXTURE_LOG=/tmp/scintx-demo-fixtures.log
+DEMO_DB=""
+DEMO_BLOBS=""
 GW_PID=""
 FIXTURE_PID=""
-USE_RECORDED_FIXTURES=0
-# The demo waits up to 40 seconds for a final submission status:
-# POLL_ATTEMPTS polls, POLL_INTERVAL seconds apart.
-POLL_ATTEMPTS=200
+POLL_TIMEOUT_SECONDS=40
 POLL_INTERVAL=0.2
 
 cleanup() {
@@ -63,14 +72,19 @@ cleanup() {
   if [[ -n "${FIXTURE_PID}" ]]; then
     kill "${FIXTURE_PID}" >/dev/null 2>&1 || true
   fi
-  rm -f "${DEMO_DB}" "${DEMO_DB}-wal" "${DEMO_DB}-shm" /tmp/scintx-demo-err.json
-  rm -rf "${DEMO_BLOBS}"
+  rm -f /tmp/scintx-demo-err.json
+  if [[ -n "${DEMO_DB}" ]]; then
+    rm -f "${DEMO_DB}" "${DEMO_DB}-wal" "${DEMO_DB}-shm"
+  fi
+  if [[ -n "${DEMO_BLOBS}" ]]; then
+    rm -rf "${DEMO_BLOBS}"
+  fi
 }
 trap cleanup EXIT
 
 start_fixtures() {
   SCINTX_FIXTURE_ADDR="127.0.0.1:${DEMO_FIXTURE_PORT}" \
-    "${FIXTURE_BINARY}" >/tmp/scintx-demo-fixtures.log 2>&1 &
+    "${FIXTURE_BINARY}" >"${FIXTURE_LOG}" 2>&1 &
   FIXTURE_PID=$!
   for _ in $(seq 1 30); do
     if curl -fsS "${FIXTURE_URL}/healthz" >/dev/null 2>&1; then
@@ -78,7 +92,7 @@ start_fixtures() {
     fi
     sleep 0.1
   done
-  die "recorded fixture server failed to become ready"
+  die "fixture server failed to become ready; see ${FIXTURE_LOG}"
 }
 
 start_gateway() {
@@ -110,9 +124,10 @@ submission_status() {
 # status ("completed", "partial", or "failed") and sets STATUS_JSON and STATUS.
 poll_submission() {
   local sub_id="$1"
+  local deadline=$(( SECONDS + POLL_TIMEOUT_SECONDS ))
   STATUS=""
   STATUS_JSON=""
-  for _ in $(seq 1 "${POLL_ATTEMPTS}"); do
+  while (( SECONDS < deadline )); do
     STATUS_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${sub_id}")"
     STATUS="$(submission_status "${STATUS_JSON}")"
     if [[ "${STATUS}" == "completed" || "${STATUS}" == "partial" || "${STATUS}" == "failed" ]]; then
@@ -120,7 +135,7 @@ poll_submission() {
     fi
     sleep "${POLL_INTERVAL}"
   done
-  die "submission ${sub_id} did not reach a terminal state within $((POLL_ATTEMPTS / 5))s (last status=${STATUS:-none})"
+  die "submission ${sub_id} did not reach a terminal state within ${POLL_TIMEOUT_SECONDS}s (last status=${STATUS:-none})"
 }
 
 if (( ! EXTERNAL_GATEWAY )); then
@@ -133,33 +148,40 @@ if (( ! EXTERNAL_GATEWAY )); then
     die "port ${DEMO_PORT} is already in use; set SCINTX_DEMO_PORT to a free port"
   fi
 
-  if [[ "${SCINTX_DEMO_LIVE:-0}" != "1" && -z "${SCINTX_OSV_BASE_URL:-}" && -z "${SCINTX_OSSINDEX_BASE_URL:-}" && -z "${SCINTX_OSSINDEX_TOKEN:-}" ]]; then
+  if (( USE_FIXTURES )); then
     if curl -s -m 2 -o /dev/null "${FIXTURE_URL}/healthz" 2>/dev/null; then
       die "fixture port ${DEMO_FIXTURE_PORT} is already in use; set SCINTX_DEMO_FIXTURE_PORT to a free port"
     fi
     log "building ${FIXTURE_BINARY}"
     go build -o "${FIXTURE_BINARY}" ./test/e2e/cmd/fixture-server
-    log "starting recorded provider fixture server on :${DEMO_FIXTURE_PORT}"
+    log "mode: canned provider responses from a local fixture server on :${DEMO_FIXTURE_PORT} (no network)"
     start_fixtures
     export SCINTX_OSV_BASE_URL="${FIXTURE_URL}"
     export SCINTX_OSSINDEX_BASE_URL="${FIXTURE_URL}"
-    USE_RECORDED_FIXTURES=1
+    # A real token must never reach the fixture server.
+    unset SCINTX_OSSINDEX_TOKEN
+  else
+    log "mode: live providers (SCINTX_DEMO_LIVE=1), using the provider settings in the environment"
   fi
 
+  DEMO_DB="$(mktemp -u /tmp/scintx-demo-XXXXXX.db)"
+  # The demo gets its own blob directory, so it never writes into ./data/blobs.
+  DEMO_BLOBS="$(mktemp -d /tmp/scintx-demo-blobs-XXXXXX)"
   log "starting Eclipse SCINTX gateway on :${DEMO_PORT} (db=${DEMO_DB})"
   start_gateway
 else
-  log "running demonstration against external gateway ${DEMO_URL}"
+  log "mode: external gateway ${DEMO_URL} (SCINTX_DEMO_URL)"
 fi
 
 log "1. Liveness probe (GET /healthz)"
 curl -fsS "${DEMO_URL}/healthz"
 printf '\n'
 
-log "2. Readiness probe (GET /readyz) and built-in CLI probe (scintx health)"
+log "2. Readiness probe (GET /readyz)"
 curl -fsS "${DEMO_URL}/readyz"
 printf '\n'
 if (( ! EXTERNAL_GATEWAY )); then
+  log "2a. Built-in CLI probe (scintx health)"
   SCINTX_ADDR="127.0.0.1:${DEMO_PORT}" "${BINARY}" health
   log "CLI health probe succeeded"
 fi
@@ -169,8 +191,10 @@ SUB_JSON="$(curl -fsS -X POST "${DEMO_URL}/v1/submissions" \
   -H 'Content-Type: application/json' \
   -d '{"artifact":{"purl":"pkg:npm/lodash@4.17.20"}}')"
 printf '%s\n' "${SUB_JSON}"
-if [[ "${SUB_JSON}" != *'"policy":{"id":"baseline-security","version":"1.0.0"}'* ]]; then
-  die "expected submission to pin baseline-security@1.0.0 policy"
+# The check does not name the policy or its version. A new policy version,
+# or an external gateway with another policy, still pins one.
+if [[ "${SUB_JSON}" != *'"policy":{"id":"'* ]]; then
+  die "expected submission to pin a policy"
 fi
 
 SUB_ID="$(submission_id "${SUB_JSON}")"
@@ -181,8 +205,8 @@ printf '%s\n' "${STATUS_JSON}"
 if [[ "${STATUS}" != "completed" && "${STATUS}" != "partial" ]] || [[ "${STATUS_JSON}" != *'"provider":"osv"'* ]]; then
   die "expected a completed submission with an OSV report, got status=${STATUS:-none}; see /tmp/scintx-demo.log"
 fi
-if (( USE_RECORDED_FIXTURES )) && [[ "${STATUS_JSON}" != *'"provider":"ossindex"'* ]]; then
-  die "expected recorded-fixture submission to include an OSS Index report"
+if (( USE_FIXTURES )) && [[ "${STATUS_JSON}" != *'"provider":"ossindex"'* ]]; then
+  die "expected fixture-mode submission to include an OSS Index report"
 fi
 if [[ "${STATUS}" == "completed" && "${STATUS_JSON}" != *'"reason":"all_providers_completed"'* ]]; then
   die "expected completed submission to carry reason=all_providers_completed"
@@ -238,8 +262,8 @@ fi
 
 UNSUP_POLICY_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${UNSUP_ID}/policy-report")"
 printf '%s\n' "${UNSUP_POLICY_JSON}"
-if [[ "${UNSUP_POLICY_JSON}" != *'"policyVerdict":"undetermined"'* || "${UNSUP_POLICY_JSON}" != *'"evidenceStatus":"unavailable"'* || "${UNSUP_POLICY_JSON}" != *'"unresolvedRules":["critical-vulnerability","known-malware"]'* ]]; then
-  die "expected policyVerdict=undetermined, evidenceStatus=unavailable, and unresolvedRules on unsupported artifact"
+if [[ "${UNSUP_POLICY_JSON}" != *'"policyVerdict":"undetermined"'* || "${UNSUP_POLICY_JSON}" != *'"evidenceStatus":"unavailable"'* || "${UNSUP_POLICY_JSON}" != *'"unresolvedRules":["'* ]]; then
+  die "expected policyVerdict=undetermined, evidenceStatus=unavailable, and at least one unresolved rule on unsupported artifact"
 fi
 
 if (( ! EXTERNAL_GATEWAY )); then
@@ -247,14 +271,14 @@ if (( ! EXTERNAL_GATEWAY )); then
   kill "${GW_PID}" >/dev/null 2>&1 || true
   wait "${GW_PID}" 2>/dev/null || true
   start_gateway
+  RESTART_SUB_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}")"
+  printf '%s\n' "${RESTART_SUB_JSON}"
+  RESTART_POLICY_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}/policy-report")"
+  if [[ "${RESTART_POLICY_JSON}" != *'"id":"needs-review"'* ]]; then
+    die "expected policy report to persist across restart"
+  fi
 else
-  log "6. Re-read submission and policy report from persistent store"
-fi
-RESTART_SUB_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}")"
-printf '%s\n' "${RESTART_SUB_JSON}"
-RESTART_POLICY_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}/policy-report")"
-if [[ "${RESTART_POLICY_JSON}" != *'"id":"needs-review"'* ]]; then
-  die "expected policy report to persist across restart"
+  log "6. Skipped: the script cannot restart an external gateway"
 fi
 
 log "7. Demonstrate validation failure on invalid PURL (HTTP 422)"

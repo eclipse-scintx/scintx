@@ -25,13 +25,20 @@ make build
 
 The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
-Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with recorded OSV and OSS Index responses, so it needs no network access or provider credentials:
+Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with canned (hand-written) OSV and OSS Index responses, so it needs no network access and ignores any provider settings in your environment:
 
 ```bash
 make demo
 ```
 
-The demo uses port `18080` (and `18081` for the recorded-fixture server). Set `SCINTX_DEMO_PORT` if that port is taken, `SCINTX_DEMO_LIVE=1` to query the live OSV API (`https://api.osv.dev`), or `SCINTX_DEMO_URL` to run against an already-running gateway.
+The demo logs which mode it runs. The gateway uses port `18080` and the fixture server the next port up (`18081`).
+
+| Variable | Effect |
+|---|---|
+| `SCINTX_DEMO_PORT` | Gateway port. |
+| `SCINTX_DEMO_FIXTURE_PORT` | Fixture server port. Defaults to the gateway port plus one. |
+| `SCINTX_DEMO_LIVE=1` | Use the provider settings in your environment instead of the fixture server. With none set, this is the live OSV API (`https://api.osv.dev`). |
+| `SCINTX_DEMO_URL` | Run against an already-running gateway. The restart step is skipped. |
 
 ---
 

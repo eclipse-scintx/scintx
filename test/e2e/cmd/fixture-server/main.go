@@ -2,13 +2,14 @@
 //
 // SPDX-License-Identifier: EPL-2.0
 
-// Command fixture-server serves recorded OSV and OSS Index responses for
+// Command fixture-server serves canned OSV and OSS Index responses for
 // offline demonstrations.
 package main
 
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -16,15 +17,26 @@ import (
 	"github.com/eclipse-scintx/scintx/test/e2e"
 )
 
+const defaultAddr = "127.0.0.1:18081"
+
 func main() {
-	addr := os.Getenv("SCINTX_FIXTURE_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:18081"
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := e2e.ServeFixtures(ctx, addr); err != nil {
+	if err := run(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "fixture-server failed: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func run(ctx context.Context) error {
+	addr := os.Getenv("SCINTX_FIXTURE_ADDR")
+	if addr == "" {
+		addr = defaultAddr
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	return e2e.ServeFixtures(ctx, ln)
 }

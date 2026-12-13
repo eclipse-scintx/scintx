@@ -33,8 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `scripts/demo.sh`, `test/e2e/cmd/fixture-server`) exercising submission,
     multi-provider dispatch, normalized reports, aggregate report, and
     `satisfied`, `violated`, and `undetermined` policy decisions against
-    recorded OSV and OSS Index fixtures by default, with `SCINTX_DEMO_LIVE=1`
-    for live OSV and `SCINTX_DEMO_URL` for external gateway environments
+    canned OSV and OSS Index fixtures by default, with `SCINTX_DEMO_LIVE=1`
+    for live providers and `SCINTX_DEMO_URL` for external gateway environments
     (#120).
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission

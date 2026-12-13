@@ -11,10 +11,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/eclipse-scintx/scintx/adapter/ossindex"
@@ -53,6 +56,15 @@ func TestGatewayE2E(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("GET %s status=%d, want 200", endpoint, resp.StatusCode)
 			}
+		}
+	})
+
+	t.Run("both provider availability probes succeed", func(t *testing.T) {
+		if st := osvAd.CheckAvailability(context.Background()); !st.Available {
+			t.Fatalf("expected OSV availability probe to succeed: %+v", st)
+		}
+		if st := ossAd.CheckAvailability(context.Background()); !st.Available {
+			t.Fatalf("expected OSS Index availability probe to succeed: %+v", st)
 		}
 	})
 
@@ -203,12 +215,6 @@ func TestGatewayE2E(t *testing.T) {
 	})
 
 	t.Run("a clean artifact produces a satisfied policy decision with no annotations or violations", func(t *testing.T) {
-		if st := osvAd.CheckAvailability(context.Background()); !st.Available {
-			t.Fatalf("expected OSV availability probe to succeed: %+v", st)
-		}
-		if st := ossAd.CheckAvailability(context.Background()); !st.Available {
-			t.Fatalf("expected OSS Index availability probe to succeed: %+v", st)
-		}
 		resp := postJSON(t, second, submissionsPath, `{"artifact":{"purl":"pkg:npm/lodash@4.18.0"}}`)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusAccepted {
@@ -244,10 +250,69 @@ func TestGatewayE2E(t *testing.T) {
 	})
 }
 
-func TestServeFixturesShutdown(t *testing.T) {
+func TestFixtureHandlerRejectsRequestsTheAdaptersNeverSend(t *testing.T) {
+	upstream := httptest.NewServer(NewFixtureHandler())
+	defer upstream.Close()
+
+	for _, tc := range []struct {
+		name, method, path string
+	}{
+		{"unknown route", http.MethodGet, "/no/such/route"},
+		{"misspelled route", http.MethodPost, "/v1/queryy"},
+		{"wrong method", http.MethodGet, "/v1/query"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, upstream.URL+tc.path, strings.NewReader(`{"package":{"purl":"`+lodashPURL+`"}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := upstream.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s status=%d, want 404 or 405", tc.method, tc.path, resp.StatusCode)
+			}
+		})
+	}
+
+	t.Run("a PURL that only contains a vulnerable name is clean", func(t *testing.T) {
+		resp, err := http.Post(upstream.URL+"/v1/query", "application/json", strings.NewReader(`{"package":{"purl":"pkg:npm/not-lodash@4.17.20"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != osvNoVulnsJSON {
+			t.Fatalf("POST /v1/query for a lookalike PURL returned %s, want %s", body, osvNoVulnsJSON)
+		}
+	})
+}
+
+func TestServeFixturesServesUntilCanceled(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- ServeFixtures(ctx, ln) }()
+
+	resp, err := http.Get("http://" + ln.Addr().String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz status=%d, want 200", resp.StatusCode)
+	}
+
 	cancel()
-	if err := ServeFixtures(ctx, "127.0.0.1:0"); err != nil {
-		t.Fatalf("ServeFixtures returned unexpected error: %v", err)
+	if err := <-served; err != nil {
+		t.Fatalf("ServeFixtures returned %v after cancel, want nil", err)
 	}
 }

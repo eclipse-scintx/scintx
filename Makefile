@@ -28,7 +28,7 @@ build: ## Build bin/scintx
 run: ## Build and run the HTTP gateway server
 	./scripts/run.sh
 
-demo: ## Run the end-to-end demonstration (recorded fixtures by default; set SCINTX_DEMO_LIVE=1 for live OSV)
+demo: ## Run the end-to-end demonstration (canned provider responses by default; set SCINTX_DEMO_LIVE=1 for live providers)
 	./scripts/demo.sh
 
 schemas: ## Validate JSON Schema fixtures
