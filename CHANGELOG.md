@@ -26,9 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`policies/baseline-security.yaml`, `SCINTX_POLICIES_DIR`,
     `SCINTX_DEFAULT_POLICY`) producing a `PolicyReport`
     (`GET /v1/submissions/{id}/policy-report`,
-    `schema/policy-report.schema.json`) with `verdict` (`satisfied`,
+    `schema/policy-report.schema.json`) with `policyVerdict` (`satisfied`,
     `violated`, `undetermined`), `evidenceStatus` (`complete`, `partial`,
     `unavailable`), and rule/finding evidence (#118, #119).
+  - Deterministic end-to-end workflow demonstration (`make demo`,
+    `scripts/demo.sh`, `test/e2e/cmd/fixture-server`) exercising submission,
+    multi-provider dispatch, normalized reports, aggregate report, and
+    `satisfied`, `violated`, and `undetermined` policy decisions against
+    recorded OSV and OSS Index fixtures by default, with `SCINTX_DEMO_LIVE=1`
+    for live OSV and `SCINTX_DEMO_URL` for external gateway environments
+    (#120).
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
   (`formal/tla/leases`), and how uploaded bytes are stored, read, and
