@@ -75,10 +75,34 @@ make build
 make check
 ```
 
-`make check` checks formatting (`gofmt`), SPDX license headers, `go vet`,
-`golangci-lint`, `go test -race ./...`, and the JSON Schema fixtures. Run
-`make help` to see all targets. Keep virtual environments, local configuration,
-and credentials out of commits.
+`make check` checks formatting (`gofmt`), SPDX license headers, the generated
+OpenAPI components and the JSON Schema fixtures before running `go vet`,
+`golangci-lint` and `go test -race ./...`. Run `make help` to see all targets.
+Keep virtual environments, local configuration and credentials out of commits.
+
+## Updating the gateway contract
+
+Edit shared models in `schema/*.schema.json`. Keep HTTP operations, security
+and inline request and response details in `openapi/scintx.openapi.yaml`.
+The document uses JSON syntax. The generator replaces only
+`components.schemas` and preserves the surrounding text.
+
+After changing a shared schema, run the following commands and commit
+the regenerated document with the source change.
+
+```sh
+python3 scripts/generate_openapi.py
+make schemas
+```
+
+For a quick read-only check, run `python3 scripts/generate_openapi.py --check`.
+Both modes check local component references in request and response bodies,
+including those on new routes and status codes. They also verify the models
+used for submissions, reports and the shared problem response. These checks
+do not compare the HTTP definitions with Go handlers.
+
+Both `make check` and pull request CI run `scripts/check.sh`, which calls
+`scripts/schemas.sh`. Stale output fails CI without rewriting the file.
 
 ## Working on the codebase
 
