@@ -291,11 +291,23 @@ func validateRuleMap(policyID, kind string, rules map[string]api.PolicyRule, dec
 }
 
 var (
-	findingAnyRe      = regexp.MustCompile(`^([a-z-]+)(?:\.checks\["([a-z-]+)"\])?\.findings\.any\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>\s*[a-zA-Z_][a-zA-Z0-9_]*\.([a-zA-Z_]+)\s*(==|!=)\s*"([^"]*)"\s*\)$`)
-	findingSizeRe     = regexp.MustCompile(`^([a-z-]+)(?:\.checks\["([a-z-]+)"\])?\.findings\.size\(\)\s*>\s*0$`)
-	providerRunExprRe = regexp.MustCompile(`^aggregateReport\.providerRuns\.any\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>\s*[a-zA-Z_][a-zA-Z0-9_]*\.(status|error\.code)\s*(==|!=)\s*"([^"]*)"\s*\)$`)
-	capStatusClauseRe = regexp.MustCompile(`^([a-z-]+)\.status\s*(==|!=)\s*"([^"]*)"$`)
+	findingAnyHeaderRe = regexp.MustCompile(`^([a-z-]+)(?:\.checks\["([a-z-]+)"\])?\.findings\.any\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>\s*(.+)\)$`)
+	findingAtomRe      = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*\.([a-zA-Z_.]+)\s*(==|!=)\s*"([^"]*)"$`)
+	findingSizeRe      = regexp.MustCompile(`^([a-z-]+)(?:\.checks\["([a-z-]+)"\])?\.findings\.size\(\)\s*>\s*0$`)
+	providerRunExprRe  = regexp.MustCompile(`^aggregateReport\.providerRuns\.any\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>\s*[a-zA-Z_][a-zA-Z0-9_]*\.(status|error\.code)\s*(==|!=)\s*"([^"]*)"\s*\)$`)
+	capStatusClauseRe  = regexp.MustCompile(`^([a-z-]+)\.status\s*(==|!=)\s*"([^"]*)"$`)
 )
+
+type findingAtom struct {
+	field string
+	op    string
+	value string
+}
+
+type findingClause struct {
+	negated bool
+	atoms   []findingAtom
+}
 
 type capStatusClause struct {
 	capability api.Capability
@@ -304,13 +316,14 @@ type capStatusClause struct {
 }
 
 type parsedExpr struct {
-	target     string // "findings", "providerRuns", or "capStatus"
-	capability api.Capability
-	check      api.Check
-	field      string // "" for size() > 0
-	op         string
-	value      string
-	capClauses []capStatusClause
+	target         string // "findings", "providerRuns", or "capStatus"
+	capability     api.Capability
+	check          api.Check
+	field          string // "" for size() > 0
+	op             string
+	value          string
+	findingClauses []findingClause
+	capClauses     []capStatusClause
 }
 
 func (e *parsedExpr) referencedCapabilities() []api.Capability {
@@ -327,26 +340,100 @@ func (e *parsedExpr) referencedCapabilities() []api.Capability {
 	return nil
 }
 
+func splitTopLevelAnd(s string) ([]string, error) {
+	var parts []string
+	depth := 0
+	inQuotes := false
+	start := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch == '"' && (i == 0 || s[i-1] != '\\') {
+			inQuotes = !inQuotes
+			continue
+		}
+		if inQuotes {
+			continue
+		}
+		if ch == '(' {
+			depth++
+		} else if ch == ')' {
+			depth--
+			if depth < 0 {
+				return nil, fmt.Errorf("unbalanced parentheses in %q", s)
+			}
+		} else if depth == 0 && i+1 < len(s) && s[i:i+2] == "&&" {
+			parts = append(parts, strings.TrimSpace(s[start:i]))
+			i++
+			start = i + 1
+		}
+	}
+	if depth != 0 || inQuotes {
+		return nil, fmt.Errorf("unbalanced expression %q", s)
+	}
+	parts = append(parts, strings.TrimSpace(s[start:]))
+	return parts, nil
+}
+
+func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
+	m := findingAtomRe.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
+		return findingAtom{}, fmt.Errorf("unsupported policy expression %q", fullNorm)
+	}
+	field := m[1]
+	if field != "severity" && field != "type" && field != "id" && field != "artifact.purl" {
+		return findingAtom{}, fmt.Errorf("unsupported finding field %q in expression %q", field, fullNorm)
+	}
+	return findingAtom{
+		field: field,
+		op:    m[2],
+		value: m[3],
+	}, nil
+}
+
 func parseExpression(raw string) (*parsedExpr, error) {
 	norm := strings.Join(strings.Fields(raw), " ")
 	if norm == "" {
 		return nil, fmt.Errorf("missing 'when' expression")
 	}
-	if m := findingAnyRe.FindStringSubmatch(norm); m != nil {
+	if m := findingAnyHeaderRe.FindStringSubmatch(norm); m != nil {
 		chk := api.Check(m[2])
 		if chk != "" && !chk.IsValid() {
 			return nil, fmt.Errorf("unknown check %q in expression %q", chk, norm)
 		}
-		if m[3] != "severity" && m[3] != "type" && m[3] != "id" {
-			return nil, fmt.Errorf("unsupported finding field %q in expression %q", m[3], norm)
+		rawClauses, err := splitTopLevelAnd(strings.TrimSpace(m[3]))
+		if err != nil || len(rawClauses) == 0 {
+			return nil, fmt.Errorf("unsupported policy expression %q", norm)
+		}
+		clauses := make([]findingClause, 0, len(rawClauses))
+		for _, rc := range rawClauses {
+			if strings.HasPrefix(rc, "!(") && strings.HasSuffix(rc, ")") {
+				inner := strings.TrimSpace(rc[2 : len(rc)-1])
+				innerParts, err := splitTopLevelAnd(inner)
+				if err != nil || len(innerParts) == 0 {
+					return nil, fmt.Errorf("unsupported policy expression %q", norm)
+				}
+				atoms := make([]findingAtom, 0, len(innerParts))
+				for _, ip := range innerParts {
+					at, err := parseFindingAtom(ip, norm)
+					if err != nil {
+						return nil, err
+					}
+					atoms = append(atoms, at)
+				}
+				clauses = append(clauses, findingClause{negated: true, atoms: atoms})
+			} else {
+				at, err := parseFindingAtom(rc, norm)
+				if err != nil {
+					return nil, err
+				}
+				clauses = append(clauses, findingClause{negated: false, atoms: []findingAtom{at}})
+			}
 		}
 		return &parsedExpr{
-			target:     "findings",
-			capability: api.Capability(m[1]),
-			check:      chk,
-			field:      m[3],
-			op:         m[4],
-			value:      m[5],
+			target:         "findings",
+			capability:     api.Capability(m[1]),
+			check:          chk,
+			findingClauses: clauses,
 		}, nil
 	}
 	if m := findingSizeRe.FindStringSubmatch(norm); m != nil {
@@ -656,12 +743,12 @@ func evalSingleRule(
 				}
 				checkEvaluated = true
 				for _, f := range chkRep.Findings {
-					if !matchFinding(f, expr) {
-						continue
-					}
 					art := sub.Artifact
 					if f.Artifact != nil {
 						art = *f.Artifact
+					}
+					if !matchFinding(f, art, expr) {
+						continue
 					}
 					matches = append(matches, api.RuleMatch{
 						Artifact: art,
@@ -758,20 +845,42 @@ func capabilityFailureEvidence(capName api.Capability, reports []api.ProviderRep
 	return ev
 }
 
-func matchFinding(f api.Finding, expr *parsedExpr) bool {
-	if expr.field == "" {
-		return true
-	}
-	switch expr.field {
+func matchFindingAtom(f api.Finding, art api.ArtifactInput, atom findingAtom) bool {
+	switch atom.field {
 	case "severity":
-		return compareString(string(f.Severity), expr.op, expr.value)
+		return compareString(string(f.Severity), atom.op, atom.value)
 	case "type":
-		return compareString(string(f.Type), expr.op, expr.value)
+		return compareString(string(f.Type), atom.op, atom.value)
 	case "id":
-		return compareString(f.ID, expr.op, expr.value)
+		return compareString(f.ID, atom.op, atom.value)
+	case "artifact.purl":
+		return compareString(art.PURL, atom.op, atom.value)
 	default:
 		return false
 	}
+}
+
+func matchFinding(f api.Finding, art api.ArtifactInput, expr *parsedExpr) bool {
+	if len(expr.findingClauses) == 0 {
+		return true
+	}
+	for _, clause := range expr.findingClauses {
+		allAtoms := true
+		for _, atom := range clause.atoms {
+			if !matchFindingAtom(f, art, atom) {
+				allAtoms = false
+				break
+			}
+		}
+		if clause.negated {
+			if allAtoms {
+				return false
+			}
+		} else if !allAtoms {
+			return false
+		}
+	}
+	return true
 }
 
 func compareString(actual, op, expected string) bool {
