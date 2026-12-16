@@ -9,12 +9,15 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/eclipse-scintx/scintx/adapter/ossindex"
@@ -34,23 +37,7 @@ func postJSON(t *testing.T, g *testGateway, path, body string) *http.Response {
 }
 
 func TestGatewayE2E(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		body, _ := io.ReadAll(r.Body)
-		if r.URL.Path == "/v1/query" {
-			if bytes.Contains(body, []byte("log4j-core")) {
-				_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-jfh8-c2jp-5v3q","aliases":["CVE-2021-44228"],"summary":"Log4Shell RCE","database_specific":{"severity":"CRITICAL"}}]}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-35jh-r3h4-6jhm","aliases":["CVE-2021-23337"],"summary":"Command Injection in lodash","database_specific":{"severity":"HIGH"}}]}`))
-			return
-		}
-		if bytes.Contains(body, []byte("log4j-core")) {
-			_, _ = w.Write([]byte(`[{"coordinates":"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1","vulnerabilities":[{"id":"sonatype-2021-44228","title":"Log4Shell RCE","cvssScore":10.0,"cve":"CVE-2021-44228"}]}]`))
-			return
-		}
-		_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[{"id":"sonatype-2021-0001","title":"Command Injection","cvssScore":7.4,"cve":"CVE-2021-23337"}]}]`))
-	}))
+	upstream := httptest.NewServer(NewFixtureHandler())
 	defer upstream.Close()
 	osvAd := osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client())
 	ossAd := ossindex.NewAdapter(ossindex.Config{BaseURL: upstream.URL, Token: "e2e-pat"}, upstream.Client())
@@ -69,6 +56,15 @@ func TestGatewayE2E(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("GET %s status=%d, want 200", endpoint, resp.StatusCode)
 			}
+		}
+	})
+
+	t.Run("both provider availability probes succeed", func(t *testing.T) {
+		if st := osvAd.CheckAvailability(context.Background()); !st.Available {
+			t.Fatalf("expected OSV availability probe to succeed: %+v", st)
+		}
+		if st := ossAd.CheckAvailability(context.Background()); !st.Available {
+			t.Fatalf("expected OSS Index availability probe to succeed: %+v", st)
 		}
 	})
 
@@ -188,6 +184,63 @@ func TestGatewayE2E(t *testing.T) {
 		}
 	})
 
+	t.Run("an unsupported digest artifact fails closed with an undetermined policy decision", func(t *testing.T) {
+		resp := postJSON(t, second, submissionsPath, `{"artifact":{"digest":{"algorithm":"sha256","value":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST %s status=%d, want 202", submissionsPath, resp.StatusCode)
+		}
+		var sub api.Submission
+		if err := json.NewDecoder(resp.Body).Decode(&sub); err != nil {
+			t.Fatal(err)
+		}
+		second.orch.Wait()
+
+		polledResp, err := http.Get(second.url(submissionsPath + "/" + sub.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer polledResp.Body.Close()
+		var polled api.Submission
+		if err := json.NewDecoder(polledResp.Body).Decode(&polled); err != nil {
+			t.Fatal(err)
+		}
+		if polled.Status != api.SubmissionFailed || polled.Reason != api.ReasonUnsupportedArtifact ||
+			polled.PolicyVerdict != api.VerdictUndetermined || polled.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("expected failed/unsupported_artifact/undetermined/unavailable, got %+v", polled)
+		}
+		if polled.PolicyReport == nil || !slices.Equal(polled.PolicyReport.UnresolvedRules, []string{"critical-vulnerability", "known-malware"}) {
+			t.Fatalf("unexpected policy report on unsupported artifact: %+v", polled.PolicyReport)
+		}
+	})
+
+	t.Run("a clean artifact produces a satisfied policy decision with no annotations or violations", func(t *testing.T) {
+		resp := postJSON(t, second, submissionsPath, `{"artifact":{"purl":"pkg:npm/lodash@4.18.0"}}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST %s status=%d, want 202", submissionsPath, resp.StatusCode)
+		}
+		var sub api.Submission
+		if err := json.NewDecoder(resp.Body).Decode(&sub); err != nil {
+			t.Fatal(err)
+		}
+		second.orch.Wait()
+
+		polResp, err := http.Get(second.url(submissionsPath + "/" + sub.ID + "/policy-report"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer polResp.Body.Close()
+		var polReport api.PolicyReport
+		if err := json.NewDecoder(polResp.Body).Decode(&polReport); err != nil {
+			t.Fatal(err)
+		}
+		if polReport.PolicyVerdict != api.VerdictSatisfied || polReport.EvidenceStatus != api.EvidenceComplete ||
+			len(polReport.Violations) != 0 || len(polReport.Annotations) != 0 {
+			t.Fatalf("expected clean satisfied policy report, got %+v", polReport)
+		}
+	})
+
 	t.Run("an invalid PURL is refused with 422", func(t *testing.T) {
 		resp := postJSON(t, second, submissionsPath, `{"artifact":{"purl":"invalid-purl"}}`)
 		defer resp.Body.Close()
@@ -195,4 +248,71 @@ func TestGatewayE2E(t *testing.T) {
 			t.Fatalf("expected 422 on invalid purl, got %d", resp.StatusCode)
 		}
 	})
+}
+
+func TestFixtureHandlerRejectsRequestsTheAdaptersNeverSend(t *testing.T) {
+	upstream := httptest.NewServer(NewFixtureHandler())
+	defer upstream.Close()
+
+	for _, tc := range []struct {
+		name, method, path string
+	}{
+		{"unknown route", http.MethodGet, "/no/such/route"},
+		{"misspelled route", http.MethodPost, "/v1/queryy"},
+		{"wrong method", http.MethodGet, "/v1/query"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, upstream.URL+tc.path, strings.NewReader(`{"package":{"purl":"`+lodashPURL+`"}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := upstream.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s status=%d, want 404 or 405", tc.method, tc.path, resp.StatusCode)
+			}
+		})
+	}
+
+	t.Run("a PURL that only contains a vulnerable name is clean", func(t *testing.T) {
+		resp, err := http.Post(upstream.URL+"/v1/query", "application/json", strings.NewReader(`{"package":{"purl":"pkg:npm/not-lodash@4.17.20"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != osvNoVulnsJSON {
+			t.Fatalf("POST /v1/query for a lookalike PURL returned %s, want %s", body, osvNoVulnsJSON)
+		}
+	})
+}
+
+func TestServeFixturesServesUntilCanceled(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- ServeFixtures(ctx, ln) }()
+
+	resp, err := http.Get("http://" + ln.Addr().String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz status=%d, want 200", resp.StatusCode)
+	}
+
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatalf("ServeFixtures returned %v after cancel, want nil", err)
+	}
 }

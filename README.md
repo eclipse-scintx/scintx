@@ -25,13 +25,20 @@ make build
 
 The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
-Or run the demonstration. It needs no provider credentials, but it does need network access to the OSV API (`https://api.osv.dev`):
+Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with canned (hand-written) OSV and OSS Index responses, so it needs no network access and ignores any provider settings in your environment:
 
 ```bash
 make demo
 ```
 
-The demo uses port `18080`. Set `SCINTX_DEMO_PORT` if that port is taken.
+The demo logs which mode it runs. The gateway uses port `18080` and the fixture server the next port up (`18081`).
+
+| Variable | Effect |
+|---|---|
+| `SCINTX_DEMO_PORT` | Gateway port. |
+| `SCINTX_DEMO_FIXTURE_PORT` | Fixture server port. Defaults to the gateway port plus one. |
+| `SCINTX_DEMO_LIVE=1` | Use the provider settings in your environment instead of the fixture server. With none set, this is the live OSV API (`https://api.osv.dev`). |
+| `SCINTX_DEMO_URL` | Run against an already-running gateway. The restart step is skipped. |
 
 ---
 
@@ -108,14 +115,20 @@ Specification logic (such as the [Package URL specification](https://github.com/
 
 ---
 
-## Walkthrough: Submit, Poll Status, and Validation Error
+## Walkthrough: Submit, Poll Status, Policy Decision, and Validation Error
 
-### 1. Submit a valid artifact (`POST /v1/submissions`)
+### 1. Submit an artifact (`POST /v1/submissions`)
 
 ```bash
+# High-severity finding: ends as "completed" with policyVerdict "satisfied" and annotation "needs-review".
 curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
   -H 'Content-Type: application/json' \
   -d '{"artifact": {"purl": "pkg:npm/lodash@4.17.20"}}'
+
+# Critical vulnerability: ends as "completed" with policyVerdict "violated" and rule "critical-vulnerability".
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}}'
 ```
 
 ### 2. Poll submission status and fetch reports
@@ -126,7 +139,7 @@ curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>/policy-report
 curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>/aggregate-report
 ```
 
-The `reports` array of a scanned submission holds one normalized report per provider, preserving finding identifiers, severity, and provider provenance (`providerRunId`, `adapterVersion`). When a submission finishes, the gateway builds an `AggregateReport` and evaluates the pinned policy (`policies/baseline-security.yaml` by default, or the `policy` selected at submission time) to produce a `PolicyReport` with `verdict` (`satisfied`, `violated`, or `undetermined`), `evidenceStatus` (`complete`, `partial`, or `unavailable`), and the rules and evidence that produced it.
+The `reports` array of a scanned submission holds one normalized report per provider, preserving finding identifiers, severity, and provider provenance (`providerRunId`, `adapterVersion`). When a submission finishes, the gateway builds an `AggregateReport` and evaluates the pinned policy (`policies/baseline-security.yaml` by default, or the `policy` selected at submission time) to produce a `PolicyReport` with `policyVerdict` (`satisfied`, `violated`, or `undetermined`), `evidenceStatus` (`complete`, `partial`, or `unavailable`), and the rules and evidence that produced it.
 
 A submission has three final states:
 
