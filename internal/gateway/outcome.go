@@ -192,10 +192,15 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 }
 
 func (o *Orchestrator) policyFor(sub api.Submission) *policy.Policy {
-	if sub.Policy != nil && o.policies != nil {
-		if pol, err := o.policies.Resolve(sub.Policy.ID); err == nil {
-			return pol
+	if pinned := policy.Pinned(sub); pinned != nil {
+		return pinned
+	}
+	if sub.Policy != nil {
+		pol, err := o.policies.Resolve(sub.Policy.ID)
+		if err != nil || pol.Definition().Version != sub.Policy.Version {
+			return nil
 		}
+		return pol
 	}
 	if o.policy != nil {
 		return o.policy

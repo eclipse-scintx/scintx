@@ -17,6 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // SQLStore persists submissions in SQLite or PostgreSQL via database/sql and
@@ -75,6 +76,38 @@ func (s *SQLStore) dialect(sqlite, postgres string) string {
 	return sqlite
 }
 
+// Keep the public document layout so existing rows remain readable.
+type storedSubmission struct {
+	api.Submission
+	Snapshot *api.PolicyDefinition `json:"policySnapshot,omitempty"`
+}
+
+func encodeSubmission(sub api.Submission) ([]byte, error) {
+	// Terminal rows already contain the immutable result.
+	if sub.Status.IsTerminal() {
+		sub.PolicySnapshot = nil
+	}
+	return json.Marshal(storedSubmission{Submission: sub, Snapshot: sub.PolicySnapshot})
+}
+
+func decodeSubmission(payload string) (api.Submission, error) {
+	var row storedSubmission
+	if err := json.Unmarshal([]byte(payload), &row); err != nil {
+		return api.Submission{}, err
+	}
+	if def := row.Snapshot; def != nil {
+		if row.Policy == nil || row.Policy.ID != def.ID || row.Policy.Version != def.Version {
+			return api.Submission{}, errors.New("stored policy differs from the accepted reference")
+		}
+		// Reconstruct the parsed deadline, which is omitted from JSON.
+		if err := policy.Validate(def); err != nil {
+			return api.Submission{}, fmt.Errorf("stored policy: %w", err)
+		}
+		row.PolicySnapshot = def
+	}
+	return row.Submission, nil
+}
+
 // PutSubmission persists a new submission or applies a fenced state transition.
 // To maximize throughput, initial "accepted" creation uses a single direct
 // INSERT statement, and state transitions use a single atomic UPDATE guarded by
@@ -86,7 +119,7 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	if !sub.Reason.ValidFor(sub.Status) {
 		return fmt.Errorf("invalid submission reason %q for status %q", sub.Reason, sub.Status)
 	}
-	payload, err := json.Marshal(sub)
+	payload, err := encodeSubmission(sub)
 	if err != nil {
 		return fmt.Errorf("marshal submission %s: %w", sub.ID, err)
 	}
@@ -120,8 +153,8 @@ func (s *SQLStore) GetSubmission(ctx context.Context, id string) (api.Submission
 	} else if err != nil {
 		return api.Submission{}, false, err
 	}
-	var sub api.Submission
-	if err := json.Unmarshal([]byte(payload), &sub); err != nil {
+	sub, err := decodeSubmission(payload)
+	if err != nil {
 		return api.Submission{}, false, fmt.Errorf("unmarshal submission %s: %w", id, err)
 	}
 	return sub, true, nil

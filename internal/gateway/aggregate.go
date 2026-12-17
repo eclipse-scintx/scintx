@@ -11,12 +11,17 @@ import (
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // finalizeTerminalReports builds the AggregateReport, PolicyReport, and
 // top-level summary fields on sub before it is persisted in a terminal state (#68, #75).
 func (o *Orchestrator) finalizeTerminalReports(sub *api.Submission) {
 	pol := o.policyFor(*sub)
+	if pol == nil {
+		policy.FinalizeDefault(sub)
+		return
+	}
 	polDef := pol.Definition()
 	if sub.Policy == nil {
 		sub.Policy = &api.PolicyReportRef{ID: polDef.ID, Version: polDef.Version}
