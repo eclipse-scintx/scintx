@@ -801,7 +801,7 @@ func evalSingleRule(
 			if compareString(string(capCoverage[clause.capability]), clause.op, clause.value) {
 				matches = append(matches, api.RuleMatch{
 					Artifact: sub.Artifact,
-					Evidence: capabilityFailureEvidence(clause.capability, sub.Reports, runs),
+					Evidence: capabilityEvidence(clause.capability, capCoverage[clause.capability], sub.Reports),
 				})
 			}
 		}
@@ -810,11 +810,12 @@ func evalSingleRule(
 	return nil, false
 }
 
-func capabilityFailureEvidence(capName api.Capability, reports []api.ProviderReport, runs []providerRunSummary) []api.RuleEvidence {
-	var ev []api.RuleEvidence
+func capabilityEvidence(capName api.Capability, status api.CapabilityStatus, reports []api.ProviderReport) []api.RuleEvidence {
+	// A missing capability has no provider to cite. The wire format requires an array.
+	ev := make([]api.RuleEvidence, 0)
 	for _, rep := range reports {
 		cr, ok := rep.Capabilities[capName]
-		if !ok || cr.Status == api.CapabilityStatusCompleted {
+		if !ok || cr.Status != status {
 			continue
 		}
 		var errCode api.ErrorCode
@@ -830,16 +831,6 @@ func capabilityFailureEvidence(capName api.Capability, reports []api.ProviderRep
 			ProviderRunID: rep.ProviderRunID,
 			Status:        cr.Status,
 			ErrorCode:     errCode,
-		})
-	}
-	if len(ev) == 0 && len(runs) > 0 {
-		ev = append(ev, api.RuleEvidence{
-			Type:          api.EvidenceProviderRun,
-			Capability:    capName,
-			Provider:      runs[0].provider,
-			ProviderRunID: runs[0].runID,
-			Status:        runs[0].status,
-			ErrorCode:     runs[0].errorCode,
 		})
 	}
 	return ev
