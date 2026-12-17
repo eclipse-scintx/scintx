@@ -52,11 +52,17 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	sub.AggregateReport = nil
 	sub.PolicyReport = nil
 
+	pol := o.policyFor(sub)
+	if pol == nil {
+		o.clearSettledRuns(sub.ID)
+		o.failSubmission(&sub, api.ReasonInternalError, "accepted policy version unavailable")
+		return
+	}
 	maxDur := o.maxExecutionDuration
 	if maxDur <= 0 {
 		maxDur = DefaultMaxExecutionDuration
 	}
-	if polDef := o.policyFor(sub).Definition(); polDef.ParsedDeadline > 0 && polDef.ParsedDeadline < maxDur {
+	if polDef := pol.Definition(); polDef.ParsedDeadline > 0 && polDef.ParsedDeadline < maxDur {
 		maxDur = polDef.ParsedDeadline
 	}
 
@@ -88,6 +94,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		hookErr = o.evaluateAdapters(execCtx, &sub)
 	case o.execHook != nil:
 		hookSub := sub
+		hookSub.PolicySnapshot = nil
 		hookSub.Artifact = o.artifactWithOpenContent(sub)
 		hookErr = o.execHook(execCtx, hookSub)
 	default:

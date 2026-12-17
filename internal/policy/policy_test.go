@@ -292,6 +292,10 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			Policy:   &api.PolicyReportRef{ID: "custom-policy", Version: "2.0.0"},
 		}
 		FinalizeDefault(&sub)
+		if sub.PolicyReport == nil || sub.PolicyReport.EvaluationStatus != api.EvaluationFailed ||
+			len(sub.PolicyReport.Violations) != 0 || len(sub.PolicyReport.UnresolvedRules) != 0 {
+			t.Fatalf("legacy claim must not evaluate baseline rules: %+v", sub.PolicyReport)
+		}
 		if sub.AggregateReport == nil || sub.AggregateReport.Policy.ID != "custom-policy" {
 			t.Fatalf("expected AggregateReport with custom-policy, got %+v", sub.AggregateReport)
 		}

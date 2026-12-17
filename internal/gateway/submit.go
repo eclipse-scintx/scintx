@@ -66,10 +66,11 @@ func (o *Orchestrator) SubmitWithPolicy(ctx context.Context, artifact api.Artifa
 	}
 	now := time.Now().UTC()
 	sub := api.Submission{
-		SchemaVersion: api.SchemaVersionV1,
-		ID:            api.NewID("submission"),
-		AcceptedAt:    now,
-		Artifact:      normArtifact,
+		PolicySnapshot: &polDef,
+		SchemaVersion:  api.SchemaVersionV1,
+		ID:             api.NewID("submission"),
+		AcceptedAt:     now,
+		Artifact:       normArtifact,
 		Policy: &api.PolicyReportRef{
 			ID:      polDef.ID,
 			Version: polDef.Version,
@@ -92,6 +93,7 @@ func (o *Orchestrator) SubmitWithPolicy(ctx context.Context, artifact api.Artifa
 	if err := o.store.PutSubmission(writeCtx, sub); err != nil {
 		return api.Submission{}, err
 	}
+	sub.PolicySnapshot = nil
 	o.signalWake()
 	return sub, nil
 }

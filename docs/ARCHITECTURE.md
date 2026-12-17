@@ -113,4 +113,6 @@ Logic that comes from a specification, such as Package URL or CVSS, is written o
 
 ## 5. Aggregation and Policy Decision
 
+The gateway stores a private snapshot of the validated policy with queued work. The snapshot controls provider selection, the deadline and evaluation even if the catalog changes or a worker exhausts the attempt limit. HTTP clients receive only the policy reference and results. For older rows without a snapshot, the worker requires a matching ID and version. If the rules are unavailable, evaluation fails with an undetermined verdict and unavailable evidence. For those legacy rows only, the required aggregate capability and deadline fields retain gateway defaults and do not describe an executed policy.
+
 When a submission reaches a terminal state (`completed`, `partial`, or `failed`), the gateway records the completion `reason`, builds an immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`) capturing provider selection, execution runs, and normalized reports, and evaluates the submission's pinned YAML policy to produce a `PolicyReport` (`GET /v1/submissions/{id}/policy-report`) with `verdict`, `evidenceStatus`, and the matched rules and evidence.

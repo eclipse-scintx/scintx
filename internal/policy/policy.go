@@ -522,11 +522,40 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	}
 }
 
-// FinalizeDefault populates AggregateReport, PolicyReport, EvidenceStatus,
-// PolicyVerdict, and ProviderSummary on sub when a submission fails at claim
-// time due to exhausted attempts.
+// CloneDefinition isolates maps and slices at the memory store boundary.
+// SQL stores get the same isolation through serialization.
+func CloneDefinition(def *api.PolicyDefinition) *api.PolicyDefinition {
+	if def == nil {
+		return nil
+	}
+	copy := *def
+	copy.Capabilities = slices.Clone(def.Capabilities)
+	copy.Violations = maps.Clone(def.Violations)
+	copy.Annotations = maps.Clone(def.Annotations)
+	copy.Providers.Requested = slices.Clone(def.Providers.Requested)
+	copy.Providers.Allowlist = slices.Clone(def.Providers.Allowlist)
+	copy.Providers.Denylist = slices.Clone(def.Providers.Denylist)
+	return &copy
+}
+
+// Pinned returns the rules stored on acceptance, including after a restart.
+// Submissions written by older gateways carry only an ID and version.
+func Pinned(sub api.Submission) *Policy {
+	if sub.PolicySnapshot == nil {
+		return nil
+	}
+	return &Policy{def: *sub.PolicySnapshot}
+}
+
+// FinalizeDefault finishes a claim without a worker. Use the original rules
+// even if the current catalog no longer has this version.
 func FinalizeDefault(sub *api.Submission) {
-	pol := Default()
+	pol := Pinned(*sub)
+	if pol == nil && sub.Policy == nil {
+		pol = Default()
+	}
+	// Legacy claims without definitions retain the historical aggregate
+	// defaults for required capability and deadline metadata only.
 	def := pol.Definition()
 	if sub.Policy == nil {
 		sub.Policy = &api.PolicyReportRef{ID: def.ID, Version: def.Version}
@@ -559,8 +588,21 @@ func FinalizeDefault(sub *api.Submission) {
 			ProviderReports: []api.ProviderReport{},
 		}
 	}
-	rep := pol.Evaluate(*sub)
-	rep.Policy = *sub.Policy
+	var rep *api.PolicyReport
+	if pol != nil {
+		rep = pol.Evaluate(*sub)
+	} else {
+		// A legacy claim has no stored rules. Never label the result of
+		// running a different policy with the accepted reference.
+		rep = &api.PolicyReport{
+			SchemaVersion: api.SchemaVersionV1, ID: "policy-report-" + sub.ID,
+			SubmissionID: sub.ID, AggregateReportID: sub.AggregateReport.ID,
+			Policy: *sub.Policy, Artifact: sub.Artifact,
+			EvaluationStatus: api.EvaluationFailed, EvidenceStatus: api.EvidenceUnavailable,
+			PolicyVerdict: api.VerdictUndetermined,
+			Violations:    []api.TriggeredRule{}, Annotations: []api.TriggeredRule{},
+		}
+	}
 	sub.PolicyReport = rep
 	sub.EvidenceStatus = rep.EvidenceStatus
 	sub.PolicyVerdict = rep.PolicyVerdict

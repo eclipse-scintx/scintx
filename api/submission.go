@@ -145,6 +145,9 @@ type Submission struct {
 	AggregateReport *AggregateReport `json:"aggregateReport,omitempty"`
 	PolicyReport    *PolicyReport    `json:"policyReport,omitempty"`
 	Error           string           `json:"error,omitempty"`
+	// PolicySnapshot carries accepted rules between workers. Only the store
+	// serializes this definition. Public responses expose the reference above.
+	PolicySnapshot *PolicyDefinition `json:"-"`
 }
 
 // AttemptsExhausted reports whether the submission has used up its attempt

@@ -66,6 +66,10 @@ func (s *MemoryStore) PutSubmission(_ context.Context, sub api.Submission) error
 	if exists && !sub.Status.IsTerminal() {
 		lease = prev.leaseUntil
 	}
+	if sub.Status.IsTerminal() {
+		sub.PolicySnapshot = nil
+	}
+	sub.PolicySnapshot = policy.CloneDefinition(sub.PolicySnapshot)
 	s.submissions[sub.ID] = memoryEntry{sub: sub, leaseUntil: lease}
 	if sub.Status.IsTerminal() {
 		delete(s.pending, sub.ID)
@@ -123,6 +127,7 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 				return api.Submission{}, false, err
 			}
 			policy.FinalizeDefault(&sub)
+			sub.PolicySnapshot = nil
 			s.submissions[bestID] = memoryEntry{sub: sub}
 			delete(s.pending, bestID)
 			continue
@@ -136,6 +141,7 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 			sub:        sub,
 			leaseUntil: now.Add(leaseDuration),
 		}
+		sub.PolicySnapshot = policy.CloneDefinition(sub.PolicySnapshot)
 		return sub, true, nil
 	}
 }
@@ -157,6 +163,7 @@ func (s *MemoryStore) GetSubmission(_ context.Context, id string) (api.Submissio
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	entry, ok := s.submissions[id]
+	entry.sub.PolicySnapshot = policy.CloneDefinition(entry.sub.PolicySnapshot)
 	return entry.sub, ok, nil
 }
 
