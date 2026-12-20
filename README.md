@@ -117,7 +117,7 @@ Specification logic (such as the [Package URL specification](https://github.com/
 
 ## Walkthrough: Submit, Poll Status, Policy Decision, and Validation Error
 
-The [OpenAPI 3.1 specification](openapi/scintx.openapi.yaml) describes the health and readiness probes, submission endpoints, and stored aggregate and policy reports.
+The [OpenAPI 3.1 specification](openapi/scintx.openapi.json) describes the health and readiness probes, submission endpoints, and stored aggregate and policy reports.
 
 ### 1. Submit an artifact (`POST /v1/submissions`)
 

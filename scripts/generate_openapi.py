@@ -289,7 +289,7 @@ def render(source, schemas):
 
 
 def generate(root, *, check):
-    path = root / "openapi/scintx.openapi.yaml"
+    path = root / "openapi/scintx.openapi.json"
     source = path.read_bytes().decode("utf-8")
     schemas = load_schemas(root / "schema")
     updated = render(source, schemas)
@@ -299,7 +299,7 @@ def generate(root, *, check):
         diff = difflib.unified_diff(
             source.splitlines(),
             updated.splitlines(),
-            fromfile="openapi/scintx.openapi.yaml",
+            fromfile="openapi/scintx.openapi.json",
             tofile="regenerated OpenAPI",
             lineterm="",
         )

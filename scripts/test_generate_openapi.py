@@ -23,7 +23,7 @@ class GenerationTest(unittest.TestCase):
         self.root = Path(temp.name)
         for name in ("schema", "openapi"):
             shutil.copytree(generator.ROOT / name, self.root / name)
-        self.path = self.root / "openapi/scintx.openapi.yaml"
+        self.path = self.root / "openapi/scintx.openapi.json"
         self.script = self.root / "scripts/generate_openapi.py"
         self.script.parent.mkdir()
         shutil.copyfile(generator.__file__, self.script)
@@ -109,7 +109,7 @@ class GenerationTest(unittest.TestCase):
 class MappingTest(unittest.TestCase):
     def setUp(self):
         self.schemas = generator.load_schemas(generator.ROOT / "schema")
-        self.source = (generator.ROOT / "openapi/scintx.openapi.yaml").read_text(encoding="utf-8")
+        self.source = (generator.ROOT / "openapi/scintx.openapi.json").read_text(encoding="utf-8")
         self.document = json.loads(self.source)
         self.components = self.document["components"]["schemas"]
 
@@ -201,7 +201,7 @@ class MappingTest(unittest.TestCase):
 
 class EndpointTest(unittest.TestCase):
     def setUp(self):
-        source = generator.ROOT / "openapi/scintx.openapi.yaml"
+        source = generator.ROOT / "openapi/scintx.openapi.json"
         self.document = json.loads(source.read_bytes())
         self.paths = self.document["paths"]
         self.create = self.paths["/v1/submissions"]["post"]
