@@ -31,10 +31,10 @@ run: ## Build and run the HTTP gateway server
 demo: ## Run the end-to-end demonstration (canned provider responses by default; set SCINTX_DEMO_LIVE=1 for live providers)
 	./scripts/demo.sh
 
-schemas: ## Validate JSON Schema fixtures
+schemas: ## Verify generated OpenAPI components and validate JSON Schema fixtures
 	./scripts/schemas.sh
 
-check: ## Local CI: fmt, headers, vet, lint, tests, schemas
+check: ## Local CI: fmt, headers, schemas, vet, lint, tests
 	./scripts/check.sh
 
 # Not part of "check": it needs Java.
