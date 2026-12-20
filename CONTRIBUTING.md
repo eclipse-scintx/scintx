@@ -83,7 +83,7 @@ Keep virtual environments, local configuration and credentials out of commits.
 ## Updating the gateway contract
 
 Edit shared models in `schema/*.schema.json`. Keep HTTP operations, security
-and inline request and response details in `openapi/scintx.openapi.yaml`.
+and inline request and response details in `openapi/scintx.openapi.json`.
 The document uses JSON syntax. The generator replaces only
 `components.schemas` and preserves the surrounding text.
 
