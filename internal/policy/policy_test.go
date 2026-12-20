@@ -5,6 +5,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -301,4 +302,75 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			t.Fatalf("expected undetermined/unavailable, got verdict=%q evidence=%q", sub.PolicyVerdict, sub.EvidenceStatus)
 		}
 	})
+}
+
+func TestCapabilityEvidenceRequiresAnApplicableProvider(t *testing.T) {
+	pol := Default()
+	pol.def.Violations = map[string]api.PolicyRule{
+		"licenses-required": {When: `licenses.status != "completed"`},
+	}
+	if err := Validate(&pol.def); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		capability api.Capability
+		want       string
+	}{
+		{"no run", "", "[]"},
+		{"unrelated run", api.CapabilityVulnerabilities, "[]"},
+		{"license run", api.CapabilityLicenses, "license-provider"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := api.Submission{}
+			if tc.capability != "" {
+				sub.Reports = []api.ProviderReport{{
+					Provider: "license-provider", ProviderRunID: "run",
+					Capabilities: map[api.Capability]api.CapabilityReport{
+						tc.capability: {Status: api.CapabilityStatusErrored},
+					},
+				}}
+			}
+			rep := pol.Evaluate(sub)
+			if len(rep.Violations) != 1 || len(rep.Violations[0].Matches) != 1 {
+				t.Fatalf("expected one license violation: %+v", rep)
+			}
+			evidence := rep.Violations[0].Matches[0].Evidence
+			if tc.want == "[]" {
+				wire, err := json.Marshal(evidence)
+				if err != nil || string(wire) != "[]" {
+					t.Fatalf("expected empty evidence array, got %s (%v)", wire, err)
+				}
+			} else if len(evidence) != 1 || evidence[0].Provider != tc.want || evidence[0].Capability != tc.capability {
+				t.Fatalf("incorrect attribution: %+v", evidence)
+			}
+		})
+	}
+}
+
+func TestCompletedCapabilityCitesOnlySupportingRuns(t *testing.T) {
+	pol := Default()
+	pol.def.Annotations = map[string]api.PolicyRule{
+		"licensed": {When: `licenses.status == "completed"`},
+	}
+	run := func(provider string, status api.CapabilityStatus) api.ProviderReport {
+		return api.ProviderReport{
+			Provider: provider, ProviderRunID: provider + "-run",
+			Capabilities: map[api.Capability]api.CapabilityReport{
+				api.CapabilityLicenses: {Status: status},
+			},
+		}
+	}
+	good := run("good", api.CapabilityStatusCompleted)
+	bad := run("bad", api.CapabilityStatusErrored)
+	for _, reports := range [][]api.ProviderReport{{good}, {bad, good}} {
+		rep := pol.Evaluate(api.Submission{Reports: reports})
+		if len(rep.Annotations) != 1 || len(rep.Annotations[0].Matches) != 1 {
+			t.Fatalf("expected a completed license match: %+v", rep)
+		}
+		evidence := rep.Annotations[0].Matches[0].Evidence
+		if len(evidence) != 1 || evidence[0].ProviderRunID != "good-run" || evidence[0].Status != api.CapabilityStatusCompleted {
+			t.Fatalf("expected only the supporting run, got %+v", evidence)
+		}
+	}
 }
