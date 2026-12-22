@@ -6,9 +6,9 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,12 +56,12 @@ func TestOrchestratorWithOSVAdapter(t *testing.T) {
 		if got.Attempts != 2 || len(got.Reports) != 1 {
 			t.Fatalf("expected 2 attempts and 1 OSV report after 429 retry, got attempts=%d reports=%d", got.Attempts, len(got.Reports))
 		}
-		var rep adapter.ProviderReport
-		if err := json.Unmarshal(got.Reports[osvReport], &rep); err != nil || rep.Provider != osv.AdapterSlug {
-			t.Fatalf("unexpected OSV report: %+v err=%v", rep, err)
+		rep := got.Reports[osvReport]
+		if rep.Provider != osv.AdapterSlug {
+			t.Fatalf("unexpected OSV report: %+v", rep)
 		}
 		// Check the finding itself, not only how many there are.
-		if ids := vulnFindingIDs(t, got.Reports[osvReport]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
+		if ids := vulnFindingIDs(rep); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
 			t.Fatalf("unexpected normalized findings on submission: %v", ids)
 		}
 	})
@@ -70,8 +70,8 @@ func TestOrchestratorWithOSVAdapter(t *testing.T) {
 		digestSub := mustSubmit(t, orch, api.ArtifactInput{
 			Digest: &api.Digest{Algorithm: "sha256", Value: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		})
-		if fd := waitForStatus(t, store, digestSub.ID, api.SubmissionFailed); fd.Attempts != 1 || fd.Error == "" || len(fd.Reports) != 1 {
-			t.Fatalf("expected 1 attempt and 1 provenance report on unsupported digest, got %+v", fd)
+		if fd := waitForStatus(t, store, digestSub.ID, api.SubmissionFailed); fd.Attempts != 1 || fd.Reason != api.ReasonUnsupportedArtifact || fd.Error == "" || len(fd.Reports) != 1 {
+			t.Fatalf("expected 1 attempt, unsupported_artifact reason, and 1 provenance report on unsupported digest, got %+v", fd)
 		}
 	})
 }
@@ -113,8 +113,31 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 
 	t.Run("a vulnerable package gets a report from both providers", func(t *testing.T) {
 		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
-		if got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted); len(got.Reports) != 2 {
+		got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+		if len(got.Reports) != 2 {
 			t.Fatalf("expected 2 provider reports (osv + ossindex), got %d", len(got.Reports))
+		}
+		osvRep := got.Reports[osvReport]
+		if osvRep.Provider != osv.AdapterSlug || osvRep.ProviderRunID != sub.ID+"-osv-1" || osvRep.AdapterVersion == "" {
+			t.Fatalf("unexpected OSV provenance: %+v", osvRep)
+		}
+		if got.PolicyReport == nil || got.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			len(got.PolicyReport.Annotations) != 1 || got.PolicyReport.Annotations[0].ID != "needs-review" ||
+			len(got.PolicyReport.Annotations[0].Matches) != 2 {
+			t.Fatalf("expected satisfied policy report with needs-review annotation citing both providers, got %+v", got.PolicyReport)
+		}
+		osvFindings := vulnCheck(osvRep).Findings
+		if len(osvFindings) != 1 || osvFindings[0].ID != "GHSA-35jh-r3h4-6jhm" || osvFindings[0].Severity != api.SeverityHigh {
+			t.Fatalf("unexpected OSV findings: %+v", osvFindings)
+		}
+		ossRep := got.Reports[ossIndexReport]
+		if ossRep.Provider != ossindex.AdapterSlug || ossRep.ProviderRunID != sub.ID+"-ossindex-1" || ossRep.AdapterVersion == "" {
+			t.Fatalf("unexpected OSS Index provenance: %+v", ossRep)
+		}
+		ossFindings := vulnCheck(ossRep).Findings
+		if len(ossFindings) != 1 || ossFindings[0].ID != "sonatype-2021-0001" || ossFindings[0].Severity != api.SeverityHigh ||
+			!slices.Equal(ossFindings[0].Identifiers, []string{"sonatype-2021-0001", "CVE-2021-23337"}) {
+			t.Fatalf("unexpected OSS Index findings: %+v", ossFindings)
 		}
 	})
 
@@ -126,10 +149,15 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 		if len(cleanGot.Reports) != 2 {
 			t.Fatalf("expected 2 clean provider reports, got %d", len(cleanGot.Reports))
 		}
-		for _, raw := range cleanGot.Reports {
-			if ids := vulnFindingIDs(t, raw); len(ids) != 0 {
-				t.Fatalf("expected no findings on clean package, got %v in %s", ids, raw)
+		for _, rep := range cleanGot.Reports {
+			if ids := vulnFindingIDs(rep); len(ids) != 0 {
+				t.Fatalf("expected no findings on clean package, got %v in %+v", ids, rep)
 			}
+		}
+		if cleanGot.PolicyReport == nil || cleanGot.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
+			cleanGot.PolicyReport.EvidenceStatus != api.EvidenceComplete ||
+			len(cleanGot.PolicyReport.Violations) != 0 || len(cleanGot.PolicyReport.Annotations) != 0 {
+			t.Fatalf("expected satisfied policy report with complete evidence on clean package, got %+v", cleanGot.PolicyReport)
 		}
 	})
 
@@ -143,13 +171,16 @@ func TestOrchestratorWithOSVAndOSSIndexAdapters(t *testing.T) {
 	t.Run("an unsupported PURL ecosystem fails closed and names the ecosystem (#97)", func(t *testing.T) {
 		genSub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:generic/foo@1.0.0"})
 		fg := waitForStatus(t, store, genSub.ID, api.SubmissionFailed)
-		if fg.Attempts != 1 || len(fg.Reports) != 2 || !strings.Contains(string(fg.Reports[osvReport]), `PURL ecosystem \"generic\"`) {
-			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %s", fg.Reports)
+		if fg.Attempts != 1 || fg.Reason != api.ReasonUnsupportedArtifact || len(fg.Reports) != 2 || !strings.Contains(vulnCheck(fg.Reports[osvReport]).Error.Message, `PURL ecosystem "generic"`) {
+			t.Fatalf("expected 2 provenance reports naming generic ecosystem, got %+v", fg.Reports)
+		}
+		if fg.PolicyReport == nil || fg.PolicyReport.PolicyVerdict != api.VerdictUndetermined || fg.PolicyReport.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("expected undetermined policy report on unsupported ecosystem, got %+v", fg.PolicyReport)
 		}
 	})
 
 	t.Run("a malformed PURL does not match ecosystem-scoped adapters", func(t *testing.T) {
-		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL); len(matched) != 0 {
+		if matched := orch.matchAdapters(adapter.ArtifactInput{PURL: "not-a-purl"}, adapter.InputTypePURL, api.PolicyDefinition{}); len(matched) != 0 {
 			t.Fatalf("expected no adapters to match a malformed PURL, got %d", len(matched))
 		}
 	})
@@ -197,14 +228,18 @@ func TestContentAdapterMaxContentBytesMatching(t *testing.T) {
 	defer orch.Shutdown()
 
 	small := submitContent(t, orch, []byte("12345678"))
-	if got := waitForStatus(t, store, small.ID, api.SubmissionCompleted); len(got.Reports) != 1 {
+	got := waitForStatus(t, store, small.ID, api.SubmissionCompleted)
+	if len(got.Reports) != 1 {
 		t.Fatalf("expected 8-byte upload to match and complete, got %+v", got)
+	}
+	if rep := got.Reports[0]; rep.ID != adapter.NewProviderReportID("capped-scanner", small.ID+"-capped-scanner-1") || rep.AdapterVersion != "0.1.0" {
+		t.Fatalf("expected gateway to backfill missing report provenance, got %+v", rep)
 	}
 
 	large := submitContent(t, orch, []byte("123456789"))
 	failed := waitForStatus(t, store, large.ID, api.SubmissionFailed)
-	if len(failed.Reports) != 1 || !strings.Contains(string(failed.Reports[0]), "content artifacts of 9 bytes") {
-		t.Fatalf("expected 9-byte upload to fail closed naming size, got %s", failed.Reports)
+	if len(failed.Reports) != 1 || !strings.Contains(vulnCheck(failed.Reports[0]).Error.Message, "content artifacts of 9 bytes") {
+		t.Fatalf("expected 9-byte upload to fail closed naming size, got %+v", failed.Reports)
 	}
 }
 
@@ -283,14 +318,166 @@ func TestOrchestratorRespectsRetryAfterAndDeadline(t *testing.T) {
 			t.Fatalf("expected 1 attempt, 1 call, and 1 report when Retry-After exceeds deadline, got attempts=%d calls=%d reports=%d",
 				got.Attempts, calls.Load(), len(got.Reports))
 		}
-		var rep adapter.ProviderReport
-		if err := json.Unmarshal(got.Reports[0], &rep); err != nil {
-			t.Fatalf("unmarshal report: %v", err)
-		}
-		chk := rep.Capabilities[adapter.CapabilityVulnerabilities].Checks[adapter.CheckKnownVulnerabilities]
+		chk := vulnCheck(got.Reports[0])
 		if chk.Status != adapter.CheckStatusErrored || chk.Error == nil ||
 			chk.Error.Code != adapter.ErrRateLimited || chk.Error.Retryable {
 			t.Fatalf("expected non-retryable rate_limited check report, got %+v (error=%+v)", chk, chk.Error)
+		}
+	})
+}
+
+type stubSpecAdapter struct {
+	desc adapter.AdapterDescriptor
+	rep  adapter.ProviderReport
+}
+
+func (a stubSpecAdapter) Descriptor() adapter.AdapterDescriptor { return a.desc }
+
+func (stubSpecAdapter) CheckAvailability(context.Context) adapter.AvailabilityStatus {
+	return adapter.AvailabilityStatus{Available: true}
+}
+
+func (a stubSpecAdapter) Evaluate(_ context.Context, _ adapter.EvaluationRequest) (*adapter.EvaluationResult, error) {
+	return &adapter.EvaluationResult{Report: a.rep}, nil
+}
+
+func TestDigestAdapterAlgorithmMatching(t *testing.T) {
+	sha256Adapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "sha256-scanner",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: api.SchemaVersionV1,
+			SupportedInputs: adapter.SupportedInputs{
+				Types:            []adapter.ArtifactInputType{adapter.InputTypeDigest},
+				DigestAlgorithms: []adapter.DigestAlgorithm{adapter.DigestSHA256},
+			},
+			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+				adapter.CapabilityIntegrity: {Checks: []adapter.Check{adapter.CheckChecksumMatch}},
+			},
+		},
+		rep: adapter.ProviderReport{
+			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
+				adapter.CapabilityIntegrity: adapter.NewCompletedCapabilityReport(adapter.CheckChecksumMatch, nil),
+			},
+		},
+	}
+
+	store := NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, sha256Adapter)
+	defer orch.Shutdown()
+
+	matchSub := mustSubmit(t, orch, api.ArtifactInput{
+		Digest: &api.Digest{Algorithm: "sha256", Value: strings.Repeat("a", 64)},
+	})
+	if got := waitForStatus(t, store, matchSub.ID, api.SubmissionCompleted); len(got.Reports) != 1 || got.Reports[0].Provider != "sha256-scanner" {
+		t.Fatalf("expected sha256 digest to match sha256-scanner, got %+v", got)
+	}
+
+	mismatchSub := mustSubmit(t, orch, api.ArtifactInput{
+		Digest: &api.Digest{Algorithm: "sha512", Value: strings.Repeat("b", 128)},
+	})
+	failed := waitForStatus(t, store, mismatchSub.ID, api.SubmissionFailed)
+	if failed.Reason != api.ReasonUnsupportedArtifact || len(failed.Reports) != 1 ||
+		!strings.Contains(failed.Reports[0].Capabilities[adapter.CapabilityIntegrity].Checks[adapter.CheckChecksumMatch].Error.Message, `digest algorithm "sha512"`) {
+		t.Fatalf("expected sha512 digest to fail closed naming algorithm, got %+v", failed)
+	}
+}
+
+func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
+	noCapAdapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "empty-caps",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: api.SchemaVersionV1,
+			SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+		},
+	}
+	badSchemaAdapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "v2-scanner",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: "2",
+			SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+				adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+			},
+		},
+	}
+	multiCapAdapter := stubSpecAdapter{
+		desc: adapter.AdapterDescriptor{
+			Slug:                   "multi-scanner",
+			AdapterVersion:         "0.1.0",
+			SupportedSchemaVersion: api.SchemaVersionV1,
+			SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+				adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities, adapter.CheckExploitability}},
+				adapter.CapabilityThreats:         {Checks: []adapter.Check{adapter.CheckMalware}},
+			},
+		},
+		rep: adapter.ProviderReport{
+			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
+				adapter.CapabilityVulnerabilities: adapter.NewCompletedCapabilityReport(adapter.CheckKnownVulnerabilities, nil),
+			},
+		},
+	}
+
+	store := NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, noCapAdapter, badSchemaAdapter, multiCapAdapter)
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionCompleted)
+	if len(got.Reports) != 1 || got.Reports[0].Provider != "multi-scanner" {
+		t.Fatalf("expected only multi-scanner to be dispatched, got %+v", got.Reports)
+	}
+	rep := got.Reports[0]
+	vulnCap := rep.Capabilities[adapter.CapabilityVulnerabilities]
+	if vulnCap.Status != adapter.CapabilityStatusPartial ||
+		vulnCap.Checks[adapter.CheckExploitability].Status != adapter.CheckStatusNotEvaluated {
+		t.Fatalf("expected missing check backfilled as not_evaluated and capability downgraded to partial, got %+v", vulnCap)
+	}
+	threatCap := rep.Capabilities[adapter.CapabilityThreats]
+	if threatCap.Status != adapter.CapabilityStatusUndetermined ||
+		threatCap.Checks[adapter.CheckMalware].Status != adapter.CheckStatusNotEvaluated {
+		t.Fatalf("expected omitted capability backfilled as undetermined/not_evaluated, got %+v", threatCap)
+	}
+
+	t.Run("adapter returning empty capabilities fails closed", func(t *testing.T) {
+		emptyRepAdapter := stubSpecAdapter{
+			desc: badSchemaAdapter.desc,
+		}
+		emptyRepAdapter.desc.SupportedSchemaVersion = api.SchemaVersionV1
+		s2 := NewMemoryStore()
+		o2 := NewOrchestratorWithAdapters(config.Default(), s2, nil, emptyRepAdapter)
+		defer o2.Shutdown()
+
+		sub2 := mustSubmit(t, o2, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		failed := waitForStatus(t, s2, sub2.ID, api.SubmissionFailed)
+		if len(failed.Reports) != 1 || vulnCheck(failed.Reports[0]).Status != adapter.CheckStatusErrored {
+			t.Fatalf("expected empty capability report to fail closed with errored report, got %+v", failed)
+		}
+	})
+
+	t.Run("policy denylist excludes denied provider", func(t *testing.T) {
+		deniedAdapter := stubSpecAdapter{
+			desc: adapter.AdapterDescriptor{
+				Slug:                   "acme",
+				AdapterVersion:         "0.1.0",
+				SupportedSchemaVersion: api.SchemaVersionV1,
+				SupportedInputs:        adapter.SupportedInputs{Types: []adapter.ArtifactInputType{adapter.InputTypePURL}},
+				Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
+					adapter.CapabilityVulnerabilities: {Checks: []adapter.Check{adapter.CheckKnownVulnerabilities}},
+				},
+			},
+		}
+		s3 := NewMemoryStore()
+		o3 := NewOrchestratorWithAdapters(config.Default(), s3, nil, deniedAdapter, multiCapAdapter)
+		defer o3.Shutdown()
+
+		sub3 := mustSubmit(t, o3, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
+		got3 := waitForStatus(t, s3, sub3.ID, api.SubmissionCompleted)
+		if len(got3.Reports) != 1 || got3.Reports[0].Provider != "multi-scanner" {
+			t.Fatalf("expected denylisted acme adapter to be excluded, got %+v", got3.Reports)
 		}
 	})
 }

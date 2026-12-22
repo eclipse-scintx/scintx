@@ -13,7 +13,6 @@ package adapter
 
 import (
 	"context"
-	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
 )
@@ -22,60 +21,57 @@ import (
 // It reuses api.SchemaVersionV1 so the gateway and adapters share one constant.
 const SchemaVersionV1 = api.SchemaVersionV1
 
-// ArtifactInput, Digest, and ContentMetadata reuse the validated domain types
-// from package api so the gateway can pass submissions to adapters without
-// copying or converting fields.
+// ArtifactInput, Digest, ContentMetadata, Capability, Check, ErrorCode, and
+// AdapterError reuse the shared domain types from package api so the gateway
+// and adapters share one canonical model (#117).
 type (
 	ArtifactInput   = api.ArtifactInput
 	Digest          = api.Digest
 	ContentMetadata = api.ContentMetadata
+	Capability      = api.Capability
+	Check           = api.Check
+	ErrorCode       = api.ErrorCode
+	AdapterError    = api.AdapterError
 )
-
-// Capability names a broad SCINTX security analysis category (#68, #71).
-// Policies declare capabilities at the top level to select compatible adapters.
-type Capability string
 
 const (
-	CapabilityVulnerabilities Capability = "vulnerabilities"
-	CapabilityThreats         Capability = "threats"
-	CapabilityLicenses        Capability = "licenses"
-	CapabilityHealth          Capability = "health"
-	CapabilityIntegrity       Capability = "integrity"
-	CapabilityDependencies    Capability = "dependencies"
+	CapabilityVulnerabilities = api.CapabilityVulnerabilities
+	CapabilityThreats         = api.CapabilityThreats
+	CapabilityLicenses        = api.CapabilityLicenses
+	CapabilityHealth          = api.CapabilityHealth
+	CapabilityIntegrity       = api.CapabilityIntegrity
+	CapabilityDependencies    = api.CapabilityDependencies
 )
-
-// Check identifies a specific analysis check within a Capability (#70, #71).
-type Check string
 
 const (
 	// Checks under CapabilityVulnerabilities.
-	CheckKnownVulnerabilities Check = "known-vulnerabilities"
-	CheckExploitability       Check = "exploitability"
-	CheckReachability         Check = "reachability"
+	CheckKnownVulnerabilities = api.CheckKnownVulnerabilities
+	CheckExploitability       = api.CheckExploitability
+	CheckReachability         = api.CheckReachability
 
 	// Checks under CapabilityThreats.
-	CheckMalware        Check = "malware"
-	CheckTyposquatting  Check = "typosquatting"
-	CheckInstallScripts Check = "install-scripts"
-	CheckObfuscation    Check = "obfuscation"
+	CheckMalware        = api.CheckMalware
+	CheckTyposquatting  = api.CheckTyposquatting
+	CheckInstallScripts = api.CheckInstallScripts
+	CheckObfuscation    = api.CheckObfuscation
 
 	// Checks under CapabilityLicenses.
-	CheckLicenseDetection     Check = "license-detection"
-	CheckLicenseCompatibility Check = "license-compatibility"
+	CheckLicenseDetection     = api.CheckLicenseDetection
+	CheckLicenseCompatibility = api.CheckLicenseCompatibility
 
 	// Checks under CapabilityHealth.
-	CheckMaintainerActivity Check = "maintainer-activity"
-	CheckScorecard          Check = "scorecard"
-	CheckAbandonment        Check = "abandonment"
+	CheckMaintainerActivity = api.CheckMaintainerActivity
+	CheckScorecard          = api.CheckScorecard
+	CheckAbandonment        = api.CheckAbandonment
 
 	// Checks under CapabilityIntegrity.
-	CheckSignatureVerification Check = "signature-verification"
-	CheckSLSAProvenance        Check = "slsa-provenance"
-	CheckChecksumMatch         Check = "checksum-match"
+	CheckSignatureVerification = api.CheckSignatureVerification
+	CheckSLSAProvenance        = api.CheckSLSAProvenance
+	CheckChecksumMatch         = api.CheckChecksumMatch
 
 	// Checks under CapabilityDependencies.
-	CheckDependencyGraph Check = "dependency-graph"
-	CheckSBOMExtraction  Check = "sbom-extraction"
+	CheckDependencyGraph = api.CheckDependencyGraph
+	CheckSBOMExtraction  = api.CheckSBOMExtraction
 )
 
 // ArtifactInputType identifies how an artifact was supplied to the gateway.
@@ -141,39 +137,11 @@ type EvaluationResult struct {
 	RawProviderResponse []byte
 }
 
-// ErrorCode classifies adapter execution failures for status tracking and policy rules.
-type ErrorCode string
-
 const (
-	ErrUnsupportedInput    ErrorCode = "unsupported_artifact_input"
-	ErrAuthFailed          ErrorCode = "authentication_failed"
-	ErrRateLimited         ErrorCode = "rate_limited"
-	ErrTimeout             ErrorCode = "provider_timeout"
-	ErrUpstreamUnavailable ErrorCode = "upstream_unavailable"
-	ErrMalformedResponse   ErrorCode = "malformed_provider_response"
+	ErrUnsupportedInput    = api.ErrUnsupportedInput
+	ErrAuthFailed          = api.ErrAuthFailed
+	ErrRateLimited         = api.ErrRateLimited
+	ErrTimeout             = api.ErrTimeout
+	ErrUpstreamUnavailable = api.ErrUpstreamUnavailable
+	ErrMalformedResponse   = api.ErrMalformedResponse
 )
-
-// AdapterError represents a structured failure during provider execution.
-type AdapterError struct {
-	Code       ErrorCode     `json:"code"`
-	Message    string        `json:"message"`
-	Retryable  bool          `json:"retryable"`
-	RetryAfter time.Duration `json:"-"`
-	Cause      error         `json:"-"`
-}
-
-// Error returns a concise code-prefixed message.
-func (e *AdapterError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return string(e.Code) + ": " + e.Message
-}
-
-// Unwrap returns the underlying cause so callers can inspect it with errors.Is.
-func (e *AdapterError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.Cause
-}

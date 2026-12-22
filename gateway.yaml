@@ -10,6 +10,9 @@ gateway:
   maxContentBytes: 67108864
   # Concurrent background workers for parallel short HTTP and long binary tasks.
   workers: 4
+  # Directory of YAML policy files and default policy ID when omitted by a submission.
+  policiesDir: "policies"
+  defaultPolicy: "baseline-security"
   # PEM certificate and key. Set both to serve HTTPS instead of plain HTTP.
   # tlsCertFile: "/etc/scintx/tls/cert.pem"
   # tlsKeyFile: "/etc/scintx/tls/key.pem"

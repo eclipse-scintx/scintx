@@ -25,13 +25,20 @@ make build
 
 The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
-Or run the demonstration. It needs no provider credentials, but it does need network access to the OSV API (`https://api.osv.dev`):
+Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with recorded OSV and OSS Index fixtures (`test/e2e/testdata/`), so it needs no network access and ignores any provider settings in your environment:
 
 ```bash
 make demo
 ```
 
-The demo uses port `18080`. Set `SCINTX_DEMO_PORT` if that port is taken.
+The demo logs which mode it runs. The gateway uses port `18080` and the fixture server the next port up (`18081`).
+
+| Variable | Effect |
+|---|---|
+| `SCINTX_DEMO_PORT` | Gateway port. |
+| `SCINTX_DEMO_FIXTURE_PORT` | Fixture server port. Defaults to the gateway port plus one. |
+| `SCINTX_DEMO_LIVE=1` | Use the provider settings in your environment instead of the fixture server. With none set, this is the live OSV API (`https://api.osv.dev`). |
+| `SCINTX_DEMO_URL` | Run against an already-running gateway. The restart step is skipped. |
 
 ---
 
@@ -51,6 +58,53 @@ docker run --rm -p 8080:8080 -v scintx-data:/data scintx-gateway:latest
 
 To check that the image builds, starts, and reports healthy, run `make image-check`. CI runs the same check on every pull request.
 
+## Docker Compose reference environment
+
+Requires Docker Compose or Podman Compose. One command brings up the gateway, PostgreSQL, and a fixture server that replays the recorded OSV and OSS Index responses in `test/e2e/testdata/`:
+
+```bash
+docker compose up --build
+```
+
+Compose waits until PostgreSQL, the fixture server, and the gateway report healthy, then starts the gateway. The API is at `http://127.0.0.1:8080`. The default policy is `policies/baseline-security.yaml`. Live provider access is off, and the repository contains no provider credentials.
+
+These inputs reach each policy decision outcome:
+
+```bash
+# satisfied, with the needs-review annotation
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:npm/lodash@4.17.20"}}'
+
+# violated by critical-vulnerability
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}}'
+
+# undetermined: no adapter can scan a digest
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"digest": {"algorithm": "sha256", "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}}'
+```
+
+Poll `GET /v1/submissions/<id>` until the status is `completed`, `partial`, or `failed`, then read `/policy-report`. `SCINTX_DEMO_URL=http://127.0.0.1:8080 SCINTX_DEMO_FIXTURES=1 ./scripts/demo.sh` runs the same workflow end to end.
+
+Tear the environment down, including its volumes:
+
+```bash
+docker compose down -v
+```
+
+To use live providers instead of the fixture server:
+
+```bash
+docker compose -f compose.yaml -f compose.live.yaml up --build
+```
+
+OSV then uses the public API. OSS Index stays off unless `SCINTX_OSSINDEX_TOKEN` or `SCINTX_OSSINDEX_BASE_URL` is set in the environment. `SCINTX_COMPOSE_PORT` changes the published gateway port (default `8080`).
+
+`make compose-check` starts the default environment, runs the reference workflow, and tears it down. CI runs the same check on every pull request.
+
 ### Container Runtime and Filesystem Requirements
 
 - **Minimal runtime:** Built on `gcr.io/distroless/static-debian12:nonroot` with a statically linked Go binary (`/scintx`).
@@ -58,6 +112,7 @@ To check that the image builds, starts, and reports healthy, run `make image-che
 - **Filesystem requirements:**
   - `/scintx`: Read-only gateway executable.
   - `/app/gateway.yaml`: Read-only default gateway configuration.
+  - `/app/policies`: Read-only built-in YAML policies directory (`baseline-security.yaml`).
   - `/data`: Writable directory (owned by `65532:65532`) for the default SQLite database (`file:/data/scintx.db`) and WAL files when using embedded SQLite storage. It also holds uploaded content under `/data/blobs` (`SCINTX_BLOB_DIR`), so it must be writable even when PostgreSQL is configured. The gateway checks this at startup and stops with a clear error if it cannot write there.
   - `/tmp`: Not used. A `multipart/form-data` upload is hashed and written to `/data/blobs` as it streams in. It is never buffered in memory. The container supports `--read-only` root filesystems when `/data` is mounted.
 
@@ -77,7 +132,7 @@ The gateway exposes HTTP health endpoints and a built-in CLI probe subcommand (`
 
 Configuration values resolve in precedence order (highest to lowest):
 
-1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_TLS_CERT_FILE`, `SCINTX_TLS_KEY_FILE`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
+1. **Environment variables and mounted `*_FILE` secret files** (e.g., `SCINTX_ADDR`, `SCINTX_INSTANCE_ID`, `SCINTX_WORKERS`, `SCINTX_MAX_CONTENT_BYTES`, `SCINTX_POLICIES_DIR`, `SCINTX_DEFAULT_POLICY`, `SCINTX_DATABASE_URL`, `SCINTX_DATABASE_URL_FILE`, `SCINTX_BLOB_DIR`, `SCINTX_TLS_CERT_FILE`, `SCINTX_TLS_KEY_FILE`, `SCINTX_AUTH_BEARER_TOKEN`, `SCINTX_AUTH_BEARER_TOKEN_FILE`)
 2. **Gateway configuration file** (`gateway.yaml` or `SCINTX_CONFIG`)
 3. **Built-in defaults**
 
@@ -90,14 +145,14 @@ Provider adapters are configured with environment variables only.
 | Variable | Provider | Purpose |
 |---|---|---|
 | `SCINTX_OSV_BASE_URL` | OSV | Optional. Overrides `https://api.osv.dev`, for example to use a mirror. |
-| `SCINTX_OSV_BEARER_TOKEN` | OSV | Optional. Bearer token for a mirror that requires one. |
-| `SCINTX_OSSINDEX_TOKEN` | OSS Index | Sonatype Guide token. Setting it turns the OSS Index adapter on. |
-| `SCINTX_OSSINDEX_USERNAME` | OSS Index | Optional. User name sent with the token. |
+| `SCINTX_OSV_BEARER_TOKEN` (`SCINTX_OSV_BEARER_TOKEN_FILE`) | OSV | Optional. Bearer token for a mirror that requires one. |
+| `SCINTX_OSSINDEX_TOKEN` (`SCINTX_OSSINDEX_TOKEN_FILE`) | OSS Index | Sonatype Guide token. Setting it turns the OSS Index adapter on. |
+| `SCINTX_OSSINDEX_USERNAME` | OSS Index | Optional. User name sent with the token (defaults to `guide`). |
 | `SCINTX_OSSINDEX_BASE_URL` | OSS Index | Optional. Overrides `https://api.guide.sonatype.com`. Setting it without a token turns the adapter on in anonymous mode, for a mirror. |
 
 - **OSV is always on.** It needs no credentials.
 - **OSS Index is off by default.** It runs only when a token or a base URL is set.
-- **Both adapters scan Package URLs only.** A PURL must carry an exact version.
+- **Both adapters scan Package URLs only.** A PURL must carry an exact version. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md#4-adapter-coverage-and-gaps) for the full coverage matrix and gaps across capabilities, ecosystems, identifier forms, and severity mapping.
 
 ### Specification conformance
 
@@ -107,23 +162,33 @@ Specification logic (such as the [Package URL specification](https://github.com/
 
 ---
 
-## Walkthrough: Submit, Poll Status, and Validation Error
+## Walkthrough: Submit, Poll Status, Policy Decision, and Validation Error
 
-### 1. Submit a valid artifact (`POST /v1/submissions`)
+The [OpenAPI 3.1 specification](openapi/scintx.openapi.json) describes the health and readiness probes, submission endpoints, and stored aggregate and policy reports.
+
+### 1. Submit an artifact (`POST /v1/submissions`)
 
 ```bash
+# High-severity finding: ends as "completed" with policyVerdict "satisfied" and annotation "needs-review".
 curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
   -H 'Content-Type: application/json' \
   -d '{"artifact": {"purl": "pkg:npm/lodash@4.17.20"}}'
+
+# Critical vulnerability: ends as "completed" with policyVerdict "violated" and rule "critical-vulnerability".
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}}'
 ```
 
-### 2. Poll submission status (`GET /v1/submissions/{id}`)
+### 2. Poll submission status and fetch reports
 
 ```bash
 curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>
+curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>/policy-report
+curl -sS http://127.0.0.1:8080/v1/submissions/<submission-id>/aggregate-report
 ```
 
-The `reports` array of a scanned submission holds one report per provider, with the findings for each capability and check.
+The `reports` array of a scanned submission holds one normalized report per provider, preserving finding identifiers, severity, and provider provenance (`providerRunId`, `adapterVersion`). When a submission finishes, the gateway builds an `AggregateReport` and evaluates the pinned policy (`policies/baseline-security.yaml` by default, or the `policy` selected at submission time) to produce a `PolicyReport` with `policyVerdict` (`satisfied`, `violated`, or `undetermined`), `evidenceStatus` (`complete`, `partial`, or `unavailable`), and the rules and evidence that produced it.
 
 A submission has three final states:
 
@@ -169,7 +234,6 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
   - Embedded SQLite supports a single gateway container instance; multi-replica deployments require PostgreSQL (`SCINTX_DATABASE_URL=postgres://...`).
   - Multi-replica deployments must also mount one shared volume as the blob directory on every replica. Otherwise a worker on one replica cannot read a file that another replica received.
   - The blob directory has no size quota. Raising `SCINTX_MAX_CONTENT_BYTES` (or `gateway.maxContentBytes`, 64 MiB by default) automatically scales HTTP upload timeouts, worker execution timeouts, and stale-upload cleanup windows; plan disk space on `SCINTX_BLOB_DIR` and upstream reverse-proxy body/timeout limits to match (the gateway logs the active blob budget and derived timeout at startup when `maxContentBytes` exceeds 64 MiB).
-  - Aggregation across providers and policy evaluation are staged in subsequent releases. A report lists each provider's findings; the gateway does not yet turn them into one verdict.
   - **The gateway fails closed.** A submission reaches `completed` only when a provider adapter has scanned it. If no adapter supports the artifact, or every provider returns a permanent error, the submission ends as `failed` and is not retried. An error from one provider does not fail the submission when another provider answered: the submission ends as `partial`, and that provider's report is marked `errored`. A `completed` status never appears for an artifact nobody checked, and never when a provider failed.
   - **Only Package URLs are scanned.** The OSV and OSS Index adapters accept a `purl` with an exact version. A `digest` or `content` submission is accepted and stored, but no adapter can scan it yet, so it fails closed. For a `content` upload the file is deleted right away, and the submission record keeps only the SHA-256, size, filename, and media type.
   - **Authentication is off by default.** Set `SCINTX_AUTH_BEARER_TOKEN` (or `SCINTX_AUTH_BEARER_TOKEN_FILE`) before exposing the gateway. The gateway logs a warning at startup when no token is set.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // This file holds the final storage writes of one execution attempt:
@@ -42,9 +43,10 @@ func (o *Orchestrator) completeSubmission(sub api.Submission, status api.Submiss
 	completedSub := sub
 	if err := completedSub.TransitionTo(status, "", time.Now().UTC()); err != nil {
 		log.Error("cannot mark submission "+string(status), "error", err)
-		o.failSubmission(&sub, "internal execution error")
+		o.failSubmission(&sub, api.ReasonInternalError, "internal execution error")
 		return
 	}
+	o.finalizeTerminalReports(&completedSub)
 	err := o.saveWhileLeaseHeld(completedSub, leaseDeadline)
 	switch {
 	case err == nil:
@@ -95,16 +97,19 @@ func (o *Orchestrator) saveWhileLeaseHeld(sub api.Submission, leaseDeadline time
 	}
 }
 
-// failSubmission records a terminal "failed" state with a public reason.
-func (o *Orchestrator) failSubmission(sub *api.Submission, reason string) {
+// failSubmission records a terminal "failed" state with a completion reason and
+// a public error message.
+func (o *Orchestrator) failSubmission(sub *api.Submission, reason api.SubmissionReason, errMsg string) {
 	if sub.Status.IsTerminal() {
 		return
 	}
 	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
-	if err := sub.TransitionTo(api.SubmissionFailed, reason, time.Now().UTC()); err != nil {
+	sub.Reason = reason
+	if err := sub.TransitionTo(api.SubmissionFailed, errMsg, time.Now().UTC()); err != nil {
 		log.Error("cannot mark submission failed", "error", err)
 		return
 	}
+	o.finalizeTerminalReports(sub)
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	if err := o.store.PutSubmission(ctx, *sub); err != nil {
@@ -165,9 +170,16 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	ctx, cancel := finalWriteContext()
 	defer cancel()
 	sub.Interruptions++
-	// Clear any reports produced before shutdown canceled the attempt so a
-	// "running" submission never exposes aborted attempt reports.
+	// Clear any reports, reason, or policy report produced before shutdown
+	// canceled the attempt so a "running" submission never exposes aborted
+	// attempt state.
 	sub.Reports = nil
+	sub.Reason = ""
+	sub.ProviderSummary = nil
+	sub.EvidenceStatus = ""
+	sub.PolicyVerdict = ""
+	sub.AggregateReport = nil
+	sub.PolicyReport = nil
 	if err := o.store.PutSubmission(ctx, sub); err != nil {
 		if errors.Is(err, ErrStaleAttempt) {
 			return // A newer attempt owns the submission. Leave it alone.
@@ -177,4 +189,16 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	if err := o.store.ReleaseLease(ctx, sub.ID, sub.Attempts); err != nil {
 		log.Warn("releasing the lease on shutdown failed; it will expire by itself", "error", err)
 	}
+}
+
+func (o *Orchestrator) policyFor(sub api.Submission) *policy.Policy {
+	if sub.Policy != nil && o.policies != nil {
+		if pol, err := o.policies.Resolve(sub.Policy.ID); err == nil {
+			return pol
+		}
+	}
+	if o.policy != nil {
+		return o.policy
+	}
+	return policy.Default()
 }

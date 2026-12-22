@@ -5,7 +5,7 @@ Eclipse SCINTX follows a strict architectural principle for specification confor
 1. **Specification logic is shared.** Industry specifications—such as Package URL ([`package-url/purl-spec`](https://github.com/package-url/purl-spec)), FIRST.org CVSS v2.0 / v3.0 / v3.1 / v4.0, and the OpenSSF OSV schema—are implemented once in shared canonical packages (`api/` and `adapter/`).
 2. **Adapter conformance logic is explicitly delineated.** Upstream providers frequently deviate from industry specifications in the inputs they accept or the responses they return. Rather than mixing provider quirks into shared packages or scattering workarounds across HTTP client code, each adapter isolates provider-specific logic in a dedicated conformance layer (`adapter/<provider>/conformance.go` and response normalizers) whose sole job is to **conform the adapter to the shared specification**.
 
-**What this document covers.** The Package URL rules have numbered entries per provider (`OSV-1`, `OSSI-1`, and so on). CVSS scoring is described in [CVSS Conformance of SCINTX](#cvss-conformance-of-scintx), and the severity rules per provider have their own numbered entries (`OSV-S1`, `OSSI-S1`, and so on). SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
+**What this document covers.** The Package URL rules have numbered entries per provider (`OSV-1`, `OSSI-1`, and so on). CVSS scoring is described in [CVSS Conformance of SCINTX](#cvss-conformance-of-scintx), the severity rules per provider have their own numbered entries (`OSV-S1`, `OSSI-S1`, and so on), and [Adapter coverage and gaps](#4-adapter-coverage-and-gaps) records what each adapter covers across capabilities, ecosystems, identifier forms, and severity mapping. SCINTX reads OSV-schema records from OSV.dev. It does not claim to implement the whole OSV schema.
 
 We structure the codebase and this document this way so it is immediately clear where each provider deviates from the canonical specification. Isolating every deviation in one place—with a stable ID, a live reproducer, and a suggested upstream fix—helps providers identify where they are non-conformant and encourages them to support the canonical specification natively. As a provider adopts the specification natively, the corresponding rule in `conformance.go` can simply be removed without touching the shared specification logic.
 
@@ -445,7 +445,51 @@ curl -s -u "guide:$SCINTX_OSSINDEX_TOKEN" -H "Content-Type: application/json" \
 
 ---
 
-## 4. Known limits
+## 4. Adapter coverage and gaps
+
+This section records what the OSV (`osv`) and Sonatype OSS Index (`ossindex`) adapters cover in the reference environment and where gaps remain (#48).
+
+### 4.1 Capabilities and checks
+
+| Capability | SCINTX checks | OSV (`osv`) | OSS Index (`ossindex`) | Gap |
+| :--- | :--- | :--- | :--- | :--- |
+| `vulnerabilities` | `known-vulnerabilities` | Covered | Covered | Neither adapter evaluates `exploitability` or `reachability`. |
+| `threats` | `malware` | Covered (`MAL-*` advisories) | Not supported | Neither adapter evaluates `typosquatting`, `install-scripts`, or `obfuscation`. On ecosystems covered only by OSS Index (`cocoapods`, `conda`), `malware` is not evaluated, so the `known-malware` rule in `baseline-security` remains in `unresolvedRules`. |
+| `health` | `maintainer-activity`, `scorecard`, `abandonment` | Not supported | Not supported | No registered adapter in Milestone 2 covers `health`. |
+| `licenses` | `license-detection`, `license-compatibility` | Not supported | Not supported | No registered adapter in Milestone 2 covers `licenses`. |
+| `integrity` | `signature-verification`, `slsa-provenance`, `checksum-match` | Not supported | Not supported | No registered adapter in Milestone 2 covers `integrity`. |
+| `dependencies` | `dependency-graph`, `sbom-extraction` | Not supported | Not supported | No registered adapter in Milestone 2 covers `dependencies`. |
+
+### 4.2 Ecosystems (`purl-spec` types)
+
+SCINTX validates all 43 registered [`package-url/purl-spec`](https://github.com/package-url/purl-spec) types plus 5 distribution shorthand aliases (`alpine`, `debian`, `ubuntu`, `rocky`, `almalinux`).
+
+| Coverage | PURL types |
+| :--- | :--- |
+| **Both `osv` and `ossindex` (12 canonical types)** | `cargo`, `composer`, `conan`, `cran`, `gem`, `golang`, `maven`, `npm`, `nuget`, `pypi`, `rpm` (plus `rocky` and `almalinux` aliases on OSV), `swift` |
+| **`osv` only (7 canonical types + 3 distro aliases)** | `apk` (`alpine`), `bioconductor`, `deb` (`debian`, `ubuntu`), `hackage`, `hex`, `pub`, `vscode-extension` |
+| **`ossindex` only (2 canonical types)** | `cocoapods`, `conda` |
+| **Neither adapter (22 canonical types — fail closed with `unsupported_artifact`)** | `alpm`, `bazel`, `bitbucket`, `bitnami`, `brew`, `chrome-extension`, `cpan`, `docker`, `generic`, `git`, `github`, `huggingface`, `julia`, `luarocks`, `mlflow`, `oci`, `opam`, `otp`, `qpkg`, `swid`, `vcpkg`, `yocto` |
+
+### 4.3 Artifact inputs and identifier forms
+
+| Area | OSV (`osv`) | OSS Index (`ossindex`) | Gaps |
+| :--- | :--- | :--- | :--- |
+| **Artifact input type** | `purl` with an exact version (`adapter.ExtractAndValidatePURL`). | `purl` with an exact version (`adapter.ExtractAndValidatePURL`). | Unversioned PURLs, version ranges (`>=`, `*`, `[,1.0)`), `digest` inputs, and `content` uploads are rejected (`unsupported_artifact_input`). |
+| **PURL qualifiers & subpath** | Refuses artifact-selecting qualifiers via `adapter.CheckQualifiers` (`OSV-6`). Translates `vscode-extension` (`repository_url`), mixed-case `golang`, Alpine `apk` (`distro`, `epoch`), and `distro=debian-<n>` (`OSV-1`..`OSV-7`). | Refuses artifact-selecting qualifiers via `adapter.CheckQualifiers` and strips accepted non-selecting qualifiers (`type`, `classifier`, `arch`) and subpaths before querying (`OSSI-1`). Adapts `composer`, `+incompatible` `golang`, and dotted `pypi` names (`OSSI-2`..`OSSI-4`). | Non-OpenVSX `repository_url` values, `checksum`, `vcs_url`, `download_url`, and `file_name` qualifiers fail closed on both adapters. |
+| **Finding primary ID (`finding.id`)** | OSV advisory ID (`GHSA-*`, `MAL-*`, `CVE-*`, `GO-*`, `PYSEC-*`, `RUSTSEC-*`, `DSA-*`, `UBUNTU-CVE-*`, `ALSA-*`, `RLSA-*`). | OSS Index vulnerability ID (`CVE-*` or `sonatype-*`). | The two adapters often report the same vulnerability under different primary `finding.id` values (for example `GHSA-35jh-r3h4-6jhm` from OSV and `CVE-2021-23337` from OSS Index) while sharing the CVE in `finding.identifiers`. |
+| **Cross-reference identifiers (`finding.identifiers` & `finding.metadata`)** | `finding.identifiers` holds deduplicated `[id, aliases..., upstream...]`. `finding.metadata` keeps `aliases`, `related`, and `upstream`. CWEs appear only inside `finding.metadata.databaseSpecific.cwe_ids` when the upstream feed provides them (such as GHSA). | `finding.identifiers` holds deduplicated `[id, cve, displayName]` (prose `displayName` strings containing whitespace are excluded). `finding.metadata` keeps `cve` and a single `cwe` string. | OSS Index does not emit `GHSA-*`, `PYSEC-*`, `RUSTSEC-*`, or `GO-*` aliases and carries at most one CWE string per finding. OSV does not have a top-level CWE field outside `database_specific`. |
+
+### 4.4 Severity mapping and gaps
+
+| Aspect | OSV (`osv`) | OSS Index (`ossindex`) | Gaps |
+| :--- | :--- | :--- | :--- |
+| **Primary rating source** | Provider label (`database_specific.severity`, `ecosystem_specific.urgency`, or `Ubuntu` priority) before CVSS (`OSV-S1`, `OSV-S4`). `MAL-*` advisories are always `critical` (`OSV-S2`). | Numeric `cvssScore` (`0.0`–`10.0`) mapped via `adapter.SeverityFromCVSSFloat` (`OSSI-S1`). | A distribution urgency label on OSV (`low` or `unimportant`) overrides a higher general CVSS vector by design (`OSV-S1`). |
+| **CVSS vector fallback** | Used when no provider label is present; newest CVSS version wins (`v4.0` > `v3.1` > `v3.0` > `v2.0`), scoped to the queried package (`OSV-S1`, `OSV-S3`). | Used only when `cvssScore` is omitted (`OSSI-S1`). Prefixless CVSS v3 vectors are refused by the strict parser (`OSSI-S2`). | OSV records that carry neither a label nor a CVSS vector (common in `GO-*`, `PYSEC-*`, and `ALSA-*` advisories) map to `unknown` (`OSV-S1`), which does not trigger `high` or `critical` severity rules unless paired with a rated record such as a `GHSA-*` advisory. |
+
+---
+
+## 5. Known limits
 
 The points below are open. None of them is a deviation of SCINTX from the specification. They are limits of a provider that SCINTX does not work around.
 

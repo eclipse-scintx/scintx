@@ -1,0 +1,1521 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Eclipse SCINTX gateway SDK development contract",
+    "version": "0.0.1",
+    "description": "Submission workflow and stored aggregate and policy reports on Eclipse SCINTX milestone-2 at db4a774. The document version is independent of the gateway release and payload schemaVersion. The response schemas describe output from this revision. Readers should tolerate additive fields and new capabilities. Preserve unfamiliar values and never infer success from an unknown state, verdict or evidence status.",
+    "license": {
+      "name": "Eclipse Public License 2.0",
+      "identifier": "EPL-2.0"
+    }
+  },
+  "x-gateway-baseline": "db4a774f411a93c08358ee10bc02ffe5f9503738",
+  "security": [
+    {},
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Probe succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "instanceId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "instanceId",
+                    "version"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "ready",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Probe succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "instanceId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "instanceId"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/submissions": {
+      "post": {
+        "operationId": "createSubmission",
+        "description": "Submit once. A missing receipt or storage failure can leave the outcome uncertain, even after HTTP 500. Do not replay automatically. The JSON body limit is 1 MiB (400 if exceeded). Uploads default to a configurable 64 MiB content limit (422 if exceeded), with 1 MiB additional multipart framing allowance. At most 16 multipart requests can run concurrently. Excess requests receive 429 without Retry-After.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionCreate"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "description": "Send one artifact in the request body. Each field may appear once. Only content is a file part. Text fields are limited to 1 MiB each.",
+                "properties": {
+                  "purl": {
+                    "type": "string",
+                    "pattern": "^\\s*[pP][kK][gG]:/*[a-zA-Z][a-zA-Z0-9.-]*/.+",
+                    "description": "Package URL as a text field."
+                  },
+                  "digest": {
+                    "type": "string",
+                    "description": "Algorithm and hexadecimal value in algorithm:hex form.",
+                    "pattern": "^\\s*[sS][hH][aA](256\\s*:\\s*[a-fA-F0-9]{64}|384\\s*:\\s*[a-fA-F0-9]{96}|512\\s*:\\s*[a-fA-F0-9]{128})\\s*$"
+                  },
+                  "content": {
+                    "type": "string",
+                    "format": "binary",
+                    "minLength": 1,
+                    "description": "Nonempty artifact bytes. Include a nonempty filename parameter on the part's Content-Disposition header. The gateway records the part's Content-Type as the media type."
+                  },
+                  "mediaType": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Media type to record when the content part has none or sends application/octet-stream. Requires content."
+                  },
+                  "policy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Policy ID. The gateway's default policy applies when omitted."
+                  }
+                },
+                "oneOf": [
+                  { "required": ["purl"] },
+                  { "required": ["digest"] },
+                  { "required": ["content"] }
+                ],
+                "dependentRequired": { "mediaType": ["content"] },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Created a submission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Submission"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Relative status URL for the newly allocated submission ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/submissions/{id}": {
+      "get": {
+        "operationId": "getSubmission",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^submission-[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current submission with embedded provider reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Submission"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/submissions/{id}/aggregate-report": {
+      "get": {
+        "operationId": "getAggregateReport",
+        "summary": "Read the aggregate report for a terminal submission",
+        "description": "The provider selection and runs used for the policy evaluation. 404 not_found for an unknown submission. 409 report_not_ready while the submission is accepted or running.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^submission-[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/submissions/{id}/policy-report": {
+      "get": {
+        "operationId": "getPolicyReport",
+        "summary": "Read the policy report for a terminal submission",
+        "description": "Returns the stored report for a terminal submission. When embedded, policyReport represents the same report. The gateway at this baseline records the selected policy ID and version at acceptance. A changed catalog on restart or exhausted attempts can cause it to use different rules. An unknown submission returns 404 not_found. An accepted or running submission returns 409 report_not_ready without Retry-After.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^submission-[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "Gateway error",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Artifact": {
+        "title": "ArtifactInput",
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "maxProperties": 2,
+        "dependentRequired": {
+          "submittedPurl": [
+            "purl"
+          ]
+        },
+        "properties": {
+          "purl": {
+            "type": "string",
+            "description": "The Package URL (ECMA-427). A create request may send any valid form, such as 'pkg://npm/x' or an uppercase scheme or type. A response holds the canonical form. There is no length limit.",
+            "pattern": "^[pP][kK][gG]:/*[a-zA-Z][a-zA-Z0-9.-]*/.+"
+          },
+          "submittedPurl": {
+            "type": "string",
+            "description": "The Package URL as the client wrote it. Set by the server, and only when it differs from the canonical purl. A create request must not send it."
+          },
+          "digest": {
+            "$ref": "#/components/schemas/Digest"
+          },
+          "contentMeta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sha256",
+              "sizeBytes"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "filename": {
+                "type": "string"
+              },
+              "mediaType": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "purl"
+            ]
+          },
+          {
+            "required": [
+              "digest"
+            ]
+          },
+          {
+            "required": [
+              "contentMeta"
+            ]
+          }
+        ]
+      },
+      "Digest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "algorithm",
+          "value"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "sha256",
+              "sha384",
+              "sha512"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]+$"
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "algorithm": {
+                "const": "sha256"
+              },
+              "value": {
+                "pattern": "^[a-fA-F0-9]{64}$"
+              }
+            }
+          },
+          {
+            "properties": {
+              "algorithm": {
+                "const": "sha384"
+              },
+              "value": {
+                "pattern": "^[a-fA-F0-9]{96}$"
+              }
+            }
+          },
+          {
+            "properties": {
+              "algorithm": {
+                "const": "sha512"
+              },
+              "value": {
+                "pattern": "^[a-fA-F0-9]{128}$"
+              }
+            }
+          }
+        ]
+      },
+      "SubmissionCreate": {
+        "title": "SubmissionCreateRequest",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact"
+        ],
+        "properties": {
+          "artifact": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "purl": {
+                    "type": "string",
+                    "description": "The Package URL (ECMA-427). A create request may send any valid form, such as 'pkg://npm/x' or an uppercase scheme or type. A response holds the canonical form. There is no length limit.",
+                    "pattern": "^[pP][kK][gG]:/*[a-zA-Z][a-zA-Z0-9.-]*/.+"
+                  }
+                },
+                "required": [
+                  "purl"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "digest": {
+                    "$ref": "#/components/schemas/Digest"
+                  }
+                },
+                "required": [
+                  "digest"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "policy": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "Submission": {
+        "title": "Submission",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "id",
+          "status",
+          "acceptedAt",
+          "artifact"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": "1"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^submission-[0-9a-f]{32}$"
+          },
+          "status": {
+            "description": "accepted and running are active states. completed, partial, and failed are terminal states: completed means every provider that ran produced a report; partial means at least one provider produced a report and at least one failed; failed means no provider produced a report.",
+            "type": "string",
+            "enum": [
+              "accepted",
+              "running",
+              "completed",
+              "partial",
+              "failed"
+            ]
+          },
+          "reason": {
+            "description": "Why the submission reached its terminal state. Present on completed, partial, and failed submissions; omitted while accepted or running.",
+            "type": "string",
+            "enum": [
+              "all_providers_completed",
+              "partial_provider_failure",
+              "all_providers_failed",
+              "unsupported_artifact",
+              "no_providers_configured",
+              "execution_timeout",
+              "max_attempts_exceeded",
+              "internal_error"
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "interruptions": {
+            "description": "Attempts cut short by a graceful gateway shutdown. They do not count toward the attempt cap.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "providerSummary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "selected",
+              "completed",
+              "partial",
+              "undetermined",
+              "errored"
+            ],
+            "properties": {
+              "selected": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "partial": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "undetermined": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "errored": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "evidenceStatus": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "unavailable"
+            ]
+          },
+          "policyVerdict": {
+            "type": "string",
+            "enum": [
+              "satisfied",
+              "violated",
+              "undetermined"
+            ]
+          },
+          "reports": {
+            "description": "Normalized provider adapter evaluation reports produced for this submission.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderReport"
+            }
+          },
+          "aggregateReport": {
+            "$ref": "#/components/schemas/AggregateReport"
+          },
+          "policyReport": {
+            "$ref": "#/components/schemas/PolicyReport"
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "enum": [
+                  "accepted",
+                  "running"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                },
+                {
+                  "required": [
+                    "completedAt"
+                  ]
+                },
+                {
+                  "required": [
+                    "providerSummary"
+                  ]
+                },
+                {
+                  "required": [
+                    "evidenceStatus"
+                  ]
+                },
+                {
+                  "required": [
+                    "policyVerdict"
+                  ]
+                },
+                {
+                  "required": [
+                    "aggregateReport"
+                  ]
+                },
+                {
+                  "required": [
+                    "policyReport"
+                  ]
+                },
+                {
+                  "required": [
+                    "error"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "reason",
+              "completedAt"
+            ],
+            "properties": {
+              "status": {
+                "const": "completed"
+              },
+              "reason": {
+                "const": "all_providers_completed"
+              }
+            },
+            "not": {
+              "required": [
+                "error"
+              ]
+            }
+          },
+          {
+            "required": [
+              "reason",
+              "completedAt"
+            ],
+            "properties": {
+              "status": {
+                "const": "partial"
+              },
+              "reason": {
+                "const": "partial_provider_failure"
+              }
+            },
+            "not": {
+              "required": [
+                "error"
+              ]
+            }
+          },
+          {
+            "required": [
+              "reason",
+              "completedAt",
+              "error"
+            ],
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "reason": {
+                "enum": [
+                  "all_providers_failed",
+                  "unsupported_artifact",
+                  "no_providers_configured",
+                  "execution_timeout",
+                  "max_attempts_exceeded",
+                  "internal_error"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ProviderReport": {
+        "title": "ProviderReport",
+        "description": "Normalized result of one provider adapter evaluation for a single submission attempt.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "id",
+          "providerRunId",
+          "provider",
+          "adapterVersion",
+          "capabilities"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": "1"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^report-"
+          },
+          "providerRunId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "adapterVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capabilities": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "vulnerabilities",
+                "threats",
+                "licenses",
+                "health",
+                "integrity",
+                "dependencies"
+              ]
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CapabilityReport"
+            }
+          },
+          "providerVerdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "responseMetadata": {
+            "type": "object"
+          },
+          "rawEvidenceRef": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "CapabilityReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "partial",
+              "undetermined",
+              "errored"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "known-vulnerabilities",
+                "exploitability",
+                "reachability",
+                "malware",
+                "typosquatting",
+                "install-scripts",
+                "obfuscation",
+                "license-detection",
+                "license-compatibility",
+                "maintainer-activity",
+                "scorecard",
+                "abandonment",
+                "signature-verification",
+                "slsa-provenance",
+                "checksum-match",
+                "dependency-graph",
+                "sbom-extraction"
+              ]
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CheckReport"
+            }
+          }
+        }
+      },
+      "CheckReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "findings"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "evaluated",
+              "not_evaluated",
+              "errored"
+            ]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            }
+          },
+          "error": {
+            "$ref": "#/components/schemas/AdapterError"
+          }
+        }
+      },
+      "AdapterError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unsupported_artifact_input",
+              "authentication_failed",
+              "rate_limited",
+              "provider_timeout",
+              "upstream_unavailable",
+              "malformed_provider_response"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Finding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "severity",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "vulnerability",
+              "malware",
+              "license",
+              "health",
+              "integrity",
+              "dependency"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "info",
+              "unknown"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "metadata": {
+            "type": "object"
+          }
+        }
+      },
+      "ProblemDetails": {
+        "title": "ProblemDetails",
+        "description": "RFC 9457 Problem Details for HTTP APIs. Eclipse SCINTX uses this for all API error responses.",
+        "type": "object",
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "Problem type URI."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short, human-readable summary."
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable explanation specific to this occurrence."
+          },
+          "instance": {
+            "type": "string",
+            "format": "uri-reference"
+          }
+        },
+        "additionalProperties": true
+      },
+      "PolicyReport": {
+        "title": "PolicyReport",
+        "description": "Output of the SCINTX Policy Engine for a submission (#67, #68, #75).",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "id",
+          "submissionId",
+          "policy",
+          "artifact",
+          "evaluationStatus",
+          "evidenceStatus",
+          "policyVerdict",
+          "violations",
+          "annotations"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "type": "string",
+            "const": "1"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "submissionId": {
+            "type": "string",
+            "pattern": "^submission-[0-9a-f]{32}$"
+          },
+          "aggregateReportId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "evaluationStatus": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed"
+            ]
+          },
+          "evidenceStatus": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "unavailable"
+            ]
+          },
+          "policyVerdict": {
+            "type": "string",
+            "enum": [
+              "satisfied",
+              "violated",
+              "undetermined"
+            ]
+          },
+          "unresolvedRules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyTriggeredRule"
+            }
+          },
+          "annotations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyTriggeredRule"
+            }
+          }
+        }
+      },
+      "AggregateReport": {
+        "title": "AggregateReport",
+        "description": "Immutable snapshot of provider selection, execution outcomes, and normalized provider reports for a submission (#68, #71, #75).",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "id",
+          "submission",
+          "artifact",
+          "gateway",
+          "policy",
+          "providers",
+          "providerRuns",
+          "providerReports"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "type": "string",
+            "const": "1"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "submission": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "acceptedAt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^submission-[0-9a-f]{32}$"
+              },
+              "acceptedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "gateway": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "instanceId",
+              "version",
+              "configuration"
+            ],
+            "properties": {
+              "instanceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "configuration": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "revision",
+                  "snapshotRef"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "snapshotRef": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version",
+              "capabilities",
+              "evaluationDeadlineMs"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "capabilities": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "vulnerabilities",
+                    "threats",
+                    "licenses",
+                    "health",
+                    "integrity",
+                    "dependencies"
+                  ]
+                }
+              },
+              "evaluationDeadlineMs": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "slug",
+                "adapterVersion",
+                "available",
+                "eligible",
+                "selected",
+                "matched_capabilities",
+                "reasons"
+              ],
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "adapterVersion": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "eligible": {
+                  "type": "boolean"
+                },
+                "selected": {
+                  "type": "boolean"
+                },
+                "matched_capabilities": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "providerRunId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "providerRuns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "provider",
+                "status",
+                "startedAt",
+                "completedAt",
+                "durationMs",
+                "reportId"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "provider": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "partial",
+                    "undetermined",
+                    "errored"
+                  ]
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "completedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "reportId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "message",
+                    "retryable"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "providerReports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderReport"
+            }
+          }
+        }
+      },
+      "PolicyTriggeredRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "matches"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyRuleMatch"
+            }
+          }
+        }
+      },
+      "PolicyRuleMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "evidence"
+        ],
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "dependencyPath": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyRuleEvidence"
+            }
+          }
+        }
+      },
+      "PolicyRuleEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "provider"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "finding",
+              "providerRun",
+              "provider"
+            ]
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "vulnerabilities",
+              "threats",
+              "licenses",
+              "health",
+              "integrity",
+              "dependencies"
+            ]
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "known-vulnerabilities",
+              "exploitability",
+              "reachability",
+              "malware",
+              "typosquatting",
+              "install-scripts",
+              "obfuscation",
+              "license-detection",
+              "license-compatibility",
+              "maintainer-activity",
+              "scorecard",
+              "abandonment",
+              "signature-verification",
+              "slsa-provenance",
+              "checksum-match",
+              "dependency-graph",
+              "sbom-extraction"
+            ]
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "providerRunId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "providerReportId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "findingId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "partial",
+              "undetermined",
+              "errored"
+            ]
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "unsupported_artifact_input",
+              "authentication_failed",
+              "rate_limited",
+              "provider_timeout",
+              "upstream_unavailable",
+              "malformed_provider_response"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

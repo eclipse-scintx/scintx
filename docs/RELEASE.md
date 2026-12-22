@@ -40,6 +40,7 @@ Before cutting a release from `main`, verify that the candidate tree satisfies a
    - Base images in [Dockerfile](../Dockerfile) (`golang` builder and `gcr.io/distroless/static-debian12:nonroot` runtime) are pinned by SHA-256 digest, and the binary builds with `CGO_ENABLED=0 -trimpath -ldflags="-s -w -buildid="`.
    - `make image-check` (`./scripts/image-check.sh`) builds the image, starts the container as `65532:65532`, and confirms the in-container `/scintx health` `HEALTHCHECK` reaches `healthy`.
    - `make demo` (`./scripts/demo.sh`) completes end-to-end startup, submission, polling, and `422` validation checks.
+   - `make compose-check` (`./scripts/compose-check.sh`) starts the Compose reference environment, runs that workflow against it, and tears the environment down.
 5. **Security workflows on `main`:**
    - Secret scanning ([trufflehog.yml](../.github/workflows/trufflehog.yml)), GitHub Actions security linting ([zizmor.yml](../.github/workflows/zizmor.yml)), and OpenSSF Scorecard ([scorecard.yml](../.github/workflows/scorecard.yml)) are green.
 
@@ -56,7 +57,7 @@ On a branch created from `main`:
    - Move the entries under `## [Unreleased]` into a new section `## [<MAJOR>.<MINOR>.<PATCH>] — YYYY-MM-DD` organized under `Added`, `Changed`, `Fixed`, and `Security`.
    - Update the comparison links at the bottom of `CHANGELOG.md`.
 3. Update [DEPENDENCIES](../DEPENDENCIES) if any Go module versions changed since the last release.
-4. Run `make check` and `make image-check`.
+4. Run `make check`, `make image-check`, and `make compose-check`.
 5. Commit with sign-off and a verified signature (`git commit -s -S`), open a pull request targeting `main`, and merge it following the review policy in [docs/REVIEW.md](REVIEW.md) (`eclipsefdn/eca` passing and committer approval).
 
 ### Step 2: Tag the release commit

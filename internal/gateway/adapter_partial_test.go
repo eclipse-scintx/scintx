@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,18 +50,24 @@ func checkPartialReports(t *testing.T, got api.Submission, wantCode adapter.Erro
 		t.Fatalf("expected 2 reports, got %d", len(got.Reports))
 	}
 	// The OSV finding must survive the OSS Index failure.
-	if ids := vulnFindingIDs(t, got.Reports[osvReport]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
+	if ids := vulnFindingIDs(got.Reports[osvReport]); len(ids) != 1 || ids[0] != "GHSA-35jh-r3h4-6jhm" {
 		t.Fatalf("expected the OSV finding to be kept, got %v", ids)
 	}
 	// The OSS Index report must say that this adapter failed, and why.
-	ossReport := string(got.Reports[ossIndexReport])
-	if !strings.Contains(ossReport, `"provider":"ossindex"`) || !strings.Contains(ossReport, string(wantCode)) {
-		t.Fatalf("expected an errored ossindex report with %s, got %s", wantCode, ossReport)
+	ossRep := got.Reports[ossIndexReport]
+	if ossRep.Provider != ossindex.AdapterSlug || vulnCheck(ossRep).Error == nil || vulnCheck(ossRep).Error.Code != wantCode {
+		t.Fatalf("expected an errored ossindex report with %s, got %+v", wantCode, ossRep)
 	}
 	// A partial submission is final, and it is not an error of the whole
-	// submission: the top-level error stays empty.
-	if got.CompletedAt == nil || got.Error != "" {
-		t.Fatalf("expected completedAt set and no top-level error, got completedAt=%v error=%q", got.CompletedAt, got.Error)
+	// submission: the top-level error stays empty and the completion reason is
+	// partial_provider_failure.
+	if got.CompletedAt == nil || got.Reason != api.ReasonPartialProviderFailure || got.Error != "" {
+		t.Fatalf("expected completedAt, partial_provider_failure reason, and no top-level error, got completedAt=%v reason=%q error=%q", got.CompletedAt, got.Reason, got.Error)
+	}
+	if got.PolicyReport == nil || got.PolicyReport.PolicyVerdict != api.VerdictViolated ||
+		len(got.PolicyReport.Violations) != 1 || got.PolicyReport.Violations[0].ID != "provider-run-incomplete" ||
+		len(got.PolicyReport.Annotations) != 1 || got.PolicyReport.Annotations[0].ID != "needs-review" {
+		t.Fatalf("expected violated policy report with provider-run-incomplete and needs-review, got %+v", got.PolicyReport)
 	}
 }
 
@@ -109,9 +114,12 @@ func TestPURLRefusedByEveryAdapterFails(t *testing.T) {
 
 	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20?repository_url=https://npm.internal.example"})
 	got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+	if got.Reason != api.ReasonUnsupportedArtifact {
+		t.Fatalf("expected reason %q when every adapter rejects PURL as unsupported, got %q", api.ReasonUnsupportedArtifact, got.Reason)
+	}
 	for i, report := range got.Reports {
-		if !strings.Contains(string(report), string(adapter.ErrUnsupportedInput)) {
-			t.Fatalf("report %d: expected %s, got %s", i, adapter.ErrUnsupportedInput, report)
+		if chk := vulnCheck(report); chk.Error == nil || chk.Error.Code != adapter.ErrUnsupportedInput {
+			t.Fatalf("report %d: expected %s, got %+v", i, adapter.ErrUnsupportedInput, report)
 		}
 	}
 }
@@ -171,7 +179,7 @@ func TestRetryableAdapterFailureEndsAsPartialAfterRetries(t *testing.T) {
 			t.Fatalf("expected %d attempts, %d OSV calls, and 1 OSS Index call, got attempts=%d osv=%d oss=%d",
 				DefaultMaxAttempts, DefaultMaxAttempts, got.Attempts, osvCalls.Load(), ossCalls.Load())
 		}
-		if ids := vulnFindingIDs(t, got.Reports[ossIndexReport]); len(ids) != 1 || ids[0] != "sonatype-2021-0001" {
+		if ids := vulnFindingIDs(got.Reports[ossIndexReport]); len(ids) != 1 || ids[0] != "sonatype-2021-0001" {
 			t.Fatalf("expected OSS Index finding kept across OSV retries, got %v", ids)
 		}
 	})
@@ -227,8 +235,8 @@ func TestPartialWhenSiblingAdapterPanicsOrReturnsNil(t *testing.T) {
 		store := NewMemoryStore()
 		orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) { o.adapters = []adapter.ProviderAdapter{osvAd, bad} })
 		got := waitForStatus(t, store, mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}).ID, api.SubmissionPartial)
-		if len(got.Reports) != 2 || !strings.Contains(string(got.Reports[1]), `"status":"errored"`) {
-			t.Fatalf("expected 2 reports with second errored, got %d: %s", len(got.Reports), got.Reports)
+		if len(got.Reports) != 2 || vulnCheck(got.Reports[1]).Status != adapter.CheckStatusErrored {
+			t.Fatalf("expected 2 reports with second errored, got %d: %+v", len(got.Reports), got.Reports)
 		}
 		orch.Shutdown()
 	}

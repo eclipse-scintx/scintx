@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
 	"gopkg.in/yaml.v3"
 )
@@ -46,6 +47,10 @@ type GatewaySettings struct {
 	// address or a reverse proxy that ends TLS.
 	TLSCertFile string `yaml:"tlsCertFile" json:"tlsCertFile"`
 	TLSKeyFile  string `yaml:"tlsKeyFile" json:"tlsKeyFile"`
+	// PoliciesDir is the directory of YAML policy files loaded at startup (#68, #73).
+	// DefaultPolicy names the policy ID used when a submission omits policy.
+	PoliciesDir   string `yaml:"policiesDir" json:"policiesDir"`
+	DefaultPolicy string `yaml:"defaultPolicy" json:"defaultPolicy"`
 }
 
 // TLSEnabled reports whether the gateway serves HTTPS.
@@ -116,6 +121,8 @@ func Default() *Config {
 			ListenAddr:      "127.0.0.1:8080",
 			MaxContentBytes: api.DefaultMaxContentBytes,
 			Workers:         DefaultWorkers(),
+			PoliciesDir:     "policies",
+			DefaultPolicy:   "baseline-security",
 		},
 		Storage: StorageSettings{
 			DSN:     "file:data/scintx.db",
@@ -197,8 +204,14 @@ func applyEnvOverrides(cfg *Config) error {
 	if v := strings.TrimSpace(os.Getenv("SCINTX_TLS_KEY_FILE")); v != "" {
 		cfg.Gateway.TLSKeyFile = v
 	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_POLICIES_DIR")); v != "" {
+		cfg.Gateway.PoliciesDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SCINTX_DEFAULT_POLICY")); v != "" {
+		cfg.Gateway.DefaultPolicy = v
+	}
 
-	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")
+	dbDSN, err := adapter.ResolveSecretEnv("SCINTX_DATABASE_URL")
 	if err != nil {
 		return err
 	}
@@ -206,7 +219,7 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.Storage.DSN = dbDSN
 	}
 
-	bearer, err := resolveSecret("SCINTX_AUTH_BEARER_TOKEN")
+	bearer, err := adapter.ResolveSecretEnv("SCINTX_AUTH_BEARER_TOKEN")
 	if err != nil {
 		return err
 	}
@@ -214,23 +227,6 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.Auth.BearerToken = bearer
 	}
 	return nil
-}
-
-func resolveSecret(envName string) (string, error) {
-	fileEnv := envName + "_FILE"
-	if filePath := strings.TrimSpace(os.Getenv(fileEnv)); filePath != "" {
-		// The operator sets this path in a *_FILE variable. No request can.
-		data, err := os.ReadFile(filePath) //nolint:gosec // G703: trusted path, see above.
-		if err != nil {
-			return "", fmt.Errorf("read secret file %s=%q: %w", fileEnv, filePath, err)
-		}
-		secret := strings.TrimSpace(string(data))
-		if secret == "" {
-			return "", fmt.Errorf("secret file %s=%q is empty", fileEnv, filePath)
-		}
-		return secret, nil
-	}
-	return strings.TrimSpace(os.Getenv(envName)), nil
 }
 
 // Validate checks structural configuration rules at startup.

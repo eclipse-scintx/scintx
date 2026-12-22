@@ -9,6 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- End-to-end M2-1 submission workflow:
+  - Provider dispatch filters adapters by schema version, declared capability
+    and digest coverage, and policy `capabilities`, `requested`, `allowlist`,
+    `denylist`, and `evaluationDeadline` (#115).
+  - Terminal submission completion `reason` (`all_providers_completed`,
+    `partial_provider_failure`, `all_providers_failed`,
+    `unsupported_artifact`, `no_providers_configured`, `execution_timeout`,
+    `max_attempts_exceeded`, `internal_error`) (#116).
+  - Normalized `ProviderReport` results (`api/report.go`,
+    `schema/provider-report.schema.json`) preserving finding identifiers,
+    severity, provider provenance, and backfilled capability/check statuses
+    (#117).
+  - Immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`,
+    `schema/aggregate-report.schema.json`) and YAML policy evaluation
+    (`policies/baseline-security.yaml`, `SCINTX_POLICIES_DIR`,
+    `SCINTX_DEFAULT_POLICY`) producing a `PolicyReport`
+    (`GET /v1/submissions/{id}/policy-report`,
+    `schema/policy-report.schema.json`) with `policyVerdict` (`satisfied`,
+    `violated`, `undetermined`), `evidenceStatus` (`complete`, `partial`,
+    `unavailable`), and rule/finding evidence (#118, #119).
+  - Deterministic end-to-end workflow demonstration (`make demo`,
+    `scripts/demo.sh`, `test/e2e/cmd/fixture-server`) exercising submission,
+    multi-provider dispatch, normalized reports, aggregate report, and
+    `satisfied`, `violated`, and `undetermined` policy decisions against
+    recorded OSV and OSS Index fixtures by default (`test/e2e/testdata/`),
+    with `SCINTX_DEMO_LIVE=1` for live providers and `SCINTX_DEMO_URL` for
+    external gateway environments (#120, #48).
+  - Provider adapter integration in the reference environment (`#48`):
+    `SCINTX_OSV_BEARER_TOKEN_FILE` and `SCINTX_OSSINDEX_TOKEN_FILE` secret-file
+    support (`adapter.ResolveSecretEnv`, `osv.ConfigFromEnv`,
+    `ossindex.ConfigFromEnv`), recorded OSV and OSS Index fixtures in
+    `test/e2e/testdata/` (supporting `{ecosystem, name, version}` queries and
+    `GET /v1/vulns/{id}` hydration), and documented adapter coverage and gaps
+    in `docs/CONFORMANCE.md`.
+  - Docker Compose reference environment (`#49`): `compose.yaml` starts the
+    gateway, PostgreSQL, and a fixture server with health checks and
+    dependency ordering. Live provider access stays off unless
+    `compose.live.yaml` is added. `make compose-check` starts the
+    environment, runs the reference workflow, and tears it down.
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
   (`formal/tla/leases`), and how uploaded bytes are stored, read, and

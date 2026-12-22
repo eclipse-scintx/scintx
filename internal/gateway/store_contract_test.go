@@ -132,6 +132,7 @@ func runStoreContract(t *testing.T, store Store) {
 		}
 		done := reclaimed
 		done.Status = api.SubmissionFailed
+		done.Reason = api.ReasonAllProvidersFailed
 		done.Error = "late failure"
 		if err := store.PutSubmission(ctx, done); err == nil {
 			t.Fatal("expected a terminal submission to refuse further changes")
@@ -151,8 +152,8 @@ func runStoreContract(t *testing.T, store Store) {
 			t.Fatal("expected no claim once the attempt cap is reached")
 		}
 		final, _, _ := store.GetSubmission(ctx, second.ID)
-		if final.Status != api.SubmissionFailed || !strings.Contains(final.Error, "maximum execution attempts") || final.CompletedAt == nil {
-			t.Fatalf("expected the exhausted submission to be failed, got %+v", final)
+		if final.Status != api.SubmissionFailed || final.Reason != api.ReasonMaxAttemptsExceeded || !strings.Contains(final.Error, "maximum execution attempts") || final.CompletedAt == nil {
+			t.Fatalf("expected the exhausted submission to be failed with reason %q, got %+v", api.ReasonMaxAttemptsExceeded, final)
 		}
 	})
 
@@ -170,14 +171,15 @@ func runStoreContract(t *testing.T, store Store) {
 		if err := store.PutSubmission(ctx, thirdClaim); err != nil {
 			t.Fatalf("saving a partial submission failed: %v", err)
 		}
-		if got, _, _ := store.GetSubmission(ctx, third.ID); got.Status != api.SubmissionPartial || got.CompletedAt == nil {
-			t.Fatalf("expected a stored partial submission, got %+v", got)
+		if got, _, _ := store.GetSubmission(ctx, third.ID); got.Status != api.SubmissionPartial || got.Reason != api.ReasonPartialProviderFailure || got.CompletedAt == nil {
+			t.Fatalf("expected a stored partial submission with reason %q, got %+v", api.ReasonPartialProviderFailure, got)
 		}
 		if _, ok := claim(t, now.Add(30*time.Hour)); ok {
 			t.Fatal("expected a partial submission to never be claimed again")
 		}
 		after := thirdClaim
 		after.Status = api.SubmissionCompleted
+		after.Reason = api.ReasonAllProvidersCompleted
 		if err := store.PutSubmission(ctx, after); err == nil {
 			t.Fatal("expected a partial submission to refuse further changes")
 		}

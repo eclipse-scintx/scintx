@@ -6,7 +6,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -201,10 +200,10 @@ func TestRunningRowsNeverPersistUncommittedReports(t *testing.T) {
 	sub := api.Submission{SchemaVersion: api.SchemaVersionV1, ID: api.NewID("submission"), Status: api.SubmissionAccepted, AcceptedAt: now, Artifact: api.ArtifactInput{PURL: "pkg:npm/a@1.0.0"}}
 	_ = store.PutSubmission(context.Background(), sub)
 	claimed, _, _ := store.ClaimNextSubmission(context.Background(), now, time.Minute, 3)
-	claimed.Reports = []json.RawMessage{json.RawMessage(`{"status":"completed"}`)}
+	claimed.Reports = []api.ProviderReport{{Provider: "osv"}}
 	orch.scheduleRetry(claimed, ErrRetryable)
 	orch.releaseForShutdown(claimed)
 	if got, _, _ := store.GetSubmission(context.Background(), sub.ID); len(got.Reports) != 0 {
-		t.Fatalf("expected running submission to have no uncommitted reports, got %s", got.Reports)
+		t.Fatalf("expected running submission to have no uncommitted reports, got %+v", got.Reports)
 	}
 }

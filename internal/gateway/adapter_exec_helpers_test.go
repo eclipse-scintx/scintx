@@ -6,7 +6,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/eclipse-scintx/scintx/adapter"
@@ -34,14 +33,9 @@ func mustSubmit(t *testing.T, orch *Orchestrator, artifact api.ArtifactInput) ap
 	return sub
 }
 
-// vulnFindingIDs decodes one stored ProviderReport and returns the IDs of all
-// findings in it, across every capability and check.
-func vulnFindingIDs(t *testing.T, raw json.RawMessage) []string {
-	t.Helper()
-	var rep adapter.ProviderReport
-	if err := json.Unmarshal(raw, &rep); err != nil {
-		t.Fatalf("unmarshal provider report: %v", err)
-	}
+// vulnFindingIDs returns the IDs of all findings in rep, across every
+// capability and check.
+func vulnFindingIDs(rep adapter.ProviderReport) []string {
 	var ids []string
 	for _, capRep := range rep.Capabilities {
 		for _, check := range capRep.Checks {
@@ -51,4 +45,9 @@ func vulnFindingIDs(t *testing.T, raw json.RawMessage) []string {
 		}
 	}
 	return ids
+}
+
+// vulnCheck returns the known_vulnerabilities check report from rep.
+func vulnCheck(rep adapter.ProviderReport) adapter.CheckReport {
+	return rep.Capabilities[adapter.CapabilityVulnerabilities].Checks[adapter.CheckKnownVulnerabilities]
 }

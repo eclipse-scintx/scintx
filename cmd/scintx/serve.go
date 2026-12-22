@@ -26,6 +26,7 @@ import (
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
@@ -104,6 +105,10 @@ func runServe() error {
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
+	cat, err := policy.LoadCatalog(cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy)
+	if err != nil {
+		return fmt.Errorf("load policies: %w", err)
+	}
 
 	store, err := gateway.OpenStore(cfg.Storage.DSN)
 	if err != nil {
@@ -124,20 +129,23 @@ func runServe() error {
 		return fmt.Errorf("open blob storage %q: %w", cfg.Storage.BlobDir, err)
 	}
 
-	adapters := []adapter.ProviderAdapter{
-		osv.NewAdapter(osv.Config{
-			BaseURL:     os.Getenv("SCINTX_OSV_BASE_URL"),
-			BearerToken: os.Getenv("SCINTX_OSV_BEARER_TOKEN"),
-		}, nil),
+	osvCfg, err := osv.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("load OSV adapter configuration: %w", err)
 	}
+	adapters := []adapter.ProviderAdapter{osv.NewAdapter(osvCfg, nil)}
 	// The Sonatype Guide OSS Index Compatibility API adapter (#95) is
 	// registered only when its environment configures it.
-	if ossCfg, ok := ossindex.ConfigFromEnv(); ok {
+	ossCfg, ok, err := ossindex.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("load OSS Index adapter configuration: %w", err)
+	}
+	if ok {
 		adapters = append(adapters, ossindex.NewAdapter(ossCfg, nil))
 	}
 	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
 	srv := server.New(cfg, store, orch)
-	logStartup(cfg, cfgPath, adapters)
+	logStartup(cfg, cfgPath, cat, adapters)
 	warnAboutRiskyDefaults(cfg, orch, adapters)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -167,13 +175,21 @@ func runServe() error {
 // so a failure to bind still leaves a record of what was about to start.
 // Secrets stay out of these lines: the bearer token is only "bearer" or
 // "disabled", and the database location comes from gateway.DescribeStorage.
-func logStartup(cfg *config.Config, cfgPath string, adapters []adapter.ProviderAdapter) {
+func logStartup(cfg *config.Config, cfgPath string, cat *policy.Catalog, adapters []adapter.ProviderAdapter) {
 	slog.Info("starting Eclipse SCINTX gateway",
 		"version", cfg.Gateway.Version,
 		"instanceId", cfg.Gateway.InstanceID,
 		"go", runtime.Version(),
 	)
 	slog.Info("configuration", configLogAttrs(cfg, cfgPath)...)
+	for _, pol := range cat.List() {
+		slog.Info("loaded policy",
+			"policy", pol.ID,
+			"version", pol.Version,
+			"default", pol.ID == cat.DefaultID(),
+			"evaluationDeadline", pol.EvaluationDeadline,
+		)
+	}
 	for _, prov := range adapters {
 		if prov == nil {
 			continue
@@ -209,6 +225,8 @@ func configLogAttrs(cfg *config.Config, cfgPath string) []any {
 	}
 	return append(attrs,
 		"blobDir", cfg.Storage.BlobDir,
+		"policiesDir", cfg.Gateway.PoliciesDir,
+		"defaultPolicy", cfg.Gateway.DefaultPolicy,
 		"auth", authMode,
 	)
 }

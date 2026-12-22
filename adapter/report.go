@@ -4,55 +4,50 @@
 
 package adapter
 
-import "errors"
+import (
+	"errors"
 
-// ProviderReport is the normalized output of a single Provider Run.
-type ProviderReport struct {
-	SchemaVersion    string                          `json:"schemaVersion"`
-	ID               string                          `json:"id,omitempty"`
-	ProviderRunID    string                          `json:"providerRunId"`
-	Provider         string                          `json:"provider"`
-	AdapterVersion   string                          `json:"adapterVersion"`
-	Capabilities     map[Capability]CapabilityReport `json:"capabilities"`
-	ProviderVerdict  *string                         `json:"providerVerdict"`
-	ResponseMetadata map[string]any                  `json:"responseMetadata,omitempty"`
-	RawEvidenceRef   string                          `json:"rawEvidenceRef,omitempty"`
-}
-
-// CapabilityStatus summarizes check evaluation coverage across a capability.
-type CapabilityStatus string
-
-const (
-	CapabilityStatusCompleted    CapabilityStatus = "completed"
-	CapabilityStatusPartial      CapabilityStatus = "partial"
-	CapabilityStatusUndetermined CapabilityStatus = "undetermined"
-	CapabilityStatusErrored      CapabilityStatus = "errored"
+	"github.com/eclipse-scintx/scintx/api"
 )
 
-// CheckStatus indicates whether an individual check within a capability was
-// evaluated during a Provider Run.
-type CheckStatus string
-
-const (
-	CheckStatusEvaluated    CheckStatus = "evaluated"
-	CheckStatusNotEvaluated CheckStatus = "not_evaluated"
-	CheckStatusErrored      CheckStatus = "errored"
+// ProviderReport, CapabilityStatus, CheckStatus, CapabilityReport, CheckReport,
+// Severity, FindingType, and Finding reuse the shared report model in package
+// api so gateway submissions and provider adapters speak one model (#117).
+type (
+	ProviderReport   = api.ProviderReport
+	CapabilityStatus = api.CapabilityStatus
+	CheckStatus      = api.CheckStatus
+	CapabilityReport = api.CapabilityReport
+	CheckReport      = api.CheckReport
+	Severity         = api.Severity
+	FindingType      = api.FindingType
+	Finding          = api.Finding
 )
 
-// CapabilityReport holds the roll-up coverage status and nested check reports
-// for one requested capability.
-type CapabilityReport struct {
-	Status CapabilityStatus      `json:"status"`
-	Checks map[Check]CheckReport `json:"checks"`
-}
+const (
+	CapabilityStatusCompleted    = api.CapabilityStatusCompleted
+	CapabilityStatusPartial      = api.CapabilityStatusPartial
+	CapabilityStatusUndetermined = api.CapabilityStatusUndetermined
+	CapabilityStatusErrored      = api.CapabilityStatusErrored
 
-// CheckReport holds the evaluation status, optional error, and attributed
-// findings for a single check within a capability.
-type CheckReport struct {
-	Status   CheckStatus   `json:"status"`
-	Error    *AdapterError `json:"error,omitempty"`
-	Findings []Finding     `json:"findings"`
-}
+	CheckStatusEvaluated    = api.CheckStatusEvaluated
+	CheckStatusNotEvaluated = api.CheckStatusNotEvaluated
+	CheckStatusErrored      = api.CheckStatusErrored
+
+	SeverityCritical = api.SeverityCritical
+	SeverityHigh     = api.SeverityHigh
+	SeverityMedium   = api.SeverityMedium
+	SeverityLow      = api.SeverityLow
+	SeverityInfo     = api.SeverityInfo
+	SeverityUnknown  = api.SeverityUnknown
+
+	FindingTypeVulnerability = api.FindingTypeVulnerability
+	FindingTypeMalware       = api.FindingTypeMalware
+	FindingTypeLicense       = api.FindingTypeLicense
+	FindingTypeHealth        = api.FindingTypeHealth
+	FindingTypeIntegrity     = api.FindingTypeIntegrity
+	FindingTypeDependency    = api.FindingTypeDependency
+)
 
 // NewCompletedCapabilityReport builds a completed CapabilityReport for a single
 // evaluated Check, guaranteeing a non-nil Findings slice (#72).
@@ -119,30 +114,6 @@ func NewProviderReportID(providerSlug, providerRunID string) string {
 	return ""
 }
 
-// Severity represents the normalized severity level of a finding.
-type Severity string
-
-const (
-	SeverityCritical Severity = "critical"
-	SeverityHigh     Severity = "high"
-	SeverityMedium   Severity = "medium"
-	SeverityLow      Severity = "low"
-	SeverityInfo     Severity = "info"
-	SeverityUnknown  Severity = "unknown"
-)
-
-// FindingType classifies a Finding within its capability (#70, #72).
-type FindingType string
-
-const (
-	FindingTypeVulnerability FindingType = "vulnerability"
-	FindingTypeMalware       FindingType = "malware"
-	FindingTypeLicense       FindingType = "license"
-	FindingTypeHealth        FindingType = "health"
-	FindingTypeIntegrity     FindingType = "integrity"
-	FindingTypeDependency    FindingType = "dependency"
-)
-
 // Standardized Finding.Metadata, ProviderReport.ResponseMetadata, and raw
 // evidence keys shared across adapters (#98).
 const (
@@ -182,15 +153,3 @@ const (
 	EvidenceKeyHydratedRecords = "hydratedRecords"
 	EvidenceKeyComponents      = "components"
 )
-
-// Finding represents an individual security issue or observation returned by a provider.
-type Finding struct {
-	ID          string         `json:"id"`
-	Type        FindingType    `json:"type"`
-	Severity    Severity       `json:"severity"`
-	Title       string         `json:"title"`
-	Description string         `json:"description,omitempty"`
-	Artifact    *ArtifactInput `json:"artifact,omitempty"`
-	Identifiers []string       `json:"identifiers,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
-}

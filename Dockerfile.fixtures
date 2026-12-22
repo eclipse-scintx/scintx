@@ -1,0 +1,39 @@
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+#
+# SPDX-License-Identifier: EPL-2.0
+
+# The fixture server is a separate image from the gateway. The gateway image
+# is the production runtime; this image only exists so the Compose reference
+# environment can scan without live provider access.
+
+# Both base images are pinned by digest, matching the gateway Dockerfile.
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+    go build -trimpath -ldflags="-s -w -buildid=" -o /out/fixture-server ./test/e2e/cmd/fixture-server
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+
+COPY --from=builder /out/fixture-server /fixture-server
+
+# Listen on every interface so the gateway container can reach the fixtures.
+ENV SCINTX_FIXTURE_ADDR=":8081"
+
+USER 65532:65532
+
+EXPOSE 8081
+
+# Built-in health probe works inside distroless without curl or a shell.
+HEALTHCHECK --interval=5s --timeout=3s --start-period=3s --retries=6 \
+    CMD ["/fixture-server", "health"]
+
+ENTRYPOINT ["/fixture-server"]

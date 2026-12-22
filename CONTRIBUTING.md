@@ -59,7 +59,8 @@ Review and verify the contribution yourself before requesting review.
 Install Git, Go (see [go.mod](go.mod)), GNU Make, Bash, Python 3 with pip, and a
 C compiler if you want to run the race detector. Optional checks use
 `golangci-lint` (`make lint`), Java 11+ (`make formal`), Docker or Podman
-(`make image-check`), and PostgreSQL (`SCINTX_TEST_POSTGRES_URL`).
+(`make image-check`, `make compose-check`), and PostgreSQL
+(`SCINTX_TEST_POSTGRES_URL`).
 
 Fork the repository and create a branch from `main`:
 
@@ -75,10 +76,34 @@ make build
 make check
 ```
 
-`make check` checks formatting (`gofmt`), SPDX license headers, `go vet`,
-`golangci-lint`, `go test -race ./...`, and the JSON Schema fixtures. Run
-`make help` to see all targets. Keep virtual environments, local configuration,
-and credentials out of commits.
+`make check` checks formatting (`gofmt`), SPDX license headers, the generated
+OpenAPI components and the JSON Schema fixtures before running `go vet`,
+`golangci-lint` and `go test -race ./...`. Run `make help` to see all targets.
+Keep virtual environments, local configuration and credentials out of commits.
+
+## Updating the gateway contract
+
+Edit shared models in `schema/*.schema.json`. Keep HTTP operations, security
+and inline request and response details in `openapi/scintx.openapi.json`.
+The document uses JSON syntax. The generator replaces only
+`components.schemas` and preserves the surrounding text.
+
+After changing a shared schema, run the following commands and commit
+the regenerated document with the source change.
+
+```sh
+python3 scripts/generate_openapi.py
+make schemas
+```
+
+For a quick read-only check, run `python3 scripts/generate_openapi.py --check`.
+Both modes check local component references in request and response bodies,
+including those on new routes and status codes. They also verify the models
+used for submissions, reports and the shared problem response. These checks
+do not compare the HTTP definitions with Go handlers.
+
+Both `make check` and pull request CI run `scripts/check.sh`, which calls
+`scripts/schemas.sh`. Stale output fails CI without rewriting the file.
 
 ## Working on the codebase
 
@@ -100,6 +125,9 @@ and credentials out of commits.
   changes and run `make formal`.
 - **Container image and health probe:** When changing `Dockerfile`,
   `.dockerignore`, startup, or `scintx health`, run `make image-check`.
+- **Compose reference environment:** When changing `compose.yaml`,
+  `compose.live.yaml`, `Dockerfile.fixtures`, `.dockerignore`, or the
+  fixture server, run `make compose-check`.
 
 ## Submitting a pull request
 
@@ -108,8 +136,8 @@ and credentials out of commits.
 - Test observable behavior and regression fixes. Update API types, JSON Schemas
   (`schema/`), [CHANGELOG.md](CHANGELOG.md), and documentation when public
   contracts or behavior change.
-- Run `make fmt` and `make check`, plus `make formal` or `make image-check` when
-  those areas change.
+- Run `make fmt` and `make check`, plus `make formal`, `make image-check`, or
+  `make compose-check` when those areas change.
 - Sign off every commit (`-s`) to certify the Developer Certificate of Origin,
   and use [verified commit signing](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits)
   (`-S`) for commits targeting `main`:

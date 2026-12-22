@@ -41,13 +41,23 @@ const noExecutorReason = "no provider adapters are configured; the artifact was 
 //
 // decideOutcome (attempt_outcome.go) picks how the attempt ends.
 func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Submission, claimedAt time.Time) {
-	// Start each claimed attempt with a clean report slice so reports are
-	// persisted only when this attempt reaches a terminal state.
+	// Start each claimed attempt with a clean report slice, reason, and
+	// policy report so they are persisted only when this attempt reaches a
+	// terminal state.
 	sub.Reports = nil
+	sub.Reason = ""
+	sub.ProviderSummary = nil
+	sub.EvidenceStatus = ""
+	sub.PolicyVerdict = ""
+	sub.AggregateReport = nil
+	sub.PolicyReport = nil
 
 	maxDur := o.maxExecutionDuration
 	if maxDur <= 0 {
 		maxDur = DefaultMaxExecutionDuration
+	}
+	if polDef := o.policyFor(sub).Definition(); polDef.ParsedDeadline > 0 && polDef.ParsedDeadline < maxDur {
+		maxDur = polDef.ParsedDeadline
 	}
 
 	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)
@@ -67,7 +77,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 				if o.execHook != nil {
 					sub.Reports = nil
 				}
-				o.failSubmission(&sub, "internal execution error")
+				o.failSubmission(&sub, api.ReasonInternalError, "internal execution error")
 			}
 		}
 	}()
@@ -108,12 +118,12 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		o.completeSubmission(sub, api.SubmissionCompleted, leaseDeadline)
 	case outcomeNoExecutor:
 		log.Warn("failing submission: no provider adapters are configured")
-		o.failSubmission(&sub, noExecutorReason)
+		o.failSubmission(&sub, api.ReasonNoProvidersConfigured, noExecutorReason)
 	case outcomeShutdown:
 		o.releaseForShutdown(sub)
 	case outcomeTimedOut:
 		log.Warn("submission execution timed out", "limit", maxDur.String())
-		o.failSubmission(&sub, fmt.Sprintf("submission execution timed out after %s", maxDur))
+		o.failSubmission(&sub, api.ReasonExecutionTimeout, fmt.Sprintf("submission execution timed out after %s", maxDur))
 	case outcomeRetry:
 		o.scheduleRetry(sub, hookErr)
 	case outcomePartial:
@@ -124,7 +134,11 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		// outcomeFailed. It is the default so that an outcome this switch
 		// does not know also fails closed.
 		log.Error("submission execution failed", "error", hookErr)
-		o.failSubmission(&sub, publicFailureReason)
+		reason := api.ReasonAllProvidersFailed
+		if isUnsupportedInputError(hookErr) {
+			reason = api.ReasonUnsupportedArtifact
+		}
+		o.failSubmission(&sub, reason, publicFailureReason)
 	}
 }
 
