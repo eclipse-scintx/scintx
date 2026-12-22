@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `test/e2e/testdata/` (supporting `{ecosystem, name, version}` queries and
     `GET /v1/vulns/{id}` hydration), and documented adapter coverage and gaps
     in `docs/CONFORMANCE.md`.
+  - Docker Compose reference environment (`#49`): `compose.yaml` starts the
+    gateway, PostgreSQL, and a fixture server with health checks and
+    dependency ordering. Live provider access stays off unless
+    `compose.live.yaml` is added. `make compose-check` starts the
+    environment, runs the reference workflow, and tears it down.
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
   (`formal/tla/leases`), and how uploaded bytes are stored, read, and

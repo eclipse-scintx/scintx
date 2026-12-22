@@ -58,6 +58,53 @@ docker run --rm -p 8080:8080 -v scintx-data:/data scintx-gateway:latest
 
 To check that the image builds, starts, and reports healthy, run `make image-check`. CI runs the same check on every pull request.
 
+## Docker Compose reference environment
+
+Requires Docker Compose or Podman Compose. One command brings up the gateway, PostgreSQL, and a fixture server that replays the recorded OSV and OSS Index responses in `test/e2e/testdata/`:
+
+```bash
+docker compose up --build
+```
+
+Compose waits until PostgreSQL, the fixture server, and the gateway report healthy, then starts the gateway. The API is at `http://127.0.0.1:8080`. The default policy is `policies/baseline-security.yaml`. Live provider access is off, and the repository contains no provider credentials.
+
+These inputs reach each policy decision outcome:
+
+```bash
+# satisfied, with the needs-review annotation
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:npm/lodash@4.17.20"}}'
+
+# violated by critical-vulnerability
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}}'
+
+# undetermined: no adapter can scan a digest
+curl -sS -X POST http://127.0.0.1:8080/v1/submissions \
+  -H 'Content-Type: application/json' \
+  -d '{"artifact": {"digest": {"algorithm": "sha256", "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}}'
+```
+
+Poll `GET /v1/submissions/<id>` until the status is `completed`, `partial`, or `failed`, then read `/policy-report`. `SCINTX_DEMO_URL=http://127.0.0.1:8080 SCINTX_DEMO_FIXTURES=1 ./scripts/demo.sh` runs the same workflow end to end.
+
+Tear the environment down, including its volumes:
+
+```bash
+docker compose down -v
+```
+
+To use live providers instead of the fixture server:
+
+```bash
+docker compose -f compose.yaml -f compose.live.yaml up --build
+```
+
+OSV then uses the public API. OSS Index stays off unless `SCINTX_OSSINDEX_TOKEN` or `SCINTX_OSSINDEX_BASE_URL` is set in the environment. `SCINTX_COMPOSE_PORT` changes the published gateway port (default `8080`).
+
+`make compose-check` starts the default environment, runs the reference workflow, and tears it down. CI runs the same check on every pull request.
+
 ### Container Runtime and Filesystem Requirements
 
 - **Minimal runtime:** Built on `gcr.io/distroless/static-debian12:nonroot` with a statically linked Go binary (`/scintx`).

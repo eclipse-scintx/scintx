@@ -32,6 +32,7 @@
 #   - SCINTX_DEMO_LIVE=1: the gateway uses the provider settings in the
 #     environment (the live OSV API when none are set).
 #   - SCINTX_DEMO_URL=<url>: it runs against an already running gateway.
+#     Set SCINTX_DEMO_FIXTURES=1 when that gateway uses the recorded fixtures.
 #
 # The recorded fixtures are captures of real provider responses in
 # test/e2e/testdata/.
@@ -52,6 +53,11 @@ fi
 USE_FIXTURES=0
 if (( ! EXTERNAL_GATEWAY )) && [[ "${SCINTX_DEMO_LIVE:-0}" != "1" ]]; then
   USE_FIXTURES=1
+fi
+
+EXPECT_FIXTURES=0
+if (( USE_FIXTURES )) || [[ "${SCINTX_DEMO_FIXTURES:-0}" == "1" ]]; then
+  EXPECT_FIXTURES=1
 fi
 
 DEMO_FIXTURE_PORT="${SCINTX_DEMO_FIXTURE_PORT:-$(( ${DEMO_PORT:-18080} + 1 ))}"
@@ -172,7 +178,11 @@ if (( ! EXTERNAL_GATEWAY )); then
   log "starting Eclipse SCINTX gateway on :${DEMO_PORT} (db=${DEMO_DB})"
   start_gateway
 else
-  log "mode: external gateway ${DEMO_URL} (SCINTX_DEMO_URL)"
+  if (( EXPECT_FIXTURES )); then
+    log "mode: external gateway ${DEMO_URL} with recorded provider fixtures (SCINTX_DEMO_URL, SCINTX_DEMO_FIXTURES=1)"
+  else
+    log "mode: external gateway ${DEMO_URL} (SCINTX_DEMO_URL)"
+  fi
 fi
 
 log "1. Liveness probe (GET /healthz)"
@@ -207,7 +217,7 @@ printf '%s\n' "${STATUS_JSON}"
 if [[ "${STATUS}" != "completed" && "${STATUS}" != "partial" ]] || [[ "${STATUS_JSON}" != *'"provider":"osv"'* ]]; then
   die "expected a completed submission with an OSV report, got status=${STATUS:-none}; see /tmp/scintx-demo.log"
 fi
-if (( USE_FIXTURES )) && [[ "${STATUS_JSON}" != *'"provider":"ossindex"'* ]]; then
+if (( EXPECT_FIXTURES )) && [[ "${STATUS_JSON}" != *'"provider":"ossindex"'* ]]; then
   die "expected fixture-mode submission to include an OSS Index report"
 fi
 if [[ "${STATUS}" == "completed" && "${STATUS_JSON}" != *'"reason":"all_providers_completed"'* ]]; then
@@ -228,7 +238,7 @@ fi
 if [[ "${POLICY_JSON}" != *'"id":"needs-review"'* || "${POLICY_JSON}" != *'"findingId":"GHSA-35jh-r3h4-6jhm"'* ]]; then
   die "expected needs-review annotation with GHSA-35jh-r3h4-6jhm finding evidence in policy report"
 fi
-if (( USE_FIXTURES )) && [[ "${POLICY_JSON}" != *'"findingId":"CVE-2021-23337"'* ]]; then
+if (( EXPECT_FIXTURES )) && [[ "${POLICY_JSON}" != *'"findingId":"CVE-2021-23337"'* ]]; then
   die "expected fixture-mode policy report to include OSS Index finding evidence (CVE-2021-23337)"
 fi
 
@@ -238,7 +248,7 @@ printf '%s\n' "${AGG_JSON}"
 if [[ "${AGG_JSON}" != *'"providerRuns":['* || "${AGG_JSON}" != *'"providerReports":['* ]]; then
   die "expected aggregate report to include providerRuns and providerReports"
 fi
-if (( USE_FIXTURES )) && [[ "${AGG_JSON}" != *'"queriedCoordinate":"pkg:npm/lodash@4.17.20"'* || "${AGG_JSON}" != *'"cwe":"CWE-77"'* ]]; then
+if (( EXPECT_FIXTURES )) && [[ "${AGG_JSON}" != *'"queriedCoordinate":"pkg:npm/lodash@4.17.20"'* || "${AGG_JSON}" != *'"cwe":"CWE-77"'* ]]; then
   die "expected aggregate report to include normalized OSS Index finding and provenance metadata"
 fi
 
@@ -255,7 +265,7 @@ printf '%s\n' "${VIOL_POLICY_JSON}"
 if [[ "${VIOL_POLICY_JSON}" != *'"policyVerdict":"violated"'* || "${VIOL_POLICY_JSON}" != *'"id":"critical-vulnerability"'* || "${VIOL_POLICY_JSON}" != *'"findingId":"GHSA-jfh8-c2jp-5v3q"'* ]]; then
   die "expected policyVerdict=violated with critical-vulnerability rule and GHSA-jfh8-c2jp-5v3q finding evidence"
 fi
-if (( USE_FIXTURES )) && [[ "${VIOL_POLICY_JSON}" != *'"findingId":"CVE-2021-44228"'* ]]; then
+if (( EXPECT_FIXTURES )) && [[ "${VIOL_POLICY_JSON}" != *'"findingId":"CVE-2021-44228"'* ]]; then
   die "expected fixture-mode policy report to include OSS Index finding evidence (CVE-2021-44228)"
 fi
 

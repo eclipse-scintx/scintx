@@ -5,7 +5,8 @@
 # reasons:
 #
 #   1. The image needs very little: the Go sources, the default config, and
-#      the built-in policies.
+#      the built-in policies. The fixture image also needs the recorded
+#      provider responses under test/e2e.
 #      The old list left out a few things, but still sent docs, scripts,
 #      schemas, tests, and local scratch directories.
 #   2. A file that nobody thought of can never slip in. That matters for
@@ -38,8 +39,16 @@
 !api
 !cmd
 !internal
+#    Fixture-server sources and the recorded responses it embeds.
+#    Dockerfile.fixtures builds from this same context.
+!test
+!test/e2e
+!test/e2e/**
 
 # 3. Inside those directories, leave out what "go build" never reads.
 #    These lines must stay AFTER the "!" lines: the last matching line wins.
 **/*_test.go
 **/testdata
+#    The fixture server embeds these files. Keep them after **/testdata.
+!test/e2e/testdata
+!test/e2e/testdata/**

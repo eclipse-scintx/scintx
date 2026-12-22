@@ -1,0 +1,75 @@
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+#
+# SPDX-License-Identifier: EPL-2.0
+
+# Reference environment: gateway, PostgreSQL, and recorded provider fixtures.
+# Bring it up with: docker compose up --build
+#
+# Live provider access is off. The gateway talks to the fixture server.
+# For live providers, add compose.live.yaml (see README.md).
+
+name: scintx
+
+services:
+  postgres:
+    # Same digest as the CI PostgreSQL service.
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_USER: scintx
+      POSTGRES_DB: scintx
+      # The database is unpublished and lives only on the Compose network.
+      # Trust auth keeps a password out of the repository.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      # PostgreSQL 18 stores data under /var/lib/postgresql, not .../data.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scintx -d scintx"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  fixtures:
+    build:
+      context: .
+      dockerfile: Dockerfile.fixtures
+    healthcheck:
+      test: ["CMD", "/fixture-server", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 3s
+    restart: unless-stopped
+
+  gateway:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fixtures:
+        condition: service_healthy
+    environment:
+      SCINTX_ADDR: ":8080"
+      SCINTX_DATABASE_URL: postgres://scintx@postgres:5432/scintx?sslmode=disable
+      SCINTX_BLOB_DIR: /data/blobs
+      SCINTX_OSV_BASE_URL: http://fixtures:8081
+      SCINTX_OSSINDEX_BASE_URL: http://fixtures:8081
+      # Dummy token: the fixture server accepts any non-empty Basic Auth.
+      SCINTX_OSSINDEX_TOKEN: compose-fixture-token
+    ports:
+      - "${SCINTX_COMPOSE_PORT:-8080}:8080"
+    volumes:
+      - gateway-data:/data
+      - ./policies:/app/policies:ro
+    healthcheck:
+      test: ["CMD", "/scintx", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  gateway-data:
