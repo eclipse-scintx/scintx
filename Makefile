@@ -28,7 +28,7 @@ build: ## Build bin/scintx
 run: ## Build and run the HTTP gateway server
 	./scripts/run.sh
 
-demo: ## Run the end-to-end demonstration (canned provider responses by default; set SCINTX_DEMO_LIVE=1 for live providers)
+demo: ## Run the end-to-end demonstration (recorded provider fixtures by default; set SCINTX_DEMO_LIVE=1 for live providers)
 	./scripts/demo.sh
 
 schemas: ## Verify generated OpenAPI components and validate JSON Schema fixtures

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/adapter/ossindex"
 	"github.com/eclipse-scintx/scintx/adapter/osv"
 	"github.com/eclipse-scintx/scintx/api"
@@ -108,13 +109,19 @@ func TestGatewayE2E(t *testing.T) {
 		osvRep := polled.Reports[0]
 		osvFinding := osvRep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings[0]
 		if osvRep.Provider != osv.AdapterSlug || osvRep.ProviderRunID != created.ID+"-osv-1" ||
-			osvFinding.Severity != api.SeverityHigh || !slices.Equal(osvFinding.Identifiers, []string{"GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"}) {
+			osvFinding.Severity != api.SeverityHigh || !slices.Equal(osvFinding.Identifiers, []string{"GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"}) ||
+			osvFinding.Metadata[adapter.MetaKeyPublished] != "2021-05-06T16:05:51Z" ||
+			osvRep.ResponseMetadata[adapter.RespMetaKeyQueryPURL] != lodashPURL {
 			t.Fatalf("unexpected OSV report after restart: %+v", osvRep)
 		}
 		ossRep := polled.Reports[1]
 		ossFinding := ossRep.Capabilities[api.CapabilityVulnerabilities].Checks[api.CheckKnownVulnerabilities].Findings[0]
 		if ossRep.Provider != ossindex.AdapterSlug || ossRep.ProviderRunID != created.ID+"-ossindex-1" ||
-			ossFinding.Severity != api.SeverityHigh || !slices.Equal(ossFinding.Identifiers, []string{"sonatype-2021-0001", "CVE-2021-23337"}) {
+			ossFinding.ID != "CVE-2021-23337" || ossFinding.Severity != api.SeverityHigh ||
+			!slices.Equal(ossFinding.Identifiers, []string{"CVE-2021-23337"}) ||
+			ossFinding.Metadata[adapter.MetaKeyCWE] != "CWE-77" ||
+			ossFinding.Metadata[adapter.MetaKeyComponentCoordinates] != lodashPURL ||
+			ossRep.ResponseMetadata[adapter.RespMetaKeyQueriedCoordinate] != lodashPURL {
 			t.Fatalf("unexpected OSS Index report after restart: %+v", ossRep)
 		}
 		if polled.PolicyReport == nil || polled.PolicyReport.PolicyVerdict != api.VerdictSatisfied ||
@@ -181,6 +188,53 @@ func TestGatewayE2E(t *testing.T) {
 			len(polReport.Violations) != 1 || polReport.Violations[0].ID != "critical-vulnerability" ||
 			len(polReport.Violations[0].Matches) != 2 {
 			t.Fatalf("expected critical-vulnerability violation with 2 provider matches, got %+v", polReport)
+		}
+	})
+
+	t.Run("an OSV-only ecosystem with a malware advisory violates known-malware while OSS Index is recorded as ineligible", func(t *testing.T) {
+		resp := postJSON(t, second, submissionsPath, `{"artifact":{"purl":"`+vscodeExtensionPURL+`"}}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST %s status=%d, want 202", submissionsPath, resp.StatusCode)
+		}
+		var sub api.Submission
+		if err := json.NewDecoder(resp.Body).Decode(&sub); err != nil {
+			t.Fatal(err)
+		}
+		second.orch.Wait()
+
+		polledResp, err := http.Get(second.url(submissionsPath + "/" + sub.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer polledResp.Body.Close()
+		var polled api.Submission
+		if err := json.NewDecoder(polledResp.Body).Decode(&polled); err != nil {
+			t.Fatal(err)
+		}
+		if polled.Status != api.SubmissionCompleted || polled.PolicyVerdict != api.VerdictViolated ||
+			polled.EvidenceStatus != api.EvidenceComplete || len(polled.Reports) != 1 {
+			t.Fatalf("expected completed/violated/complete with 1 OSV report, got %+v", polled)
+		}
+		osvRep := polled.Reports[0]
+		malwareCheck := osvRep.Capabilities[api.CapabilityThreats].Checks[api.CheckMalware]
+		if osvRep.Provider != osv.AdapterSlug || len(malwareCheck.Findings) != 1 ||
+			malwareCheck.Findings[0].ID != "MAL-2025-191158" ||
+			malwareCheck.Findings[0].Type != api.FindingTypeMalware ||
+			malwareCheck.Findings[0].Severity != api.SeverityCritical ||
+			osvRep.ResponseMetadata[adapter.RespMetaKeyFallbackEcosystem] != "VSCode:https://open-vsx.org" ||
+			osvRep.ResponseMetadata[adapter.RespMetaKeyFallbackPackageName] != "CodeInKlingon.git-worktree-menu" {
+			t.Fatalf("unexpected OSV malware report: %+v", osvRep)
+		}
+		if polled.AggregateReport == nil || len(polled.AggregateReport.Providers) != 2 ||
+			!polled.AggregateReport.Providers[0].Selected ||
+			polled.AggregateReport.Providers[1].Eligible ||
+			!slices.Equal(polled.AggregateReport.Providers[1].Reasons, []string{"unsupported_ecosystem"}) {
+			t.Fatalf("unexpected provider selections on vscode-extension: %+v", polled.AggregateReport)
+		}
+		if polled.PolicyReport == nil || len(polled.PolicyReport.Violations) != 1 ||
+			polled.PolicyReport.Violations[0].ID != "known-malware" {
+			t.Fatalf("expected known-malware policy violation, got %+v", polled.PolicyReport)
 		}
 	})
 
@@ -289,6 +343,42 @@ func TestFixtureHandlerRejectsRequestsTheAdaptersNeverSend(t *testing.T) {
 		}
 		if string(body) != osvNoVulnsJSON {
 			t.Fatalf("POST /v1/query for a lookalike PURL returned %s, want %s", body, osvNoVulnsJSON)
+		}
+	})
+
+	t.Run("GET /v1/vulns/{id} serves recorded advisories and returns 404 for unknown IDs", func(t *testing.T) {
+		resp, err := http.Get(upstream.URL + "/v1/vulns/GHSA-35jh-r3h4-6jhm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /v1/vulns/GHSA-35jh-r3h4-6jhm status=%d, want 200", resp.StatusCode)
+		}
+
+		missing, err := http.Get(upstream.URL + "/v1/vulns/NO-SUCH-ADVISORY")
+		if err != nil {
+			t.Fatal(err)
+		}
+		missing.Body.Close()
+		if missing.StatusCode != http.StatusNotFound {
+			t.Fatalf("GET /v1/vulns/NO-SUCH-ADVISORY status=%d, want 404", missing.StatusCode)
+		}
+	})
+
+	t.Run("OSS Index endpoints reject malformed Authorization headers with 401", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodPost, upstream.URL+"/api/v3/component-report", strings.NewReader(`{"coordinates":["`+lodashPURL+`"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer not-basic-auth")
+		resp, err := upstream.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("POST /api/v3/component-report with invalid auth status=%d, want 401", resp.StatusCode)
 		}
 	})
 }

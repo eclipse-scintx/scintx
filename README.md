@@ -25,7 +25,7 @@ make build
 
 The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
-Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with canned (hand-written) OSV and OSS Index responses, so it needs no network access and ignores any provider settings in your environment:
+Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with recorded OSV and OSS Index fixtures (`test/e2e/testdata/`), so it needs no network access and ignores any provider settings in your environment:
 
 ```bash
 make demo
@@ -98,14 +98,14 @@ Provider adapters are configured with environment variables only.
 | Variable | Provider | Purpose |
 |---|---|---|
 | `SCINTX_OSV_BASE_URL` | OSV | Optional. Overrides `https://api.osv.dev`, for example to use a mirror. |
-| `SCINTX_OSV_BEARER_TOKEN` | OSV | Optional. Bearer token for a mirror that requires one. |
-| `SCINTX_OSSINDEX_TOKEN` | OSS Index | Sonatype Guide token. Setting it turns the OSS Index adapter on. |
-| `SCINTX_OSSINDEX_USERNAME` | OSS Index | Optional. User name sent with the token. |
+| `SCINTX_OSV_BEARER_TOKEN` (`SCINTX_OSV_BEARER_TOKEN_FILE`) | OSV | Optional. Bearer token for a mirror that requires one. |
+| `SCINTX_OSSINDEX_TOKEN` (`SCINTX_OSSINDEX_TOKEN_FILE`) | OSS Index | Sonatype Guide token. Setting it turns the OSS Index adapter on. |
+| `SCINTX_OSSINDEX_USERNAME` | OSS Index | Optional. User name sent with the token (defaults to `guide`). |
 | `SCINTX_OSSINDEX_BASE_URL` | OSS Index | Optional. Overrides `https://api.guide.sonatype.com`. Setting it without a token turns the adapter on in anonymous mode, for a mirror. |
 
 - **OSV is always on.** It needs no credentials.
 - **OSS Index is off by default.** It runs only when a token or a base URL is set.
-- **Both adapters scan Package URLs only.** A PURL must carry an exact version.
+- **Both adapters scan Package URLs only.** A PURL must carry an exact version. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md#4-adapter-coverage-and-gaps) for the full coverage matrix and gaps across capabilities, ecosystems, identifier forms, and severity mapping.
 
 ### Specification conformance
 

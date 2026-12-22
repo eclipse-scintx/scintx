@@ -1,0 +1,67 @@
+{
+  "vulns": [
+    {
+      "id": "MAL-2025-191158",
+      "summary": "Malicious code in CodeInKlingon.git-worktree-menu (VSCode:https://open-vsx.org)",
+      "details": "This extension is malicious. When installed it runs an info stealer that exfiltrates user data including credentials and cryptocurrency wallets. The extension also provides remote access and attempts to propagate itself.",
+      "modified": "2025-11-26T00:07:20.982515Z",
+      "published": "2025-11-19T05:55:49Z",
+      "database_specific": {
+        "malicious-packages-origins": [
+          {
+            "import_time": "2025-11-19T05:56:22.73567Z",
+            "modified_time": "2025-11-19T05:55:49Z",
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "sha256": "68ef1fadb311fcf38b0a3d9f7e7845c12f201bfdab9556387e9a8b052cec8ee5",
+            "source": "google-open-source-security",
+            "versions": [
+              "1.0.9",
+              "1.0.91"
+            ]
+          }
+        ]
+      },
+      "references": [
+        {
+          "type": "ARTICLE",
+          "url": "https://www.koi.ai/blog/glassworm-first-self-propagating-worm-using-invisible-code-hits-openvsx-marketplace"
+        }
+      ],
+      "affected": [
+        {
+          "package": {
+            "name": "CodeInKlingon.git-worktree-menu",
+            "ecosystem": "VSCode:https://open-vsx.org"
+          },
+          "ranges": [
+            {
+              "type": "ECOSYSTEM",
+              "events": [
+                {
+                  "introduced": "0"
+                }
+              ]
+            }
+          ],
+          "versions": [
+            "1.0.9",
+            "1.0.91"
+          ],
+          "database_specific": {
+            "source": "https://github.com/ossf/malicious-packages/blob/main/osv/malicious/vscode:open-vsx.org/codeinklingon.git-worktree-menu/MAL-2025-191158.json"
+          }
+        }
+      ],
+      "schema_version": "1.7.3"
+    }
+  ]
+}

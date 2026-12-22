@@ -33,9 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `scripts/demo.sh`, `test/e2e/cmd/fixture-server`) exercising submission,
     multi-provider dispatch, normalized reports, aggregate report, and
     `satisfied`, `violated`, and `undetermined` policy decisions against
-    canned OSV and OSS Index fixtures by default, with `SCINTX_DEMO_LIVE=1`
-    for live providers and `SCINTX_DEMO_URL` for external gateway environments
-    (#120).
+    recorded OSV and OSS Index fixtures by default (`test/e2e/testdata/`),
+    with `SCINTX_DEMO_LIVE=1` for live providers and `SCINTX_DEMO_URL` for
+    external gateway environments (#120, #48).
+  - Provider adapter integration in the reference environment (`#48`):
+    `SCINTX_OSV_BEARER_TOKEN_FILE` and `SCINTX_OSSINDEX_TOKEN_FILE` secret-file
+    support (`adapter.ResolveSecretEnv`, `osv.ConfigFromEnv`,
+    `ossindex.ConfigFromEnv`), recorded OSV and OSS Index fixtures in
+    `test/e2e/testdata/` (supporting `{ecosystem, name, version}` queries and
+    `GET /v1/vulns/{id}` hydration), and documented adapter coverage and gaps
+    in `docs/CONFORMANCE.md`.
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
   (`formal/tla/leases`), and how uploaded bytes are stored, read, and

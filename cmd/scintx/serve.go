@@ -129,15 +129,18 @@ func runServe() error {
 		return fmt.Errorf("open blob storage %q: %w", cfg.Storage.BlobDir, err)
 	}
 
-	adapters := []adapter.ProviderAdapter{
-		osv.NewAdapter(osv.Config{
-			BaseURL:     os.Getenv("SCINTX_OSV_BASE_URL"),
-			BearerToken: os.Getenv("SCINTX_OSV_BEARER_TOKEN"),
-		}, nil),
+	osvCfg, err := osv.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("load OSV adapter configuration: %w", err)
 	}
+	adapters := []adapter.ProviderAdapter{osv.NewAdapter(osvCfg, nil)}
 	// The Sonatype Guide OSS Index Compatibility API adapter (#95) is
 	// registered only when its environment configures it.
-	if ossCfg, ok := ossindex.ConfigFromEnv(); ok {
+	ossCfg, ok, err := ossindex.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("load OSS Index adapter configuration: %w", err)
+	}
+	if ok {
 		adapters = append(adapters, ossindex.NewAdapter(ossCfg, nil))
 	}
 	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)

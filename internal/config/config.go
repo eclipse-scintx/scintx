@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
 	"gopkg.in/yaml.v3"
 )
@@ -210,7 +211,7 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.Gateway.DefaultPolicy = v
 	}
 
-	dbDSN, err := resolveSecret("SCINTX_DATABASE_URL")
+	dbDSN, err := adapter.ResolveSecretEnv("SCINTX_DATABASE_URL")
 	if err != nil {
 		return err
 	}
@@ -218,7 +219,7 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.Storage.DSN = dbDSN
 	}
 
-	bearer, err := resolveSecret("SCINTX_AUTH_BEARER_TOKEN")
+	bearer, err := adapter.ResolveSecretEnv("SCINTX_AUTH_BEARER_TOKEN")
 	if err != nil {
 		return err
 	}
@@ -226,23 +227,6 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.Auth.BearerToken = bearer
 	}
 	return nil
-}
-
-func resolveSecret(envName string) (string, error) {
-	fileEnv := envName + "_FILE"
-	if filePath := strings.TrimSpace(os.Getenv(fileEnv)); filePath != "" {
-		// The operator sets this path in a *_FILE variable. No request can.
-		data, err := os.ReadFile(filePath) //nolint:gosec // G703: trusted path, see above.
-		if err != nil {
-			return "", fmt.Errorf("read secret file %s=%q: %w", fileEnv, filePath, err)
-		}
-		secret := strings.TrimSpace(string(data))
-		if secret == "" {
-			return "", fmt.Errorf("secret file %s=%q is empty", fileEnv, filePath)
-		}
-		return secret, nil
-	}
-	return strings.TrimSpace(os.Getenv(envName)), nil
 }
 
 // Validate checks structural configuration rules at startup.

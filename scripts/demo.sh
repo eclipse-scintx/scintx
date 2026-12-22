@@ -26,15 +26,15 @@
 #   7. Demonstrates a validation failure (HTTP 422)
 #
 # The script has three modes and logs which one it runs:
-#   - Default: it starts a local server with canned OSV and OSS Index
-#     responses and points the gateway at it. It needs no network access and
+#   - Default: it starts a local server with recorded OSV and OSS Index
+#     fixtures and points the gateway at it. It needs no network access and
 #     ignores any provider settings in the environment.
 #   - SCINTX_DEMO_LIVE=1: the gateway uses the provider settings in the
 #     environment (the live OSV API when none are set).
 #   - SCINTX_DEMO_URL=<url>: it runs against an already running gateway.
 #
-# The canned responses are hand-written (test/e2e/fixtures.go), not captures
-# of real provider responses.
+# The recorded fixtures are captures of real provider responses in
+# test/e2e/testdata/.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -154,12 +154,14 @@ if (( ! EXTERNAL_GATEWAY )); then
     fi
     log "building ${FIXTURE_BINARY}"
     go build -o "${FIXTURE_BINARY}" ./test/e2e/cmd/fixture-server
-    log "mode: canned provider responses from a local fixture server on :${DEMO_FIXTURE_PORT} (no network)"
+    log "mode: recorded provider fixtures from a local fixture server on :${DEMO_FIXTURE_PORT} (no network)"
     start_fixtures
     export SCINTX_OSV_BASE_URL="${FIXTURE_URL}"
     export SCINTX_OSSINDEX_BASE_URL="${FIXTURE_URL}"
-    # A real token must never reach the fixture server.
-    unset SCINTX_OSSINDEX_TOKEN
+    # Clear any real credentials or *_FILE secret paths from the caller's
+    # environment and supply a dedicated fixture token for OSS Index.
+    unset SCINTX_OSV_BEARER_TOKEN SCINTX_OSV_BEARER_TOKEN_FILE SCINTX_OSSINDEX_TOKEN_FILE SCINTX_OSSINDEX_USERNAME
+    export SCINTX_OSSINDEX_TOKEN="demo-fixture-token"
   else
     log "mode: live providers (SCINTX_DEMO_LIVE=1), using the provider settings in the environment"
   fi
@@ -226,12 +228,18 @@ fi
 if [[ "${POLICY_JSON}" != *'"id":"needs-review"'* || "${POLICY_JSON}" != *'"findingId":"GHSA-35jh-r3h4-6jhm"'* ]]; then
   die "expected needs-review annotation with GHSA-35jh-r3h4-6jhm finding evidence in policy report"
 fi
+if (( USE_FIXTURES )) && [[ "${POLICY_JSON}" != *'"findingId":"CVE-2021-23337"'* ]]; then
+  die "expected fixture-mode policy report to include OSS Index finding evidence (CVE-2021-23337)"
+fi
 
 log "3c. Retrieve aggregate report (GET /v1/submissions/${SUB_ID}/aggregate-report)"
 AGG_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${SUB_ID}/aggregate-report")"
 printf '%s\n' "${AGG_JSON}"
 if [[ "${AGG_JSON}" != *'"providerRuns":['* || "${AGG_JSON}" != *'"providerReports":['* ]]; then
   die "expected aggregate report to include providerRuns and providerReports"
+fi
+if (( USE_FIXTURES )) && [[ "${AGG_JSON}" != *'"queriedCoordinate":"pkg:npm/lodash@4.17.20"'* || "${AGG_JSON}" != *'"cwe":"CWE-77"'* ]]; then
+  die "expected aggregate report to include normalized OSS Index finding and provenance metadata"
 fi
 
 log "4. Submit artifact with critical vulnerability and verify violated policy decision (POST /v1/submissions)"
@@ -246,6 +254,9 @@ VIOL_POLICY_JSON="$(curl -fsS "${DEMO_URL}/v1/submissions/${VIOL_ID}/policy-repo
 printf '%s\n' "${VIOL_POLICY_JSON}"
 if [[ "${VIOL_POLICY_JSON}" != *'"policyVerdict":"violated"'* || "${VIOL_POLICY_JSON}" != *'"id":"critical-vulnerability"'* || "${VIOL_POLICY_JSON}" != *'"findingId":"GHSA-jfh8-c2jp-5v3q"'* ]]; then
   die "expected policyVerdict=violated with critical-vulnerability rule and GHSA-jfh8-c2jp-5v3q finding evidence"
+fi
+if (( USE_FIXTURES )) && [[ "${VIOL_POLICY_JSON}" != *'"findingId":"CVE-2021-44228"'* ]]; then
+  die "expected fixture-mode policy report to include OSS Index finding evidence (CVE-2021-44228)"
 fi
 
 log "5. Submit unsupported digest artifact and verify fail-closed undetermined policy decision (POST /v1/submissions)"
