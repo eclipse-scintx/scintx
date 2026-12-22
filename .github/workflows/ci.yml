@@ -96,3 +96,18 @@ jobs:
         run: |
           chmod +x scripts/*.sh
           ./scripts/image-check.sh
+
+  # Starts the Compose reference environment (gateway, PostgreSQL, recorded
+  # provider fixtures), runs the same workflow as `make demo`, and tears the
+  # environment down. Live provider access stays off.
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start Compose, run the reference workflow, tear down
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/compose-check.sh

@@ -59,7 +59,8 @@ Review and verify the contribution yourself before requesting review.
 Install Git, Go (see [go.mod](go.mod)), GNU Make, Bash, Python 3 with pip, and a
 C compiler if you want to run the race detector. Optional checks use
 `golangci-lint` (`make lint`), Java 11+ (`make formal`), Docker or Podman
-(`make image-check`), and PostgreSQL (`SCINTX_TEST_POSTGRES_URL`).
+(`make image-check`, `make compose-check`), and PostgreSQL
+(`SCINTX_TEST_POSTGRES_URL`).
 
 Fork the repository and create a branch from `main`:
 
@@ -124,6 +125,9 @@ Both `make check` and pull request CI run `scripts/check.sh`, which calls
   changes and run `make formal`.
 - **Container image and health probe:** When changing `Dockerfile`,
   `.dockerignore`, startup, or `scintx health`, run `make image-check`.
+- **Compose reference environment:** When changing `compose.yaml`,
+  `compose.live.yaml`, `Dockerfile.fixtures`, `.dockerignore`, or the
+  fixture server, run `make compose-check`.
 
 ## Submitting a pull request
 
@@ -132,8 +136,8 @@ Both `make check` and pull request CI run `scripts/check.sh`, which calls
 - Test observable behavior and regression fixes. Update API types, JSON Schemas
   (`schema/`), [CHANGELOG.md](CHANGELOG.md), and documentation when public
   contracts or behavior change.
-- Run `make fmt` and `make check`, plus `make formal` or `make image-check` when
-  those areas change.
+- Run `make fmt` and `make check`, plus `make formal`, `make image-check`, or
+  `make compose-check` when those areas change.
 - Sign off every commit (`-s`) to certify the Developer Certificate of Origin,
   and use [verified commit signing](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits)
   (`-S`) for commits targeting `main`:
