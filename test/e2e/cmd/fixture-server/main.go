@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: EPL-2.0
 
-// Command fixture-server serves canned OSV and OSS Index responses for
+// Command fixture-server serves recorded OSV and OSS Index fixtures for
 // offline demonstrations.
 package main
 

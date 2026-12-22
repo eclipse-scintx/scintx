@@ -25,7 +25,7 @@ make build
 
 The gateway listens on `127.0.0.1:8080` and scans Package URLs with the public OSV API. No credentials are needed for that.
 
-Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with canned (hand-written) OSV and OSS Index responses, so it needs no network access and ignores any provider settings in your environment:
+Or run the end-to-end demonstration from submission to policy decision. By default it starts a local server with recorded OSV and OSS Index fixtures (`test/e2e/testdata/`), so it needs no network access and ignores any provider settings in your environment:
 
 ```bash
 make demo

@@ -26,15 +26,15 @@
 #   7. Demonstrates a validation failure (HTTP 422)
 #
 # The script has three modes and logs which one it runs:
-#   - Default: it starts a local server with canned OSV and OSS Index
-#     responses and points the gateway at it. It needs no network access and
+#   - Default: it starts a local server with recorded OSV and OSS Index
+#     fixtures and points the gateway at it. It needs no network access and
 #     ignores any provider settings in the environment.
 #   - SCINTX_DEMO_LIVE=1: the gateway uses the provider settings in the
 #     environment (the live OSV API when none are set).
 #   - SCINTX_DEMO_URL=<url>: it runs against an already running gateway.
 #
-# The canned responses are hand-written (test/e2e/fixtures.go), not captures
-# of real provider responses.
+# The recorded fixtures are captures of real provider responses in
+# test/e2e/testdata/.
 
 set -euo pipefail
 # shellcheck source=lib.sh
