@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
 )
 
@@ -174,6 +175,7 @@ func TestRuleValuesMustExist(t *testing.T) {
 	run := func(cond string) string { return "aggregateReport.providerRuns.any(r => " + cond + ")" }
 	parse := func(when string) error {
 		def := Default().def
+		def.Capabilities = append(def.Capabilities, api.CapabilityLicenses)
 		def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
 		return Validate(&def)
 	}
@@ -272,6 +274,27 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 		}
 		if len(rep.Violations) != 0 || len(rep.Annotations) != 0 || len(rep.UnresolvedRules) != 0 {
 			t.Fatalf("expected empty violations/annotations/unresolved, got %+v", rep)
+		}
+	})
+
+	// No rule needs licenses, so the verdict stands. But the policy asked for
+	// them and nobody looked, so the evidence is not complete (#75).
+	t.Run("a declared capability that nobody scanned makes the evidence partial", func(t *testing.T) {
+		wider := Default()
+		wider.def.Capabilities = append(wider.def.Capabilities, api.CapabilityLicenses)
+		sub := api.Submission{ID: "s", Artifact: art, Reports: []api.ProviderReport{cleanOSVReport}}
+		rep := wider.Evaluate(sub)
+		if rep.PolicyVerdict != api.VerdictSatisfied || rep.EvidenceStatus != api.EvidencePartial || len(rep.UnresolvedRules) != 0 {
+			t.Fatalf("got %q/%q unresolved=%v, want satisfied/partial and none", rep.PolicyVerdict, rep.EvidenceStatus, rep.UnresolvedRules)
+		}
+		sub.Reports = append(sub.Reports, api.ProviderReport{
+			Provider: "licenses", ProviderRunID: "run",
+			Capabilities: map[api.Capability]api.CapabilityReport{
+				api.CapabilityLicenses: adapter.NewCompletedCapabilityReport(api.CheckLicenseDetection, nil),
+			},
+		})
+		if rep := wider.Evaluate(sub); rep.EvidenceStatus != api.EvidenceComplete {
+			t.Fatalf("got %q after a license scan, want complete", rep.EvidenceStatus)
 		}
 	})
 
@@ -425,6 +448,7 @@ func TestCapabilityEvidenceRequiresAnApplicableProvider(t *testing.T) {
 	pol.def.Violations = map[string]api.PolicyRule{
 		"licenses-required": {When: `licenses.status != "completed"`},
 	}
+	pol.def.Capabilities = append(pol.def.Capabilities, api.CapabilityLicenses)
 	if err := Validate(&pol.def); err != nil {
 		t.Fatal(err)
 	}
@@ -469,6 +493,7 @@ func TestCompletedCapabilityCitesOnlySupportingRuns(t *testing.T) {
 	pol.def.Annotations = map[string]api.PolicyRule{
 		"licensed": {When: `licenses.status == "completed"`},
 	}
+	pol.def.Capabilities = append(pol.def.Capabilities, api.CapabilityLicenses)
 	run := func(provider string, status api.CapabilityStatus) api.ProviderReport {
 		return api.ProviderReport{
 			Provider: provider, ProviderRunID: provider + "-run",

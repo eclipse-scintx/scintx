@@ -38,9 +38,6 @@ func Default() *Policy {
 			Capabilities: []api.Capability{
 				api.CapabilityThreats,
 				api.CapabilityVulnerabilities,
-				api.CapabilityHealth,
-				api.CapabilityLicenses,
-				api.CapabilityIntegrity,
 			},
 			Violations: map[string]api.PolicyRule{
 				"known-malware": {
@@ -544,7 +541,7 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	violations, unresolvedViolations := evaluateRules(def.Violations, sub, runs, capCoverage)
 	annotations, _ := evaluateRules(def.Annotations, sub, runs, capCoverage)
 
-	evidence := computeEvidenceStatus(sub.Reports, runs, unresolvedViolations)
+	evidence := computeEvidenceStatus(sub.Reports, runs, capCoverage, unresolvedViolations)
 	if evidence == api.EvidenceUnavailable && len(violations) == 0 && len(unresolvedViolations) == 0 {
 		// Nothing was scanned. A rule on statuses or provider runs matches
 		// nothing then, and that must not count as a pass.
@@ -677,7 +674,15 @@ func computeCapabilityCoverage(declared []api.Capability, reports []api.Provider
 	return cov
 }
 
-func computeEvidenceStatus(reports []api.ProviderReport, runs []providerRunSummary, unresolved []string) api.EvidenceStatus {
+// computeEvidenceStatus returns complete only when every selected provider run
+// and every capability the policy declares completed (#75). A capability that no
+// provider covers is missing evidence, even when no rule needs it.
+func computeEvidenceStatus(
+	reports []api.ProviderReport,
+	runs []providerRunSummary,
+	capCoverage map[api.Capability]api.CapabilityStatus,
+	unresolved []string,
+) api.EvidenceStatus {
 	hasEvaluatedCheck := false
 	for _, rep := range reports {
 		for _, capRep := range rep.Capabilities {
@@ -694,6 +699,11 @@ func computeEvidenceStatus(reports []api.ProviderReport, runs []providerRunSumma
 	}
 	for _, r := range runs {
 		if r.status != api.CapabilityStatusCompleted {
+			return api.EvidencePartial
+		}
+	}
+	for _, status := range capCoverage {
+		if status != api.CapabilityStatusCompleted {
 			return api.EvidencePartial
 		}
 	}

@@ -9,12 +9,11 @@ name: Baseline Security
 version: 1.0.0
 description: Basic supply chain security checks
 
+# Only what the built-in provider adapters can scan. A declared capability that
+# no provider covers makes the evidence of every report "partial".
 capabilities:
   - threats
   - vulnerabilities
-  - health
-  - licenses
-  - integrity
 
 violations:
   known-malware:

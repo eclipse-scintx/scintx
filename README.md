@@ -200,7 +200,9 @@ A submission has three final states:
 
 A provider counts as failed when it returns a permanent error, or when it still returns a temporary error (such as HTTP 429) after the last retry. Treat `partial` as an incomplete result: a provider that did not answer may know about findings that the others do not.
 
-The built-in `baseline-security` policy blocks incomplete runs. If a selected provider fails, or refuses the artifact once it runs (`unsupported_artifact_input`), the verdict is `violated` by `provider-run-incomplete`, even when another provider completed. If no provider was selected, for example because none accepts the input type, the verdict is `undetermined`.
+`evidenceStatus` is `complete` only when every selected provider run and every capability the policy declares completed. A policy can therefore be `satisfied` with `partial` evidence when it declares a capability that no provider covers and no rule needs. To block that case, add a rule such as `licenses.status != "completed"`.
+
+The built-in `baseline-security` policy declares `threats` and `vulnerabilities`, and it blocks incomplete runs. If a selected provider fails, or refuses the artifact once it runs (`unsupported_artifact_input`), the verdict is `violated` by `provider-run-incomplete`, even when another provider completed. If no provider was selected, for example because none accepts the input type, the verdict is `undetermined`.
 
 A submission that no provider could scan ends as `failed`. The top-level `error` is a short public reason. If a provider refused the artifact or failed, the exact cause is in the `error` of each check inside `reports`, and in the gateway log. If the policy excludes every provider that supports the artifact, the `reason` is `no_providers_configured` and there are no `reports`; `aggregateReport.providers` says why each provider was left out. For example, an Alpine PURL must name its release:
 

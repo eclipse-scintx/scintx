@@ -354,12 +354,12 @@ func TestDigestAdapterAlgorithmMatching(t *testing.T) {
 				DigestAlgorithms: []adapter.DigestAlgorithm{adapter.DigestSHA256},
 			},
 			Capabilities: map[adapter.Capability]adapter.CapabilityDescriptor{
-				adapter.CapabilityIntegrity: {Checks: []adapter.Check{adapter.CheckChecksumMatch}},
+				adapter.CapabilityThreats: {Checks: []adapter.Check{adapter.CheckMalware}},
 			},
 		},
 		rep: adapter.ProviderReport{
 			Capabilities: map[adapter.Capability]adapter.CapabilityReport{
-				adapter.CapabilityIntegrity: adapter.NewCompletedCapabilityReport(adapter.CheckChecksumMatch, nil),
+				adapter.CapabilityThreats: adapter.NewCompletedCapabilityReport(adapter.CheckMalware, nil),
 			},
 		},
 	}
@@ -380,7 +380,7 @@ func TestDigestAdapterAlgorithmMatching(t *testing.T) {
 	})
 	failed := waitForStatus(t, store, mismatchSub.ID, api.SubmissionFailed)
 	if failed.Reason != api.ReasonUnsupportedArtifact || len(failed.Reports) != 1 ||
-		!strings.Contains(failed.Reports[0].Capabilities[adapter.CapabilityIntegrity].Checks[adapter.CheckChecksumMatch].Error.Message, `digest algorithm "sha512"`) {
+		!strings.Contains(failed.Reports[0].Capabilities[adapter.CapabilityThreats].Checks[adapter.CheckMalware].Error.Message, `digest algorithm "sha512"`) {
 		t.Fatalf("expected sha512 digest to fail closed naming algorithm, got %+v", failed)
 	}
 }
