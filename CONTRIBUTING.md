@@ -122,7 +122,9 @@ Both `make check` and pull request CI run `scripts/check.sh`, which calls
 - **Concurrency and content lifecycle:** When changing submission claiming,
   leases, heartbeats, attempt fencing, worker scheduling, or uploaded blob
   handling, update the TLA+ models in `formal/tla/` if the state machine
-  changes and run `make formal`.
+  changes and run `make formal`. CI runs it too. `FORMAL_SLOW=1 make formal`
+  adds larger configurations that take minutes; run it when you change the
+  worker pool.
 - **Container image and health probe:** When changing `Dockerfile`,
   `.dockerignore`, startup, or `scintx health`, run `make image-check`.
 - **Compose reference environment:** When changing `compose.yaml`,

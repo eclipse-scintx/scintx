@@ -55,8 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     tests in the `test` job.
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
-  (`formal/tla/leases`), and how uploaded bytes are stored, read, and
-  deleted (`formal/tla/content`). Each mutant config switches off one guard of the code.
+  (`formal/tla/leases`), how they sleep, wake, and stop (`formal/tla/pool`),
+  and how uploaded bytes are stored, read, and deleted
+  (`formal/tla/content`). CI runs it. Each mutant config switches off one guard of the code.
   The check fails if a mutant passes, so every rule is shown to break
   without the guard it depends on.
 - Package URLs are parsed and canonicalized exactly as the specification

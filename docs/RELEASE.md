@@ -35,7 +35,7 @@ Before cutting a release from `main`, verify that the candidate tree satisfies a
    - PostgreSQL store tests pass (`SCINTX_TEST_POSTGRES_URL` in [ci.yml](../.github/workflows/ci.yml)).
    - Stored Package URL type definitions match `api/purl_types_gen.go` (`./scripts/gen-purl-types.sh`).
 3. **Formal verification (when present on the branch):**
-   - `make formal` (`./scripts/formal.sh`) passes all TLA+ models in `formal/tla/` and rejects every mutant configuration with TLC.
+   - `make formal` (`./scripts/formal.sh`) passes all TLA+ models in `formal/tla/` and rejects every mutant configuration with TLC. Run it with `FORMAL_SLOW=1` to include the larger configurations that CI skips.
 4. **Reproducible container image and health probe:**
    - Base images in [Dockerfile](../Dockerfile) (`golang` builder and `gcr.io/distroless/static-debian12:nonroot` runtime) are pinned by SHA-256 digest, and the binary builds with `CGO_ENABLED=0 -trimpath -ldflags="-s -w -buildid="`.
    - `make image-check` (`./scripts/image-check.sh`) builds the image, starts the container as `65532:65532`, and confirms the in-container `/scintx health` `HEALTHCHECK` reaches `healthy`.
