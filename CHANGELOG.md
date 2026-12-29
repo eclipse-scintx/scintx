@@ -144,6 +144,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   startup. The rule never matched, so it let every artifact pass.
 - A submission that fails with `max_attempts_exceeded` is evaluated with its own
   policy. Its report used to list the rules of `baseline-security`.
+- `make compose-check` runs in its own Compose project. Its cleanup used to
+  delete the volumes of a reference environment that was already running.
 - A submission that nothing scanned is never `satisfied`. A custom policy whose
   rules look only at statuses or provider runs used to pass it.
 - A JSON request that repeats a field, in any letter case, is refused with

@@ -9,7 +9,9 @@
 #
 # Settings (all optional):
 #   SCINTX_CONTAINER_TOOL    docker (default) or podman
-#   SCINTX_COMPOSE_PORT      host port published for the gateway (default: 8080)
+#   SCINTX_COMPOSE_PORT      host port published for the gateway (default: 8080).
+#                            Set it if something already uses 8080, such as a
+#                            running reference environment.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -17,7 +19,9 @@ source "$(dirname "$0")/lib.sh"
 
 TOOL="${SCINTX_CONTAINER_TOOL:-docker}"
 PORT="${SCINTX_COMPOSE_PORT:-8080}"
-COMPOSE=("${TOOL}" compose)
+# A project of its own. The cleanup deletes volumes, and must not touch those of
+# an environment started with "docker compose up" (project "scintx").
+COMPOSE=("${TOOL}" compose --project-name scintx-compose-check)
 
 command -v "${TOOL}" >/dev/null 2>&1 || die "${TOOL} is not installed; it is needed to run the Compose environment"
 "${COMPOSE[@]}" version >/dev/null 2>&1 || die "${TOOL} compose is not available"
