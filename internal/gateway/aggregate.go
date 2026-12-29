@@ -11,7 +11,6 @@ import (
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
-	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // finalizeTerminalReports builds the AggregateReport, PolicyReport, and
@@ -30,10 +29,10 @@ func (o *Orchestrator) finalizeTerminalReports(sub *api.Submission) {
 }
 
 // finalizeExhausted completes a submission that fails at claim time because no
-// attempt is left.
+// attempt is left. No attempt left a report, so nothing counts as scanned.
 func (o *Orchestrator) finalizeExhausted(sub *api.Submission) {
 	o.clearSettledRuns(sub.ID)
-	policy.FinalizeDefault(sub, o.gatewayInfo(), o.executionLimit(o.policyFor(*sub).Definition()))
+	o.finalizeTerminalReports(sub)
 }
 
 // gatewayInfo identifies this gateway in the reports it writes.

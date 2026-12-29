@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
 )
@@ -165,6 +164,72 @@ evaluationDeadline: 30s
 				t.Fatalf("got error %v, want one that contains %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A rule that compares a field with a value it can never have would never match,
+// so the gateway must refuse the policy instead of passing every artifact.
+func TestRuleValuesMustExist(t *testing.T) {
+	finding := func(cond string) string { return "vulnerabilities.findings.any(f => " + cond + ")" }
+	run := func(cond string) string { return "aggregateReport.providerRuns.any(r => " + cond + ")" }
+	parse := func(when string) error {
+		def := Default().def
+		def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
+		return Validate(&def)
+	}
+	for when, want := range map[string]string{
+		finding(`f.severity == "Critical"`):                          `unknown severity value "Critical"`,
+		finding(`f.severity != "urgent"`):                            `unknown severity value "urgent"`,
+		finding(`f.severity == ""`):                                  `unknown severity value ""`,
+		finding(`f.type == "vuln"`):                                  `unknown type value "vuln"`,
+		finding(`f.id != "X" && !(f.id == "Y" && f.type == "vuln")`): `unknown type value "vuln"`,
+		run(`r.status == "failed"`):                                  `unknown status value "failed"`,
+		run(`r.error.code == "timeout"`):                             `unknown error.code value "timeout"`,
+		`licenses.status == "failed"`:                                `unknown status value "failed"`,
+		`threats.status == "errored" || licenses.status == "none"`:   `unknown status value "none"`,
+	} {
+		if err := parse(when); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got error %v, want one that contains %q", when, err, want)
+		}
+	}
+
+	// Every value that the published schema allows must stay usable.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "schema", "provider-report.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type prop struct {
+		Enum []string `json:"enum"`
+	}
+	var schema struct {
+		Defs map[string]struct {
+			Properties map[string]prop `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ def, prop, format string }{
+		{"finding", "severity", finding(`f.severity == "%s"`)},
+		{"finding", "type", finding(`f.type == "%s"`)},
+		{"adapterError", "code", run(`r.error.code == "%s"`)},
+		{"capabilityReport", "status", run(`r.status == "%s"`)},
+		{"capabilityReport", "status", `licenses.status == "%s"`},
+	} {
+		values := schema.Defs[tc.def].Properties[tc.prop].Enum
+		if len(values) == 0 {
+			t.Errorf("the schema lists no values for %s.%s", tc.def, tc.prop)
+		}
+		for _, value := range values {
+			if err := parse(strings.ReplaceAll(tc.format, "%s", value)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	for _, when := range []string{run(`r.error.code != ""`), finding(`f.id == "anything"`), finding(`f.artifact.purl == "pkg:npm/a@1"`)} {
+		if err := parse(when); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
@@ -351,26 +416,6 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			if len(rep.Violations) != 1 || rep.Violations[0].ID != "provider-run-incomplete" {
 				t.Fatalf("%s: expected provider-run-incomplete, got %+v", name, rep)
 			}
-		}
-	})
-
-	t.Run("FinalizeDefault populates aggregate and policy reports and preserves pinned policy", func(t *testing.T) {
-		sub := api.Submission{
-			ID:       "submission-55555555555555555555555555555555",
-			Status:   api.SubmissionFailed,
-			Reason:   api.ReasonMaxAttemptsExceeded,
-			Artifact: art,
-			Policy:   &api.PolicyReportRef{ID: "custom-policy", Version: "2.0.0"},
-		}
-		FinalizeDefault(&sub, api.GatewayInfo{}, time.Minute)
-		if sub.AggregateReport == nil || sub.AggregateReport.Policy.ID != "custom-policy" {
-			t.Fatalf("expected AggregateReport with custom-policy, got %+v", sub.AggregateReport)
-		}
-		if sub.PolicyReport == nil || sub.PolicyReport.Policy.ID != "custom-policy" || sub.PolicyReport.Policy.Version != "2.0.0" {
-			t.Fatalf("expected PolicyReport with custom-policy 2.0.0, got %+v", sub.PolicyReport)
-		}
-		if sub.PolicyVerdict != api.VerdictUndetermined || sub.EvidenceStatus != api.EvidenceUnavailable {
-			t.Fatalf("expected undetermined/unavailable, got verdict=%q evidence=%q", sub.PolicyVerdict, sub.EvidenceStatus)
 		}
 	})
 }

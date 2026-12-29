@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,17 @@ func TestExhaustedSubmissionReportsItsGatewayAndDeadline(t *testing.T) {
 			}
 			if ms := got.AggregateReport.Policy.EvaluationDeadlineMs; ms != 30_000 {
 				t.Fatalf("got deadline %dms, want the policy's 30s", ms)
+			}
+			// The reports come from the submission's own policy, not the built-in one.
+			if caps := got.AggregateReport.Policy.Capabilities; !slices.Equal(caps, []api.Capability{api.CapabilityVulnerabilities}) {
+				t.Fatalf("got capabilities %v, want those of the policy", caps)
+			}
+			rep := got.PolicyReport
+			if rep == nil || rep.Policy != *sub.Policy || !slices.Equal(rep.UnresolvedRules, []string{"critical"}) {
+				t.Fatalf("got policy report %+v, want the unresolved rule of %+v", rep, *sub.Policy)
+			}
+			if got.PolicyVerdict != api.VerdictUndetermined || got.EvidenceStatus != api.EvidenceUnavailable || got.ProviderSummary == nil {
+				t.Fatalf("got %q, %q, %+v, want undetermined, unavailable and a summary", got.PolicyVerdict, got.EvidenceStatus, got.ProviderSummary)
 			}
 		})
 	}
