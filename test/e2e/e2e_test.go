@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0
 
 // Package e2e verifies the Eclipse SCINTX gateway workflow:
-// startup, liveness/readiness probes, valid artifact submission, status
-// retrieval across persistent SQLite restarts, and validation failure.
+// startup, liveness/readiness probes, artifact submission, provider dispatch,
+// status transitions, normalized results, policy decisions, and validation
+// failure.
 package e2e
 
 import (

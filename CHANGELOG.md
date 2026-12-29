@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     dependency ordering. Live provider access stays off unless
     `compose.live.yaml` is added. `make compose-check` starts the
     environment, runs the reference workflow, and tears it down.
+  - Automated tests for the core reference workflow (`#51`): `go test ./test/e2e`
+    covers submission, provider dispatch, status transitions, normalized
+    results, each policy decision and the rule that produced it, provider
+    failure, unsupported artifacts, and duplicate submission. CI runs these
+    tests in the `test` job.
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
   (`formal/tla/leases`), and how uploaded bytes are stored, read, and
