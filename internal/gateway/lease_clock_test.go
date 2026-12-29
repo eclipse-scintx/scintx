@@ -26,7 +26,7 @@ func TestMemoryLeaseKeepsMonotonicClock(t *testing.T) {
 	if err := store.PutSubmission(context.Background(), sub); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := store.ClaimNextSubmission(context.Background(), now, time.Minute, 3, api.GatewayInfo{})
+	claimed, ok, err := store.ClaimNextSubmission(context.Background(), now, time.Minute, 3, nil)
 	if err != nil || !ok {
 		t.Fatalf("claim ok=%v err=%v", ok, err)
 	}

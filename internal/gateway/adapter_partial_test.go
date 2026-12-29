@@ -246,3 +246,41 @@ func TestPartialWhenSiblingAdapterPanicsOrReturnsNil(t *testing.T) {
 		orch.Shutdown()
 	}
 }
+
+// TestRunTimesAcrossRetries checks that a run's start time is its own. The
+// provider that answered on attempt 1 keeps that time, and the retried one
+// reports the start of its last attempt, not the acceptance time.
+func TestRunTimesAcrossRetries(t *testing.T) {
+	const backoff = 100 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/query" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	store := NewMemoryStore()
+	orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+		o.adapters = []adapter.ProviderAdapter{
+			osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client()),
+			ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "guide-pat"}, srv.Client()),
+		}
+		o.retryBackoff = backoff
+		o.pollInterval = 5 * time.Millisecond
+	})
+	defer orch.Shutdown()
+
+	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+	got := waitForStatus(t, store, sub.ID, api.SubmissionPartial)
+	started := map[string]time.Duration{}
+	for _, run := range got.AggregateReport.ProviderRuns {
+		started[run.Provider] = run.StartedAt.Sub(got.AcceptedAt)
+	}
+	// Two backoffs, 100ms and 200ms, pass before the third attempt.
+	if started["osv"] >= backoff || started["ossindex"] < 3*backoff {
+		t.Fatalf("got start offsets %v, want osv on attempt 1 and ossindex after both backoffs", started)
+	}
+}

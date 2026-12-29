@@ -99,7 +99,7 @@ func TestPostgresConcurrentClaimsAreExclusive(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for {
-				sub, ok, err := store.ClaimNextSubmission(ctx, now, time.Minute, 3, api.GatewayInfo{})
+				sub, ok, err := store.ClaimNextSubmission(ctx, now, time.Minute, 3, nil)
 				if err != nil {
 					t.Errorf("ClaimNextSubmission: %v", err)
 					return

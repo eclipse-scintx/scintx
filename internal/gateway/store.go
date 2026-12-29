@@ -69,9 +69,10 @@ type Store interface {
 	// ClaimNextSubmission atomically claims the next eligible submission whose
 	// status is "accepted" or "running" with an expired (or unset) lease.
 	//
-	// A submission with no attempt left fails here instead. gw names the
-	// gateway in the reports written for it.
-	ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, bool, error)
+	// A submission with no attempt left fails here instead. finalize, if not
+	// nil, adds its reports before it is saved. It runs inside the claim, so it
+	// must not use the store.
+	ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, bool, error)
 	// RenewLease extends the lease_until timestamp for an in-flight "running"
 	// submission owned by the given attempt number.
 	//

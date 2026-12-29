@@ -202,7 +202,7 @@ A provider counts as failed when it returns a permanent error, or when it still 
 
 The built-in `baseline-security` policy blocks incomplete runs. If a selected provider fails, or refuses the artifact once it runs (`unsupported_artifact_input`), the verdict is `violated` by `provider-run-incomplete`, even when another provider completed. If no provider was selected, for example because none accepts the input type, the verdict is `undetermined`.
 
-A submission that no provider could scan ends as `failed`. The top-level `error` is a short public reason. The exact cause is in the `error` of each check inside `reports`, and in the gateway log. For example, an Alpine PURL must name its release:
+A submission that no provider could scan ends as `failed`. The top-level `error` is a short public reason. If a provider refused the artifact or failed, the exact cause is in the `error` of each check inside `reports`, and in the gateway log. If the policy excludes every provider that supports the artifact, the `reason` is `no_providers_configured` and there are no `reports`; `aggregateReport.providers` says why each provider was left out. For example, an Alpine PURL must name its release:
 
 ```bash
 # Fails: OSV files Alpine advisories per release, so the release is required.
@@ -223,6 +223,8 @@ curl -i -X POST http://127.0.0.1:8080/v1/submissions \
   -H 'Content-Type: application/json' \
   -d '{"artifact": {"purl": "invalid-purl"}}'
 ```
+
+A request that the gateway cannot read without guessing gets `400` instead: malformed JSON, an unknown field, or a field that appears twice. Field names that differ only in letter case count as the same field.
 
 ---
 
