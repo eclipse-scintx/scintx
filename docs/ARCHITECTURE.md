@@ -113,4 +113,8 @@ Logic that comes from a specification, such as Package URL or CVSS, is written o
 
 ## 5. Aggregation and Policy Decision
 
-When a submission reaches a terminal state (`completed`, `partial`, or `failed`), the gateway records the completion `reason`, builds an immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`) capturing provider selection, execution runs, and normalized reports, and evaluates the submission's pinned YAML policy to produce a `PolicyReport` (`GET /v1/submissions/{id}/policy-report`) with `verdict`, `evidenceStatus`, and the matched rules and evidence.
+When a submission reaches a terminal state (`completed`, `partial`, or `failed`), the gateway records the completion `reason`, builds an immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`) capturing provider selection, execution runs, and normalized reports, and evaluates the submission's YAML policy to produce a `PolicyReport` (`GET /v1/submissions/{id}/policy-report`) with `policyVerdict`, `evidenceStatus`, and the matched rules and evidence.
+
+The aggregate report records which providers were selected. Only selected providers count as provider runs in policy rules, and a selected provider that refuses the artifact counts as a failed run.
+
+The gateway stores the policy ID and version at acceptance and looks up the rules by ID when the submission finishes. It does not store the rules, so a policy change followed by a restart can affect submissions in progress. See [Policy changes](../README.md#persistent-storage-self-healing-restart-behavior-and-limitations).

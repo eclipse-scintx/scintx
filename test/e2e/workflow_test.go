@@ -183,6 +183,26 @@ func TestReferenceWorkflowProviderFailure(t *testing.T) {
 		}
 	})
 
+	// OSS Index covers rpm but refuses the epoch qualifier once it runs. That is
+	// a failed run of a selected provider, so it must not pass as satisfied.
+	t.Run("selected provider refusing the artifact violates provider-run-incomplete", func(t *testing.T) {
+		g := startReferenceGateway(t, NewFixtureHandler())
+		created := submitJSON(t, g, `{"artifact":{"purl":"pkg:rpm/rocky-linux/openssl@3.0.7-1.el9?epoch=1"}}`)
+		got := waitForTerminal(t, g, created.ID)
+		if got.Status != api.SubmissionPartial || got.Reason != api.ReasonPartialProviderFailure {
+			t.Fatalf("status=%q reason=%q, want partial/%s", got.Status, got.Reason, api.ReasonPartialProviderFailure)
+		}
+		_, report := getPolicyReport(t, g, created.ID)
+		assertViolatedRule(t, report, "provider-run-incomplete", "A selected provider run did not complete successfully")
+		ev := report.Violations[0].Matches[0].Evidence[0]
+		if ev.Provider != "ossindex" || ev.ErrorCode != api.ErrUnsupportedInput {
+			t.Fatalf("expected ossindex unsupported-input evidence, got %+v", ev)
+		}
+		if report.EvidenceStatus != api.EvidencePartial {
+			t.Fatalf("evidence=%q, want partial", report.EvidenceStatus)
+		}
+	})
+
 	t.Run("every provider failure ends failed with all_providers_failed", func(t *testing.T) {
 		g := startReferenceGateway(t, failScanRequests(NewFixtureHandler(), true, true))
 		created := submitJSON(t, g, `{"artifact":{"purl":"`+lodashPURL+`"}}`)

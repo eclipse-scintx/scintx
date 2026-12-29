@@ -128,6 +128,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.dockerignore` could not be seen. Run it locally with `make image-check`.
 - EPL-2.0 license.
 
+### Fixed
+
+- A selected provider that refuses an artifact with
+  `unsupported_artifact_input` now counts as an incomplete provider run in
+  policy evaluation. Earlier the run was ignored, so a `partial` submission
+  could end as `satisfied` with `complete` evidence. Under
+  `baseline-security` it now ends as `violated` by `provider-run-incomplete`.
+
 ### Security
 
 - Fail closed when no provider adapter is configured. Before, a submission

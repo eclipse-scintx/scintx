@@ -122,6 +122,11 @@ func TestPURLRefusedByEveryAdapterFails(t *testing.T) {
 			t.Fatalf("report %d: expected %s, got %+v", i, adapter.ErrUnsupportedInput, report)
 		}
 	}
+	// Both adapters were selected and refused at run time, so the policy
+	// counts two incomplete provider runs.
+	if got.ProviderSummary.Errored != 2 || got.PolicyVerdict != api.VerdictViolated || got.EvidenceStatus != api.EvidenceUnavailable {
+		t.Fatalf("expected 2 errored runs and violated/unavailable, got %+v %q/%q", got.ProviderSummary, got.PolicyVerdict, got.EvidenceStatus)
+	}
 }
 
 // TestRetryableAdapterFailureEndsAsPartialAfterRetries lets one provider

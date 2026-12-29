@@ -274,12 +274,31 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			Reason:   api.ReasonUnsupportedArtifact,
 			Artifact: art,
 			Reports:  []api.ProviderReport{unsupportedReport},
+			AggregateReport: &api.AggregateReport{
+				Providers: []api.ProviderSelection{{Slug: "osv", Selected: false}},
+			},
 		})
 		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable {
 			t.Fatalf("expected undetermined/unavailable on unsupported artifact, got verdict=%q evidence=%q", rep.PolicyVerdict, rep.EvidenceStatus)
 		}
 		if !slices.Equal(rep.UnresolvedRules, []string{"critical-vulnerability", "known-malware"}) {
 			t.Fatalf("unexpected unresolvedRules: %v", rep.UnresolvedRules)
+		}
+
+		// The same report from a selected provider is a run that failed.
+		// Without a recorded selection the report counts too (fail closed).
+		for name, agg := range map[string]*api.AggregateReport{
+			"selected":     {Providers: []api.ProviderSelection{{Slug: "osv", Selected: true}}},
+			"no selection": nil,
+		} {
+			rep := pol.Evaluate(api.Submission{
+				Artifact:        art,
+				Reports:         []api.ProviderReport{unsupportedReport},
+				AggregateReport: agg,
+			})
+			if len(rep.Violations) != 1 || rep.Violations[0].ID != "provider-run-incomplete" {
+				t.Fatalf("%s: expected provider-run-incomplete, got %+v", name, rep)
+			}
 		}
 	})
 

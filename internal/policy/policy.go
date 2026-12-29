@@ -485,7 +485,7 @@ type providerRunSummary struct {
 // Evaluate runs the Policy against sub and returns a deterministic PolicyReport (#68, #72, #75).
 func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	def := p.Definition()
-	runs := summarizeSelectedRuns(sub.Reports)
+	runs := summarizeSelectedRuns(sub)
 	capCoverage := computeCapabilityCoverage(def.Capabilities, sub.Reports)
 
 	violations, unresolvedViolations := evaluateRules(def.Violations, sub, runs, capCoverage)
@@ -570,15 +570,24 @@ func FinalizeDefault(sub *api.Submission) {
 }
 
 // summarizeSelectedRuns derives the status of each selected provider run from
-// sub.Reports. A report whose checks all failed with unsupported_artifact_input
-// represents a pre-execution compatibility exclusion (#71, #72) rather than a
-// selected provider run.
-func summarizeSelectedRuns(reports []api.ProviderReport) []providerRunSummary {
+// sub.Reports. A provider that the AggregateReport records as not selected was
+// excluded before execution (#71, #72), so its report is not a run. The error
+// code cannot tell the two apart: a selected provider may also refuse the
+// artifact with unsupported_artifact_input once it runs, and that run failed.
+// Without a recorded selection every report counts, which fails closed.
+func summarizeSelectedRuns(sub api.Submission) []providerRunSummary {
+	excluded := make(map[string]bool)
+	if sub.AggregateReport != nil {
+		for _, sel := range sub.AggregateReport.Providers {
+			excluded[sel.Slug] = !sel.Selected
+		}
+	}
 	var runs []providerRunSummary
-	for _, rep := range reports {
+	for _, rep := range sub.Reports {
+		if excluded[rep.Provider] {
+			continue
+		}
 		var (
-			totalChecks     int
-			unsupportedOnly = true
 			hasEvaluated    bool
 			hasErrored      bool
 			allCapCompleted = len(rep.Capabilities) > 0
@@ -590,11 +599,7 @@ func summarizeSelectedRuns(reports []api.ProviderReport) []providerRunSummary {
 				allCapCompleted = false
 			}
 			for _, chkName := range slices.Sorted(maps.Keys(capRep.Checks)) {
-				totalChecks++
 				chk := capRep.Checks[chkName]
-				if chk.Error == nil || chk.Error.Code != api.ErrUnsupportedInput {
-					unsupportedOnly = false
-				}
 				switch chk.Status {
 				case api.CheckStatusEvaluated:
 					hasEvaluated = true
@@ -605,9 +610,6 @@ func summarizeSelectedRuns(reports []api.ProviderReport) []providerRunSummary {
 					}
 				}
 			}
-		}
-		if totalChecks > 0 && unsupportedOnly {
-			continue
 		}
 		status := api.CapabilityStatusUndetermined
 		switch {
