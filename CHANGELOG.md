@@ -139,6 +139,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A gateway forgets the provider results it keeps between retries when another
   gateway finishes the submission. They used to stay in memory until restart.
 - A policy with an `evaluationDeadline` under `1ms` is refused at startup.
+- A policy rule that compares a severity, finding type, status or error code
+  with a value that does not exist, such as `"Critical"`, is refused at
+  startup. The rule never matched, so it let every artifact pass.
+- `evidenceStatus` is `complete` only when every capability the policy declares
+  was scanned. `baseline-security` now declares only `threats` and
+  `vulnerabilities`. It used to list `health`, `licenses` and `integrity` too,
+  which no provider covers, and still report `complete`.
+- A submission that fails with `max_attempts_exceeded` is evaluated with its own
+  policy. Its report used to list the rules of `baseline-security`.
+- `make compose-check` runs in its own Compose project. Its cleanup used to
+  delete the volumes of a reference environment that was already running.
 - A submission that nothing scanned is never `satisfied`. A custom policy whose
   rules look only at statuses or provider runs used to pass it.
 - A JSON request that repeats a field, in any letter case, is refused with

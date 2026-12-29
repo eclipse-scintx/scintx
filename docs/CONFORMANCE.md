@@ -460,6 +460,8 @@ This section records what the OSV (`osv`) and Sonatype OSS Index (`ossindex`) ad
 | `integrity` | `signature-verification`, `slsa-provenance`, `checksum-match` | Not supported | Not supported | No registered adapter in Milestone 2 covers `integrity`. |
 | `dependencies` | `dependency-graph`, `sbom-extraction` | Not supported | Not supported | No registered adapter in Milestone 2 covers `dependencies`. |
 
+`baseline-security` declares only `vulnerabilities` and `threats`. A custom policy that declares one of the capabilities without a provider gets `partial` evidence.
+
 ### 4.2 Ecosystems (`purl-spec` types)
 
 SCINTX validates all 43 registered [`package-url/purl-spec`](https://github.com/package-url/purl-spec) types plus 5 distribution shorthand aliases (`alpine`, `debian`, `ubuntu`, `rocky`, `almalinux`).

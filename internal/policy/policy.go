@@ -38,9 +38,6 @@ func Default() *Policy {
 			Capabilities: []api.Capability{
 				api.CapabilityThreats,
 				api.CapabilityVulnerabilities,
-				api.CapabilityHealth,
-				api.CapabilityLicenses,
-				api.CapabilityIntegrity,
 			},
 			Violations: map[string]api.PolicyRule{
 				"known-malware": {
@@ -376,6 +373,37 @@ func splitTopLevelAnd(s string) ([]string, error) {
 	return parts, nil
 }
 
+// Every value a rule may compare a field with, for the fields that hold one of
+// a fixed list. These lists match schema/provider-report.schema.json.
+var (
+	severityValues = []string{
+		string(api.SeverityCritical), string(api.SeverityHigh), string(api.SeverityMedium),
+		string(api.SeverityLow), string(api.SeverityInfo), string(api.SeverityUnknown),
+	}
+	findingTypeValues = []string{
+		string(api.FindingTypeVulnerability), string(api.FindingTypeMalware), string(api.FindingTypeLicense),
+		string(api.FindingTypeHealth), string(api.FindingTypeIntegrity), string(api.FindingTypeDependency),
+	}
+	statusValues = []string{
+		string(api.CapabilityStatusCompleted), string(api.CapabilityStatusPartial),
+		string(api.CapabilityStatusUndetermined), string(api.CapabilityStatusErrored),
+	}
+	// A run without an error has the empty code, so != "" means "any error".
+	errorCodeValues = []string{
+		"", string(api.ErrUnsupportedInput), string(api.ErrAuthFailed), string(api.ErrRateLimited),
+		string(api.ErrTimeout), string(api.ErrUpstreamUnavailable), string(api.ErrMalformedResponse),
+	}
+)
+
+// checkValue refuses a value that field can never have. A rule with a typo such
+// as severity == "Critical" would never match, and so every artifact would pass.
+func checkValue(field, value string, allowed []string) error {
+	if slices.Contains(allowed, value) {
+		return nil
+	}
+	return fmt.Errorf("unknown %s value %q (expected one of %q)", field, value, allowed)
+}
+
 func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
 	m := findingAtomRe.FindStringSubmatch(strings.TrimSpace(raw))
 	if m == nil {
@@ -384,6 +412,16 @@ func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
 	field := m[1]
 	if field != "severity" && field != "type" && field != "id" && field != "artifact.purl" {
 		return findingAtom{}, fmt.Errorf("unsupported finding field %q in expression %q", field, fullNorm)
+	}
+	var err error
+	switch field {
+	case "severity":
+		err = checkValue(field, m[3], severityValues)
+	case "type":
+		err = checkValue(field, m[3], findingTypeValues)
+	}
+	if err != nil {
+		return findingAtom{}, err
 	}
 	return findingAtom{
 		field: field,
@@ -450,6 +488,13 @@ func parseExpression(raw string) (*parsedExpr, error) {
 		}, nil
 	}
 	if m := providerRunExprRe.FindStringSubmatch(norm); m != nil {
+		allowed := statusValues
+		if m[1] == "error.code" {
+			allowed = errorCodeValues
+		}
+		if err := checkValue(m[1], m[3], allowed); err != nil {
+			return nil, err
+		}
 		return &parsedExpr{
 			target: "providerRuns",
 			field:  m[1],
@@ -464,6 +509,9 @@ func parseExpression(raw string) (*parsedExpr, error) {
 		if m == nil {
 			clauses = nil
 			break
+		}
+		if err := checkValue("status", m[3], statusValues); err != nil {
+			return nil, err
 		}
 		clauses = append(clauses, capStatusClause{
 			capability: api.Capability(m[1]),
@@ -493,7 +541,7 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	violations, unresolvedViolations := evaluateRules(def.Violations, sub, runs, capCoverage)
 	annotations, _ := evaluateRules(def.Annotations, sub, runs, capCoverage)
 
-	evidence := computeEvidenceStatus(sub.Reports, runs, unresolvedViolations)
+	evidence := computeEvidenceStatus(sub.Reports, runs, capCoverage, unresolvedViolations)
 	if evidence == api.EvidenceUnavailable && len(violations) == 0 && len(unresolvedViolations) == 0 {
 		// Nothing was scanned. A rule on statuses or provider runs matches
 		// nothing then, and that must not count as a pass.
@@ -528,47 +576,6 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		UnresolvedRules:  unresolvedViolations,
 		Violations:       violations,
 		Annotations:      annotations,
-	}
-}
-
-// FinalizeDefault populates AggregateReport, PolicyReport, EvidenceStatus,
-// PolicyVerdict, and ProviderSummary on sub when a submission fails at claim
-// time due to exhausted attempts. gw names the gateway that failed it, and
-// deadline is the time limit each attempt had.
-func FinalizeDefault(sub *api.Submission, gw api.GatewayInfo, deadline time.Duration) {
-	pol := Default()
-	def := pol.Definition()
-	if sub.Policy == nil {
-		sub.Policy = &api.PolicyReportRef{ID: def.ID, Version: def.Version}
-	}
-	if sub.AggregateReport == nil {
-		sub.AggregateReport = &api.AggregateReport{
-			SchemaVersion: api.SchemaVersionV1,
-			ID:            "aggregate-" + sub.ID,
-			Submission: api.SubmissionRef{
-				ID:         sub.ID,
-				AcceptedAt: sub.AcceptedAt,
-			},
-			Artifact: sub.Artifact,
-			Gateway:  gw,
-			Policy: api.PolicySummary{
-				ID:                   sub.Policy.ID,
-				Version:              sub.Policy.Version,
-				Capabilities:         def.Capabilities,
-				EvaluationDeadlineMs: deadline.Milliseconds(),
-			},
-			Providers:       []api.ProviderSelection{},
-			ProviderRuns:    []api.ProviderRun{},
-			ProviderReports: []api.ProviderReport{},
-		}
-	}
-	rep := pol.Evaluate(*sub)
-	rep.Policy = *sub.Policy
-	sub.PolicyReport = rep
-	sub.EvidenceStatus = rep.EvidenceStatus
-	sub.PolicyVerdict = rep.PolicyVerdict
-	if sub.ProviderSummary == nil {
-		sub.ProviderSummary = &api.ProviderSummary{}
 	}
 }
 
@@ -667,7 +674,15 @@ func computeCapabilityCoverage(declared []api.Capability, reports []api.Provider
 	return cov
 }
 
-func computeEvidenceStatus(reports []api.ProviderReport, runs []providerRunSummary, unresolved []string) api.EvidenceStatus {
+// computeEvidenceStatus returns complete only when every selected provider run
+// and every capability the policy declares completed (#75). A capability that no
+// provider covers is missing evidence, even when no rule needs it.
+func computeEvidenceStatus(
+	reports []api.ProviderReport,
+	runs []providerRunSummary,
+	capCoverage map[api.Capability]api.CapabilityStatus,
+	unresolved []string,
+) api.EvidenceStatus {
 	hasEvaluatedCheck := false
 	for _, rep := range reports {
 		for _, capRep := range rep.Capabilities {
@@ -684,6 +699,11 @@ func computeEvidenceStatus(reports []api.ProviderReport, runs []providerRunSumma
 	}
 	for _, r := range runs {
 		if r.status != api.CapabilityStatusCompleted {
+			return api.EvidencePartial
+		}
+	}
+	for _, status := range capCoverage {
+		if status != api.CapabilityStatusCompleted {
 			return api.EvidencePartial
 		}
 	}

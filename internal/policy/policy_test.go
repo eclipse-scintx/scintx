@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
 )
 
@@ -168,6 +168,73 @@ evaluationDeadline: 30s
 	}
 }
 
+// A rule that compares a field with a value it can never have would never match,
+// so the gateway must refuse the policy instead of passing every artifact.
+func TestRuleValuesMustExist(t *testing.T) {
+	finding := func(cond string) string { return "vulnerabilities.findings.any(f => " + cond + ")" }
+	run := func(cond string) string { return "aggregateReport.providerRuns.any(r => " + cond + ")" }
+	parse := func(when string) error {
+		def := Default().def
+		def.Capabilities = append(def.Capabilities, api.CapabilityLicenses)
+		def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
+		return Validate(&def)
+	}
+	for when, want := range map[string]string{
+		finding(`f.severity == "Critical"`):                          `unknown severity value "Critical"`,
+		finding(`f.severity != "urgent"`):                            `unknown severity value "urgent"`,
+		finding(`f.severity == ""`):                                  `unknown severity value ""`,
+		finding(`f.type == "vuln"`):                                  `unknown type value "vuln"`,
+		finding(`f.id != "X" && !(f.id == "Y" && f.type == "vuln")`): `unknown type value "vuln"`,
+		run(`r.status == "failed"`):                                  `unknown status value "failed"`,
+		run(`r.error.code == "timeout"`):                             `unknown error.code value "timeout"`,
+		`licenses.status == "failed"`:                                `unknown status value "failed"`,
+		`threats.status == "errored" || licenses.status == "none"`:   `unknown status value "none"`,
+	} {
+		if err := parse(when); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got error %v, want one that contains %q", when, err, want)
+		}
+	}
+
+	// Every value that the published schema allows must stay usable.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "schema", "provider-report.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type prop struct {
+		Enum []string `json:"enum"`
+	}
+	var schema struct {
+		Defs map[string]struct {
+			Properties map[string]prop `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ def, prop, format string }{
+		{"finding", "severity", finding(`f.severity == "%s"`)},
+		{"finding", "type", finding(`f.type == "%s"`)},
+		{"adapterError", "code", run(`r.error.code == "%s"`)},
+		{"capabilityReport", "status", run(`r.status == "%s"`)},
+		{"capabilityReport", "status", `licenses.status == "%s"`},
+	} {
+		values := schema.Defs[tc.def].Properties[tc.prop].Enum
+		if len(values) == 0 {
+			t.Errorf("the schema lists no values for %s.%s", tc.def, tc.prop)
+		}
+		for _, value := range values {
+			if err := parse(strings.ReplaceAll(tc.format, "%s", value)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	for _, when := range []string{run(`r.error.code != ""`), finding(`f.id == "anything"`), finding(`f.artifact.purl == "pkg:npm/a@1"`)} {
+		if err := parse(when); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 	pol := Default()
 	art := api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}
@@ -207,6 +274,27 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 		}
 		if len(rep.Violations) != 0 || len(rep.Annotations) != 0 || len(rep.UnresolvedRules) != 0 {
 			t.Fatalf("expected empty violations/annotations/unresolved, got %+v", rep)
+		}
+	})
+
+	// No rule needs licenses, so the verdict stands. But the policy asked for
+	// them and nobody looked, so the evidence is not complete (#75).
+	t.Run("a declared capability that nobody scanned makes the evidence partial", func(t *testing.T) {
+		wider := Default()
+		wider.def.Capabilities = append(wider.def.Capabilities, api.CapabilityLicenses)
+		sub := api.Submission{ID: "s", Artifact: art, Reports: []api.ProviderReport{cleanOSVReport}}
+		rep := wider.Evaluate(sub)
+		if rep.PolicyVerdict != api.VerdictSatisfied || rep.EvidenceStatus != api.EvidencePartial || len(rep.UnresolvedRules) != 0 {
+			t.Fatalf("got %q/%q unresolved=%v, want satisfied/partial and none", rep.PolicyVerdict, rep.EvidenceStatus, rep.UnresolvedRules)
+		}
+		sub.Reports = append(sub.Reports, api.ProviderReport{
+			Provider: "licenses", ProviderRunID: "run",
+			Capabilities: map[api.Capability]api.CapabilityReport{
+				api.CapabilityLicenses: adapter.NewCompletedCapabilityReport(api.CheckLicenseDetection, nil),
+			},
+		})
+		if rep := wider.Evaluate(sub); rep.EvidenceStatus != api.EvidenceComplete {
+			t.Fatalf("got %q after a license scan, want complete", rep.EvidenceStatus)
 		}
 	})
 
@@ -353,26 +441,6 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("FinalizeDefault populates aggregate and policy reports and preserves pinned policy", func(t *testing.T) {
-		sub := api.Submission{
-			ID:       "submission-55555555555555555555555555555555",
-			Status:   api.SubmissionFailed,
-			Reason:   api.ReasonMaxAttemptsExceeded,
-			Artifact: art,
-			Policy:   &api.PolicyReportRef{ID: "custom-policy", Version: "2.0.0"},
-		}
-		FinalizeDefault(&sub, api.GatewayInfo{}, time.Minute)
-		if sub.AggregateReport == nil || sub.AggregateReport.Policy.ID != "custom-policy" {
-			t.Fatalf("expected AggregateReport with custom-policy, got %+v", sub.AggregateReport)
-		}
-		if sub.PolicyReport == nil || sub.PolicyReport.Policy.ID != "custom-policy" || sub.PolicyReport.Policy.Version != "2.0.0" {
-			t.Fatalf("expected PolicyReport with custom-policy 2.0.0, got %+v", sub.PolicyReport)
-		}
-		if sub.PolicyVerdict != api.VerdictUndetermined || sub.EvidenceStatus != api.EvidenceUnavailable {
-			t.Fatalf("expected undetermined/unavailable, got verdict=%q evidence=%q", sub.PolicyVerdict, sub.EvidenceStatus)
-		}
-	})
 }
 
 func TestCapabilityEvidenceRequiresAnApplicableProvider(t *testing.T) {
@@ -380,6 +448,7 @@ func TestCapabilityEvidenceRequiresAnApplicableProvider(t *testing.T) {
 	pol.def.Violations = map[string]api.PolicyRule{
 		"licenses-required": {When: `licenses.status != "completed"`},
 	}
+	pol.def.Capabilities = append(pol.def.Capabilities, api.CapabilityLicenses)
 	if err := Validate(&pol.def); err != nil {
 		t.Fatal(err)
 	}
@@ -424,6 +493,7 @@ func TestCompletedCapabilityCitesOnlySupportingRuns(t *testing.T) {
 	pol.def.Annotations = map[string]api.PolicyRule{
 		"licensed": {When: `licenses.status == "completed"`},
 	}
+	pol.def.Capabilities = append(pol.def.Capabilities, api.CapabilityLicenses)
 	run := func(provider string, status api.CapabilityStatus) api.ProviderReport {
 		return api.ProviderReport{
 			Provider: provider, ProviderRunID: provider + "-run",
