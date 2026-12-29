@@ -49,12 +49,13 @@ func TestHealthAndReadyz(t *testing.T) {
 	srv, _ := newTestServer(t)
 	handler := srv.Routes()
 
-	for _, path := range []string{"/healthz", "/readyz"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s returned %d, want 200", path, rec.Code)
+	for path, want := range map[string]string{
+		"/healthz": `{"instanceId":"gateway-001","status":"ok","version":"0.1.0"}`,
+		"/readyz":  `{"instanceId":"gateway-001","status":"ready"}`,
+	} {
+		rec := getPath(handler, path)
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("GET %s returned %d %s, want 200 %s", path, rec.Code, got, want)
 		}
 	}
 }

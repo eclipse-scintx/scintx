@@ -49,7 +49,7 @@ func TestLeaseDeadlineReached(t *testing.T) {
 		t.Fatal("a time before the deadline must not stop the worker")
 	}
 	if !leaseDeadlineReached(after, deadline, true) {
-		t.Fatal("a wall time past the deadline must stop a SQLite worker")
+		t.Fatal("a time past the deadline must stop a SQLite worker")
 	}
 	if !leaseDeadlineReached(after, deadline, false) {
 		t.Fatal("a time past the deadline must stop the worker")

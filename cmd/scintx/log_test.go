@@ -49,6 +49,14 @@ func TestColorHandlerStaysPlainWhenColorIsOff(t *testing.T) {
 }
 
 func TestUseColorHonorsNoColorAndDumbTerm(t *testing.T) {
+	real := isTerminal
+	t.Cleanup(func() { isTerminal = real })
+	isTerminal = func(uintptr) bool { return true }
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm")
+	if !useColor(os.Stderr) {
+		t.Fatal("a terminal should get color")
+	}
 	if useColor(&bytes.Buffer{}) {
 		t.Fatal("a non-file writer is not a terminal")
 	}

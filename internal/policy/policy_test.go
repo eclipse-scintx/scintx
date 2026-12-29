@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,10 +65,12 @@ evaluationDeadline: 5m
 func TestValidateRejectsInvalidPolicies(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		want string // Part of the error, so that no case fails for another reason.
 		yaml string
 	}{
 		{
 			name: "undeclared capability referenced in violation",
+			want: `references undeclared capability "threats"`,
 			yaml: `schemaVersion: "1"
 id: bad-policy
 name: Bad
@@ -82,6 +85,7 @@ evaluationDeadline: 30s
 		},
 		{
 			name: "missing capabilities",
+			want: "must declare at least one capability",
 			yaml: `schemaVersion: "1"
 id: no-caps
 name: Bad
@@ -97,6 +101,7 @@ evaluationDeadline: 30s
 		{
 			// Reports state the deadline in whole milliseconds, at least 1.
 			name: "deadline under one millisecond",
+			want: "invalid evaluationDeadline",
 			yaml: `schemaVersion: "1"
 id: too-short
 name: Bad
@@ -110,7 +115,38 @@ evaluationDeadline: 500us
 `,
 		},
 		{
+			name: "unknown field",
+			want: "field deadline not found",
+			yaml: `schemaVersion: "1"
+id: typo
+name: Bad
+version: 1.0.0
+capabilities: [vulnerabilities]
+violations:
+  critical:
+    description: Critical finding
+    when: vulnerabilities.findings.any(f => f.severity == "critical")
+deadline: 30s
+`,
+		},
+		{
+			name: "duplicate capability",
+			want: `duplicate capability "vulnerabilities"`,
+			yaml: `schemaVersion: "1"
+id: twice
+name: Bad
+version: 1.0.0
+capabilities: [vulnerabilities, vulnerabilities]
+violations:
+  critical:
+    description: Critical finding
+    when: vulnerabilities.findings.any(f => f.severity == "critical")
+evaluationDeadline: 30s
+`,
+		},
+		{
 			name: "unsupported expression syntax",
+			want: "unsupported policy expression",
 			yaml: `schemaVersion: "1"
 id: bad-expr
 name: Bad
@@ -125,8 +161,8 @@ evaluationDeadline: 30s
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ParseAndValidate([]byte(tc.yaml)); err == nil {
-				t.Fatalf("expected validation error for %s", tc.name)
+			if _, err := ParseAndValidate([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got error %v, want one that contains %q", err, tc.want)
 			}
 		})
 	}
@@ -426,5 +462,97 @@ func TestNothingScannedNeverSatisfies(t *testing.T) {
 		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable || !slices.Equal(rep.UnresolvedRules, []string{"rule"}) {
 			t.Errorf("%s: got %q/%q unresolved=%v, want undetermined/unavailable [rule]", when, rep.PolicyVerdict, rep.EvidenceStatus, rep.UnresolvedRules)
 		}
+	}
+}
+
+func TestLoadDirRefusesDuplicatePolicyIDs(t *testing.T) {
+	dir := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "policies", "baseline-security.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one.yaml", "two.yml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := LoadDir(dir); err == nil || !strings.Contains(err.Error(), "duplicate policy id") {
+		t.Fatalf("got %v, want a duplicate policy id error", err)
+	}
+}
+
+// TestRuleConditions checks each condition against one finding, both ways, so
+// a condition that is ignored or always true fails.
+func TestRuleConditions(t *testing.T) {
+	finding := api.Finding{ID: "CVE-1", Type: "vulnerability", Severity: api.SeverityHigh, Artifact: &api.ArtifactInput{PURL: "pkg:npm/dep@1.0.0"}}
+	report := api.ProviderReport{Provider: "osv", ProviderRunID: "run-osv", ID: "report-osv", Capabilities: map[api.Capability]api.CapabilityReport{
+		api.CapabilityVulnerabilities: {Status: api.CapabilityStatusCompleted, Checks: map[api.Check]api.CheckReport{
+			api.CheckKnownVulnerabilities: {Status: api.CheckStatusEvaluated, Findings: []api.Finding{finding}},
+		}},
+	}}
+	limited := api.ProviderReport{Provider: "ossindex", ProviderRunID: "run-oss", ID: "report-oss", Capabilities: map[api.Capability]api.CapabilityReport{
+		api.CapabilityVulnerabilities: {Status: api.CapabilityStatusErrored, Checks: map[api.Check]api.CheckReport{
+			api.CheckKnownVulnerabilities: {Status: api.CheckStatusErrored, Error: &api.AdapterError{Code: api.ErrRateLimited}},
+		}},
+	}}
+	anyFinding := func(cond string) string { return "vulnerabilities.findings.any(f => " + cond + ")" }
+	for when, matches := range map[string]bool{
+		anyFinding(`f.severity == "high"`):                                                    true,
+		anyFinding(`f.severity == "low"`):                                                     false,
+		anyFinding(`f.severity != "low"`):                                                     true,
+		anyFinding(`f.severity != "high"`):                                                    false,
+		anyFinding(`f.type == "vulnerability"`):                                               true,
+		anyFinding(`f.type == "malware"`):                                                     false,
+		anyFinding(`f.id == "CVE-1"`):                                                         true,
+		anyFinding(`f.id == "CVE-2"`):                                                         false,
+		anyFinding(`f.artifact.purl == "pkg:npm/dep@1.0.0"`):                                  true,
+		anyFinding(`f.artifact.purl == "pkg:npm/app@1.0.0"`):                                  false,
+		anyFinding(`f.severity == "high" && f.id == "CVE-1"`):                                 true,
+		anyFinding(`f.severity == "high" && f.id == "CVE-2"`):                                 false,
+		anyFinding(`f.severity == "low" && f.id == "CVE-1"`):                                  false,
+		anyFinding(`f.severity == "high" && !(f.id == "CVE-1")`):                              false,
+		anyFinding(`f.severity == "high" && !(f.id == "CVE-2")`):                              true,
+		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type == "malware")`):       true,
+		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type == "vulnerability")`): false,
+		`aggregateReport.providerRuns.any(r => r.error.code == "rate_limited")`:               true,
+		`aggregateReport.providerRuns.any(r => r.error.code == "provider_timeout")`:           false,
+	} {
+		pol := Default()
+		pol.def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
+		if err := Validate(&pol.def); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		rep := pol.Evaluate(api.Submission{Artifact: api.ArtifactInput{PURL: "pkg:npm/app@1.0.0"}, Reports: []api.ProviderReport{report, limited}})
+		want := api.VerdictSatisfied
+		if matches {
+			want = api.VerdictViolated
+		}
+		if rep.PolicyVerdict != want {
+			t.Errorf("%s: got %q, want %q", when, rep.PolicyVerdict, want)
+		}
+		if !matches || strings.Contains(when, "providerRuns") {
+			continue
+		}
+		ev := rep.Violations[0].Matches[0].Evidence[0]
+		if ev.Provider != "osv" || ev.ProviderRunID != "run-osv" || ev.ProviderReportID != "report-osv" || ev.FindingID != "CVE-1" {
+			t.Errorf("%s: evidence does not name its source: %+v", when, ev)
+		}
+	}
+}
+
+// A check that failed found nothing, which is not the same as nothing found.
+func TestErroredCheckDoesNotResolveARule(t *testing.T) {
+	pol := Default()
+	pol.def.Violations = map[string]api.PolicyRule{"malware": {When: `threats.checks["malware"].findings.size() > 0`}}
+	rep := pol.Evaluate(api.Submission{Reports: []api.ProviderReport{{Provider: "osv", Capabilities: map[api.Capability]api.CapabilityReport{
+		api.CapabilityVulnerabilities: {Status: api.CapabilityStatusCompleted, Checks: map[api.Check]api.CheckReport{
+			api.CheckKnownVulnerabilities: {Status: api.CheckStatusEvaluated},
+		}},
+		api.CapabilityThreats: {Status: api.CapabilityStatusErrored, Checks: map[api.Check]api.CheckReport{
+			"malware": {Status: api.CheckStatusErrored, Error: &api.AdapterError{Code: api.ErrRateLimited}},
+		}},
+	}}}})
+	if rep.PolicyVerdict != api.VerdictUndetermined || !slices.Equal(rep.UnresolvedRules, []string{"malware"}) {
+		t.Fatalf("got %q unresolved=%v, want undetermined [malware]", rep.PolicyVerdict, rep.UnresolvedRules)
 	}
 }

@@ -24,19 +24,13 @@ import (
 
 // readingHook returns an execution hook that reads the submission's blob and
 // counts how often it saw exactly want. Then it returns result(attempt).
-// It reads through sub.Artifact.OpenContent when wired (#70), falling back to
-// blobs.Open so both paths are verified.
-func readingHook(blobs blob.Store, want []byte, goodReads *atomic.Int32, result func(attempt int) error) hookFunc {
+// It reads through sub.Artifact.OpenContent, as a provider adapter does (#70).
+func readingHook(want []byte, goodReads *atomic.Int32, result func(attempt int) error) hookFunc {
 	return func(_ context.Context, sub api.Submission) error {
-		var (
-			reader io.ReadCloser
-			err    error
-		)
-		if sub.Artifact.OpenContent != nil {
-			reader, err = sub.Artifact.OpenContent()
-		} else {
-			reader, err = blobs.Open(sub.ID)
+		if sub.Artifact.OpenContent == nil {
+			return errors.New("the worker did not set OpenContent")
 		}
+		reader, err := sub.Artifact.OpenContent()
 		if err != nil {
 			return err
 		}
@@ -64,7 +58,7 @@ func TestContentIsReadableWhileRunningAndDeletedWhenFinished(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			blobs, store := newTestBlobs(t), NewMemoryStore()
 			var goodReads atomic.Int32
-			hook := readingHook(blobs, data, &goodReads, func(int) error { return tc.hookErr })
+			hook := readingHook(data, &goodReads, func(int) error { return tc.hookErr })
 			orch := newOrchestrator(config.Default(), store, withTestSettings(0, 0, hook), withBlobs(blobs))
 			defer orch.Shutdown()
 
@@ -84,7 +78,7 @@ func TestContentIsKeptAcrossRetries(t *testing.T) {
 	data := []byte("retry me")
 	blobs, store := newTestBlobs(t), NewMemoryStore()
 	var goodReads atomic.Int32
-	hook := readingHook(blobs, data, &goodReads, func(attempt int) error {
+	hook := readingHook(data, &goodReads, func(attempt int) error {
 		if attempt == 1 {
 			return fmt.Errorf("%w: provider answered 429", ErrRetryable)
 		}
@@ -158,7 +152,7 @@ func TestRowThatLandsDespiteAWriteErrorKeepsItsContent(t *testing.T) {
 	data := []byte("the reply was lost")
 	blobs, store := newTestBlobs(t), &landsThenErrsStore{Store: NewMemoryStore()}
 	var goodReads atomic.Int32
-	hook := readingHook(blobs, data, &goodReads, func(int) error { return nil })
+	hook := readingHook(data, &goodReads, func(int) error { return nil })
 	orch := newOrchestrator(config.Default(), store, withTestSettings(0, 0, hook), withBlobs(blobs),
 		withPollInterval(5*time.Millisecond))
 	defer orch.Shutdown()

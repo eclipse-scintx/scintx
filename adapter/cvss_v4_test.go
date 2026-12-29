@@ -19,10 +19,21 @@ func TestCVSSV4OfficialVectors(t *testing.T) {
 		wantSev   Severity
 	}{
 		{
-			// Maximum severity (MacroVector 000000 with MSI:S).
-			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/MSI:S",
+			// Modified metrics replace the base ones. Without them, each of the
+			// next three scores 9.3. Expected values: Red Hat's cvss library.
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MSI:S",
 			wantScore: 10.0,
 			wantSev:   SeverityCritical,
+		},
+		{
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MPR:H",
+			wantScore: 8.6,
+			wantSev:   SeverityHigh,
+		},
+		{
+			vector:    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MAV:P",
+			wantScore: 7.0,
+			wantSev:   SeverityHigh,
 		},
 		{
 			// Maximum Base-only vector (MacroVector 000100).

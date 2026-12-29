@@ -120,6 +120,27 @@ func runStoreContract(t *testing.T, store Store) {
 		}
 	})
 
+	step(t, "every write of an old attempt is fenced", func(t *testing.T) {
+		if err := store.ReleaseLease(ctx, first.ID, 1); !errors.Is(err, ErrStaleAttempt) {
+			t.Errorf("ReleaseLease: expected ErrStaleAttempt, got %v", err)
+		}
+		interrupted := firstClaim
+		interrupted.Interruptions++
+		if err := store.PutSubmission(ctx, interrupted); !errors.Is(err, ErrStaleAttempt) {
+			t.Errorf("running -> running: expected ErrStaleAttempt, got %v", err)
+		}
+		failed := firstClaim
+		if err := failed.TransitionTo(api.SubmissionFailed, "late failure", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutSubmission(ctx, failed); !errors.Is(err, ErrStaleAttempt) {
+			t.Errorf("running -> failed: expected ErrStaleAttempt, got %v", err)
+		}
+		if _, ok := claim(t, now); ok {
+			t.Error("an old attempt gave away the lease of the new one")
+		}
+	})
+
 	step(t, "a late result from an old attempt is fenced and a terminal row is final", func(t *testing.T) {
 		stale := firstClaim
 		_ = stale.TransitionTo(api.SubmissionCompleted, "", now)

@@ -49,7 +49,7 @@ func useColor(w io.Writer) bool {
 		return false
 	}
 	fd := f.Fd()
-	if !isatty.IsTerminal(fd) && !isatty.IsCygwinTerminal(fd) {
+	if !isTerminal(fd) {
 		return false
 	}
 	enableVirtualTerminal(fd)
@@ -197,4 +197,9 @@ func needsQuoting(s string) bool {
 		}
 	}
 	return false
+}
+
+// isTerminal is a variable so that a test, which has no terminal, can say yes.
+var isTerminal = func(fd uintptr) bool {
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }

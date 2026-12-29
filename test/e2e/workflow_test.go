@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/adapter/ossindex"
@@ -54,17 +55,18 @@ func TestReferenceWorkflow(t *testing.T) {
 		hold := make(chan struct{})
 		var releaseOnce sync.Once
 		release := func() { releaseOnce.Do(func() { close(hold) }) }
-		t.Cleanup(release)
-
 		held := startReferenceGateway(t, holdScanRequests(NewFixtureHandler(), hold))
+		// After the gateway, so that it runs first: the gateway cannot stop
+		// while the scan is held.
+		t.Cleanup(release)
 		created := submitJSON(t, held, `{"artifact":{"purl":"`+lodashPURL+`"}}`)
 
-		running := getSubmission(t, held, created.ID)
-		if isTerminal(running.Status) {
-			t.Fatalf("held scan already finished as %q", running.Status)
-		}
-		if running.Status != api.SubmissionAccepted && running.Status != api.SubmissionRunning {
-			t.Fatalf("held scan status=%q, want accepted or running", running.Status)
+		deadline := time.Now().Add(workflowWaitTimeout)
+		for status := created.Status; status != api.SubmissionRunning; status = getSubmission(t, held, created.ID).Status {
+			if isTerminal(status) || time.Now().After(deadline) {
+				t.Fatalf("held scan status=%q, want running", status)
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 		if status, _ := getPolicyReport(t, held, created.ID); status != http.StatusConflict {
 			t.Fatalf("GET /policy-report while running status=%d, want 409", status)
