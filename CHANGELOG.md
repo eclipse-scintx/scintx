@@ -130,6 +130,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Aggregate reports state what happened: each provider run has its own start
+  time and duration, and `evaluationDeadlineMs` is the limit the gateway
+  enforced. When the policy excludes every provider that supports an artifact,
+  the submission fails with `no_providers_configured`, not
+  `unsupported_artifact`.
+- A submission that nothing scanned is never `satisfied`. A custom policy whose
+  rules look only at statuses or provider runs used to pass it.
+- A JSON request that repeats a field, in any letter case, is refused with
+  `400`. The last value used to win.
+- A malformed multipart `mediaType` is always refused with `422`, and error
+  details are cut to 512 bytes.
 - A selected provider that refuses an artifact with
   `unsupported_artifact_input` now counts as an incomplete provider run in
   policy evaluation. Earlier the run was ignored, so a `partial` submission

@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -212,6 +213,19 @@ func TestMultipartSubmission(t *testing.T) {
 		{"purl with content is a validation failure", func(mw *multipart.Writer) {
 			_ = mw.WriteField("purl", "pkg:npm/express@4.19.2")
 			addFile(mw)
+		}, http.StatusUnprocessableEntity},
+		// The part's own type wins, but a malformed field is still an error.
+		{"malformed mediaType next to a typed part is a validation failure", func(mw *multipart.Writer) {
+			part, err := mw.CreatePart(textproto.MIMEHeader{
+				"Content-Disposition": {`form-data; name="content"; filename="express.tgz"`},
+				"Content-Type":        {"application/gzip"},
+			})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = part.Write([]byte("sample-package-bytes"))
+			_ = mw.WriteField("mediaType", "not a type;;")
 		}, http.StatusUnprocessableEntity},
 		{"unknown field is a bad request", func(mw *multipart.Writer) {
 			_ = mw.WriteField("unexpected", "value")

@@ -491,6 +491,13 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	violations, unresolvedViolations := evaluateRules(def.Violations, sub, runs, capCoverage)
 	annotations, _ := evaluateRules(def.Annotations, sub, runs, capCoverage)
 
+	evidence := computeEvidenceStatus(sub.Reports, runs, unresolvedViolations)
+	if evidence == api.EvidenceUnavailable && len(violations) == 0 && len(unresolvedViolations) == 0 {
+		// Nothing was scanned. A rule on statuses or provider runs matches
+		// nothing then, and that must not count as a pass.
+		unresolvedViolations = slices.Sorted(maps.Keys(def.Violations))
+	}
+
 	verdict := api.VerdictSatisfied
 	if len(violations) > 0 {
 		verdict = api.VerdictViolated
@@ -514,7 +521,7 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		},
 		Artifact:         sub.Artifact,
 		EvaluationStatus: api.EvaluationCompleted,
-		EvidenceStatus:   computeEvidenceStatus(sub.Reports, runs, unresolvedViolations),
+		EvidenceStatus:   evidence,
 		PolicyVerdict:    verdict,
 		UnresolvedRules:  unresolvedViolations,
 		Violations:       violations,

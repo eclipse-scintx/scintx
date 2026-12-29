@@ -57,23 +57,13 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 	selections := make([]api.ProviderSelection, 0, len(o.adapters))
 	runs := make([]api.ProviderRun, 0, len(sub.Reports))
 
-	completedAt := time.Now().UTC()
-	if sub.CompletedAt != nil {
-		completedAt = *sub.CompletedAt
-	}
-	startedAt := sub.AcceptedAt
-	if startedAt.IsZero() || startedAt.After(completedAt) {
-		startedAt = completedAt
-	}
-	durationMs := max(int64(0), completedAt.Sub(startedAt).Milliseconds())
-
 	for _, prov := range o.adapters {
 		desc := prov.Descriptor()
 		registered[desc.Slug] = true
 		sel := buildProviderSelection(desc, artIn, inputType, polDef)
 		if rep, hasRep := reportBySlug[desc.Slug]; hasRep && sel.Selected {
 			sel.ProviderRunID = rep.ProviderRunID
-			runs = append(runs, buildProviderRun(rep, startedAt, completedAt, durationMs))
+			runs = append(runs, buildProviderRun(rep))
 		}
 		selections = append(selections, sel)
 	}
@@ -100,11 +90,6 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 		reports = []api.ProviderReport{}
 	}
 
-	deadlineMs := polDef.ParsedDeadline.Milliseconds()
-	if deadlineMs <= 0 {
-		deadlineMs = DefaultMaxExecutionDuration.Milliseconds()
-	}
-
 	return &api.AggregateReport{
 		SchemaVersion: api.SchemaVersionV1,
 		ID:            "aggregate-" + sub.ID,
@@ -125,7 +110,7 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 			ID:                   polDef.ID,
 			Version:              polDef.Version,
 			Capabilities:         polDef.Capabilities,
-			EvaluationDeadlineMs: deadlineMs,
+			EvaluationDeadlineMs: o.executionLimit(polDef).Milliseconds(),
 		},
 		Providers:       selections,
 		ProviderRuns:    runs,
@@ -197,7 +182,7 @@ func inputMismatchReason(desc adapter.AdapterDescriptor, artIn adapter.ArtifactI
 	return "unsupported_artifact_input"
 }
 
-func buildProviderRun(rep api.ProviderReport, startedAt, completedAt time.Time, durationMs int64) api.ProviderRun {
+func buildProviderRun(rep api.ProviderReport) api.ProviderRun {
 	var (
 		hasEvaluated    bool
 		hasErrored      bool
@@ -239,14 +224,16 @@ func buildProviderRun(rep api.ProviderReport, startedAt, completedAt time.Time, 
 		id := rep.ID
 		reportID = &id
 	}
-	end := completedAt
+	// Whole milliseconds, so completedAt - startedAt equals durationMs.
+	duration := rep.Duration.Truncate(time.Millisecond)
+	end := rep.StartedAt.Add(duration)
 	return api.ProviderRun{
 		ID:          rep.ProviderRunID,
 		Provider:    rep.Provider,
 		Status:      status,
-		StartedAt:   startedAt,
+		StartedAt:   rep.StartedAt,
 		CompletedAt: &end,
-		DurationMs:  durationMs,
+		DurationMs:  duration.Milliseconds(),
 		ReportID:    reportID,
 		Error:       firstErr,
 	}

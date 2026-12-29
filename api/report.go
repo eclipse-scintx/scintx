@@ -90,6 +90,11 @@ type ProviderReport struct {
 	ProviderVerdict  *string                         `json:"providerVerdict"`
 	ResponseMetadata map[string]any                  `json:"responseMetadata,omitempty"`
 	RawEvidenceRef   string                          `json:"rawEvidenceRef,omitempty"`
+
+	// StartedAt and Duration are when the gateway ran the adapter and for how
+	// long. The gateway sets them and publishes them in the ProviderRun.
+	StartedAt time.Time     `json:"-"`
+	Duration  time.Duration `json:"-"`
 }
 
 // CapabilityStatus summarizes check evaluation coverage across a capability.

@@ -393,3 +393,22 @@ func TestCompletedCapabilityCitesOnlySupportingRuns(t *testing.T) {
 		}
 	}
 }
+
+// TestNothingScannedNeverSatisfies covers rules that look only at statuses or
+// provider runs. With no evidence they match nothing, which is not a pass.
+func TestNothingScannedNeverSatisfies(t *testing.T) {
+	for _, when := range []string{
+		`vulnerabilities.status == "errored"`,
+		`aggregateReport.providerRuns.any(r => r.status != "completed")`,
+	} {
+		pol := Default()
+		pol.def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
+		if err := Validate(&pol.def); err != nil {
+			t.Fatal(err)
+		}
+		rep := pol.Evaluate(api.Submission{})
+		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable || !slices.Equal(rep.UnresolvedRules, []string{"rule"}) {
+			t.Errorf("%s: got %q/%q unresolved=%v, want undetermined/unavailable [rule]", when, rep.PolicyVerdict, rep.EvidenceStatus, rep.UnresolvedRules)
+		}
+	}
+}
