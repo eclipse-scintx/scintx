@@ -280,7 +280,7 @@ func TestRunTimesAcrossRetries(t *testing.T) {
 		started[run.Provider] = run.StartedAt.Sub(got.AcceptedAt)
 	}
 	// Two backoffs, 100ms and 200ms, pass before the third attempt.
-	if started["osv"] >= backoff || started["ossindex"] < 3*backoff {
+	if started["osv"] < 0 || started["osv"] >= backoff || started["ossindex"] < 3*backoff {
 		t.Fatalf("got start offsets %v, want osv on attempt 1 and ossindex after both backoffs", started)
 	}
 }

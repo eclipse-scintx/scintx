@@ -163,6 +163,9 @@ func TestProblemDetailIsBounded(t *testing.T) {
 		if rec.Code < 400 || rec.Code >= 500 || rec.Body.Len() > 4096 {
 			t.Errorf("%s: expected a short 4xx, got %d with %d bytes", name, rec.Code, rec.Body.Len())
 		}
+		if strings.HasPrefix(name, "unknown field") && (rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown field")) {
+			t.Errorf("%s: expected 400 unknown field, got %d", name, rec.Code)
+		}
 		var problem api.ProblemDetails
 		if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil {
 			t.Fatal(err)
