@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
 )
@@ -91,6 +92,21 @@ violations:
     description: Incomplete
     when: aggregateReport.providerRuns.any(r => r.status != "completed")
 evaluationDeadline: 30s
+`,
+		},
+		{
+			// Reports state the deadline in whole milliseconds, at least 1.
+			name: "deadline under one millisecond",
+			yaml: `schemaVersion: "1"
+id: too-short
+name: Bad
+version: 1.0.0
+capabilities: [vulnerabilities]
+violations:
+  critical:
+    description: Critical finding
+    when: vulnerabilities.findings.any(f => f.severity == "critical")
+evaluationDeadline: 500us
 `,
 		},
 		{
@@ -310,7 +326,7 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			Artifact: art,
 			Policy:   &api.PolicyReportRef{ID: "custom-policy", Version: "2.0.0"},
 		}
-		FinalizeDefault(&sub, api.GatewayInfo{})
+		FinalizeDefault(&sub, api.GatewayInfo{}, time.Minute)
 		if sub.AggregateReport == nil || sub.AggregateReport.Policy.ID != "custom-policy" {
 			t.Fatalf("expected AggregateReport with custom-policy, got %+v", sub.AggregateReport)
 		}

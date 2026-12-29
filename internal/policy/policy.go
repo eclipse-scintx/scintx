@@ -256,8 +256,9 @@ func Validate(def *api.PolicyDefinition) error {
 		return fmt.Errorf("policy %q evaluationDeadline is required", def.ID)
 	}
 	d, err := time.ParseDuration(def.EvaluationDeadline)
-	if err != nil || d <= 0 {
-		return fmt.Errorf("policy %q has invalid evaluationDeadline %q", def.ID, def.EvaluationDeadline)
+	// Reports state the deadline in whole milliseconds, and 0 is not valid there.
+	if err != nil || d < time.Millisecond {
+		return fmt.Errorf("policy %q has invalid evaluationDeadline %q (expected at least 1ms)", def.ID, def.EvaluationDeadline)
 	}
 	def.ParsedDeadline = d
 
@@ -532,8 +533,9 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 
 // FinalizeDefault populates AggregateReport, PolicyReport, EvidenceStatus,
 // PolicyVerdict, and ProviderSummary on sub when a submission fails at claim
-// time due to exhausted attempts. gw names the gateway that failed it.
-func FinalizeDefault(sub *api.Submission, gw api.GatewayInfo) {
+// time due to exhausted attempts. gw names the gateway that failed it, and
+// deadline is the time limit each attempt had.
+func FinalizeDefault(sub *api.Submission, gw api.GatewayInfo, deadline time.Duration) {
 	pol := Default()
 	def := pol.Definition()
 	if sub.Policy == nil {
@@ -553,7 +555,7 @@ func FinalizeDefault(sub *api.Submission, gw api.GatewayInfo) {
 				ID:                   sub.Policy.ID,
 				Version:              sub.Policy.Version,
 				Capabilities:         def.Capabilities,
-				EvaluationDeadlineMs: def.ParsedDeadline.Milliseconds(),
+				EvaluationDeadlineMs: deadline.Milliseconds(),
 			},
 			Providers:       []api.ProviderSelection{},
 			ProviderRuns:    []api.ProviderRun{},

@@ -5,11 +5,14 @@
 package server
 
 import (
+	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/eclipse-scintx/scintx/api"
 )
 
 // These tests cover one rule: an artifact field that is SENT counts, even
@@ -127,12 +130,14 @@ func TestJSONRejectsDuplicateFields(t *testing.T) {
 	srv, _ := newTestServer(t)
 	handler := srv.Routes()
 	for name, body := range map[string]string{
-		"purl twice":               `{"artifact":{"purl":"pkg:npm/a@1.0.0","purl":"pkg:npm/b@1.0.0"}}`,
-		"purl in two cases":        `{"artifact":{"purl":"pkg:npm/a@1.0.0","PURL":"pkg:npm/b@1.0.0"}}`,
-		"policy in two cases":      `{"artifact":{"purl":"pkg:npm/a@1.0.0"},"policy":"x","Policy":"baseline-security"}`,
-		"digest value twice":       `{"artifact":{"purl":"pkg:npm/a@1.0.0","digest":{"algorithm":"sha256","value":"a","value":"b"}}}`,
-		"artifact twice":           `{"artifact":{"purl":"pkg:npm/a@1.0.0"},"artifact":{"purl":"pkg:npm/b@1.0.0"}}`,
-		"null artifact at the end": `{"artifact":{"purl":"","digest":{"algorithm":"sha256","value":"` + validSHA256 + `"}},"artifact":null}`,
+		"purl twice":          `{"artifact":{"purl":"pkg:npm/a@1.0.0","purl":"pkg:npm/b@1.0.0"}}`,
+		"purl in two cases":   `{"artifact":{"purl":"pkg:npm/a@1.0.0","PURL":"pkg:npm/b@1.0.0"}}`,
+		"policy in two cases": `{"artifact":{"purl":"pkg:npm/a@1.0.0"},"policy":"x","Policy":"baseline-security"}`,
+		"digest value twice":  `{"artifact":{"purl":"pkg:npm/a@1.0.0","digest":{"algorithm":"sha256","value":"a","value":"b"}}}`,
+		// Go's decoder also takes the long s (U+017F) for an s.
+		"digest with a folded letter": `{"artifact":{"digest":{"algorithm":"sha256","value":"` + validSHA256 + `"},"dige\u017ft":{"algorithm":"sha256","value":"` + validSHA256 + `"}}}`,
+		"artifact twice":              `{"artifact":{"purl":"pkg:npm/a@1.0.0"},"artifact":{"purl":"pkg:npm/b@1.0.0"}}`,
+		"null artifact at the end":    `{"artifact":{"purl":"","digest":{"algorithm":"sha256","value":"` + validSHA256 + `"}},"artifact":null}`,
 	} {
 		rec := postJSON(handler, body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "duplicate field") {
@@ -151,10 +156,19 @@ func TestProblemDetailIsBounded(t *testing.T) {
 		"purl":             `{"artifact":{"purl":"` + long + `"}}`,
 		"digest algorithm": `{"artifact":{"digest":{"algorithm":"` + long + `","value":"aa"}}}`,
 		"unknown field":    `{"` + long + `":1}`,
+		// One byte more, so that one of the two cuts splits a character.
+		"unknown field, shifted": `{"a` + long + `":1}`,
 	} {
 		rec := postJSON(handler, body)
-		if rec.Code < 400 || rec.Code >= 500 || rec.Body.Len() > 4096 || strings.Contains(rec.Body.String(), "\ufffd") {
+		if rec.Code < 400 || rec.Code >= 500 || rec.Body.Len() > 4096 {
 			t.Errorf("%s: expected a short 4xx, got %d with %d bytes", name, rec.Code, rec.Body.Len())
+		}
+		var problem api.ProblemDetails
+		if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsRune(problem.Detail, '\uFFFD') {
+			t.Errorf("%s: the cut split a character: %q", name, problem.Detail)
 		}
 	}
 	rec := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) { _ = mw.WriteField(long, "1") })

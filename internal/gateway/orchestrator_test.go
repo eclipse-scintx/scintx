@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,7 +131,7 @@ func TestShutdownReleasesActiveLeaseImmediately(t *testing.T) {
 
 	// ReleaseLease cleared lease_until, so another worker can claim the
 	// submission at once.
-	reclaimed, ok, err := store.ClaimNextSubmission(context.Background(), time.Now().UTC(), lease, DefaultMaxAttempts, api.GatewayInfo{})
+	reclaimed, ok, err := store.ClaimNextSubmission(context.Background(), time.Now().UTC(), lease, DefaultMaxAttempts, nil)
 	if err != nil || !ok || reclaimed.ID != sub.ID || reclaimed.Attempts != 2 {
 		t.Fatalf("expected immediate re-claim after shutdown lease release, got ok=%v sub=%+v err=%v", ok, reclaimed, err)
 	}
@@ -164,16 +165,21 @@ func TestFixedWidthNanosecondOrdering(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, ok, err := store.ClaimNextSubmission(ctx, t2, time.Minute, 3, api.GatewayInfo{})
+	first, ok, err := store.ClaimNextSubmission(ctx, t2, time.Minute, 3, nil)
 	if err != nil || !ok || first.ID != sub1.ID {
 		t.Fatalf("expected sub1 (earlier by 1ns) to be claimed first, got %s (want %s)", first.ID, sub1.ID)
 	}
 }
 
-// TestExhaustedSubmissionNamesItsGateway checks the reports of a submission
-// that fails at claim time. The store writes them, not the orchestrator, but
-// they must still name the gateway that ran.
-func TestExhaustedSubmissionNamesItsGateway(t *testing.T) {
+// TestExhaustedSubmissionReportsItsGatewayAndDeadline checks the reports of a
+// submission that fails at claim time. No adapter runs then, but the reports
+// must still name the gateway and the time limit its attempts had.
+func TestExhaustedSubmissionReportsItsGatewayAndDeadline(t *testing.T) {
+	policiesDir := t.TempDir()
+	short := strings.Replace(testPolicyYAML, "{{id}}", "short-deadline", 1)
+	if err := os.WriteFile(filepath.Join(policiesDir, "short.yaml"), []byte(short), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sqlStore, err := OpenStore("file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "exhausted.db")))
 	if err != nil {
 		t.Fatal(err)
@@ -184,13 +190,14 @@ func TestExhaustedSubmissionNamesItsGateway(t *testing.T) {
 			sub := api.Submission{
 				SchemaVersion: api.SchemaVersionV1, ID: api.NewID("submission"), Status: api.SubmissionAccepted,
 				AcceptedAt: time.Now().UTC(), Artifact: api.ArtifactInput{PURL: "pkg:npm/x@1.0.0"},
+				Policy: &api.PolicyReportRef{ID: "short-deadline", Version: "1.0.0"},
 			}
 			ctx := context.Background()
 			if err := store.PutSubmission(ctx, sub); err != nil {
 				t.Fatal(err)
 			}
 			for range DefaultMaxAttempts {
-				claimed, ok, err := store.ClaimNextSubmission(ctx, time.Now(), time.Minute, DefaultMaxAttempts, api.GatewayInfo{})
+				claimed, ok, err := store.ClaimNextSubmission(ctx, time.Now(), time.Minute, DefaultMaxAttempts, nil)
 				if err != nil || !ok {
 					t.Fatalf("claim failed: ok=%v err=%v", ok, err)
 				}
@@ -199,6 +206,7 @@ func TestExhaustedSubmissionNamesItsGateway(t *testing.T) {
 				}
 			}
 			cfg := config.Default()
+			cfg.Gateway.PoliciesDir = policiesDir
 			cfg.Gateway.InstanceID = "prod-eu-7"
 			cfg.Gateway.Version = "9.9.9"
 			cfg.Revision = "abc123"
@@ -213,6 +221,21 @@ func TestExhaustedSubmissionNamesItsGateway(t *testing.T) {
 			if got.Reason != api.ReasonMaxAttemptsExceeded || got.AggregateReport == nil || got.AggregateReport.Gateway != want {
 				t.Fatalf("expected max_attempts_exceeded from %+v, got %q %+v", want, got.Reason, got.AggregateReport)
 			}
+			if ms := got.AggregateReport.Policy.EvaluationDeadlineMs; ms != 30_000 {
+				t.Fatalf("got deadline %dms, want the policy's 30s", ms)
+			}
 		})
 	}
 }
+
+const testPolicyYAML = `schemaVersion: "1"
+id: {{id}}
+name: Test
+version: 1.0.0
+capabilities: [vulnerabilities]
+violations:
+  critical:
+    description: Critical finding
+    when: vulnerabilities.findings.any(f => f.severity == "critical")
+evaluationDeadline: 30s
+`

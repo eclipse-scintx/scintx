@@ -159,8 +159,8 @@ func TestSubmissionAndStatus(t *testing.T) {
 		}
 		// The error must not send a huge value back to the client.
 		longPolRec := postJSON(osvHandler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"},"policy":"`+strings.Repeat("x", 100_000)+`"}`)
-		if longPolRec.Code != http.StatusUnprocessableEntity || longPolRec.Body.Len() > 1024 {
-			t.Fatalf("expected a short 422 for a long policy id, got %d with %d bytes", longPolRec.Code, longPolRec.Body.Len())
+		if n := strings.Count(longPolRec.Body.String(), "x"); longPolRec.Code != http.StatusUnprocessableEntity || n > 70 {
+			t.Fatalf("expected a 422 that quotes about 64 characters, got %d with %d", longPolRec.Code, n)
 		}
 	})
 

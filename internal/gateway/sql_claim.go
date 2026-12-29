@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
-	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // The two "find" queries below find the next claimable row. They have names
@@ -67,12 +66,12 @@ const (
 // "accepted" or "running" state whose lease is unset or expired (lease_until <= now).
 // Fresh submissions (lower attempts) are prioritized ahead of retries so
 // transient retries never head-of-line block new submissions.
-func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, bool, error) {
+func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, bool, error) {
 	if maxAttempts <= 0 {
 		maxAttempts = DefaultMaxAttempts
 	}
 	for {
-		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts, gw)
+		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts, finalize)
 		switch {
 		case err != nil:
 			return api.Submission{}, false, err
@@ -88,7 +87,7 @@ func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, lease
 
 // claimOneCandidate looks at the single best candidate row. The submission
 // it returns is only set for candidateClaimed.
-func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, claimResult, error) {
+func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, claimResult, error) {
 	// recordedAt goes into the submission's own timestamps. The lease does
 	// not use it (see leaseArg).
 	recordedAt := now.UTC()
@@ -128,7 +127,9 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 			return api.Submission{}, queueEmpty, err
 		}
-		policy.FinalizeDefault(&sub, gw)
+		if finalize != nil {
+			finalize(&sub)
+		}
 		newLease = ""
 		completedAt = sql.NullString{
 			String: formatTimestampUTC(*sub.CompletedAt),
