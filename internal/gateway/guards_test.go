@@ -291,7 +291,7 @@ func TestDescribeStorage(t *testing.T) {
 // Settled provider runs wait in memory for a retry. They must not stay when
 // another gateway ends the submission, because this one is never told.
 func TestSettledRunsAreForgotten(t *testing.T) {
-	entry := func(o *Orchestrator, id string) bool { _, ok := o.settledRun(id, "osv"); return ok }
+	entry := func(o *Orchestrator, id string) bool { _, ok := o.settledRunsOf(id)["osv"]; return ok }
 
 	t.Run("after a retry time with no next attempt", func(t *testing.T) {
 		o := &Orchestrator{}

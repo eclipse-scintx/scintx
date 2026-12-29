@@ -63,12 +63,16 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 	}
 
 	runs := make([]adapterRun, len(matched))
+	// Read the runs of earlier attempts before any provider starts. Read inside
+	// the loop, a run that just finished could stand in for another adapter with
+	// the same slug, which would then never run.
+	earlier := o.settledRunsOf(sub.ID)
 	var wg sync.WaitGroup
 	for i, prov := range matched {
 		desc := prov.Descriptor()
 		slug := desc.Slug
 		reqCaps := matchedCapabilities(desc, polDef)
-		if prev, ok := o.settledRun(sub.ID, slug); ok {
+		if prev, ok := earlier[slug]; ok {
 			runs[i] = prev
 			continue
 		}
@@ -293,15 +297,14 @@ type settledSubmission struct {
 // entry too early only repeats a provider call.
 const settledRunTTL = time.Hour
 
-func (o *Orchestrator) settledRun(submissionID, slug string) (adapterRun, bool) {
+// settledRunsOf returns a copy of the settled runs of a submission, by slug.
+func (o *Orchestrator) settledRunsOf(submissionID string) map[string]adapterRun {
 	o.settledMu.Lock()
 	defer o.settledMu.Unlock()
-	settled := o.settledRuns[submissionID]
-	if settled == nil {
-		return adapterRun{}, false
+	if settled := o.settledRuns[submissionID]; settled != nil {
+		return maps.Clone(settled.bySlug)
 	}
-	run, ok := settled.bySlug[slug]
-	return run, ok
+	return nil
 }
 
 func (o *Orchestrator) saveSettledRun(submissionID, slug string, run adapterRun) {
