@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strings"
 
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
@@ -118,6 +119,11 @@ func (s *Server) parseMultipartSubmission(w http.ResponseWriter, r *http.Request
 			formMediaType, err = readTextField(part, name)
 			if err == nil && isBlank(formMediaType) {
 				err = errEmptyField(name)
+			}
+			// Check it here, because it is not used when the file part names
+			// its own type.
+			if err == nil {
+				_, err = api.ValidateMediaType(strings.TrimSpace(formMediaType))
 			}
 		case name == "content" && isFile:
 			// The staging file is created only here. A request without a

@@ -8,6 +8,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -478,6 +480,80 @@ func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
 		got3 := waitForStatus(t, s3, sub3.ID, api.SubmissionCompleted)
 		if len(got3.Reports) != 1 || got3.Reports[0].Provider != "multi-scanner" {
 			t.Fatalf("expected denylisted acme adapter to be excluded, got %+v", got3.Reports)
+		}
+	})
+}
+
+// TestAggregateReportStatesWhatHappened checks facts in the aggregate report
+// that a reader cannot verify: when each provider ran, for how long, which
+// time limit applied, and why no provider ran.
+func TestAggregateReportStatesWhatHappened(t *testing.T) {
+	const slowBy = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/query" {
+			time.Sleep(slowBy)
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[]}]`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	writePolicy := func(id, extra string) {
+		t.Helper()
+		body := "schemaVersion: \"1\"\nid: " + id + "\nname: " + id + "\nversion: 1.0.0\ndescription: test\n" +
+			"capabilities: [vulnerabilities]\nviolations:\n  critical:\n    description: critical\n" +
+			"    when: vulnerabilities.findings.any(f => f.severity == \"critical\")\nevaluationDeadline: 48h\n" + extra
+		if err := os.WriteFile(filepath.Join(dir, id+".yaml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePolicy("long-deadline", "")
+	writePolicy("deny-all", "providers:\n  denylist: [osv, ossindex]\n")
+
+	cfg := config.Default()
+	cfg.Gateway.PoliciesDir = dir
+	store := NewMemoryStore()
+	orch := NewOrchestratorWithAdapters(cfg, store, nil,
+		osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client()),
+		ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "t"}, srv.Client()))
+	defer orch.Shutdown()
+	submit := func(t *testing.T, policyID string) api.Submission {
+		t.Helper()
+		sub, err := orch.SubmitWithPolicy(context.Background(), api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}, nil, policyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub
+	}
+
+	t.Run("each run has its own time and the enforced deadline is reported", func(t *testing.T) {
+		got := waitForStatus(t, store, submit(t, "long-deadline").ID, api.SubmissionCompleted)
+		runs := map[string]api.ProviderRun{}
+		for _, run := range got.AggregateReport.ProviderRuns {
+			runs[run.Provider] = run
+			if run.StartedAt.Before(got.AcceptedAt) || run.CompletedAt.After(*got.CompletedAt) ||
+				run.CompletedAt.Sub(run.StartedAt).Milliseconds() != run.DurationMs {
+				t.Errorf("inconsistent run times: %+v", run)
+			}
+		}
+		if runs["osv"].DurationMs < slowBy.Milliseconds() || runs["ossindex"].DurationMs >= slowBy.Milliseconds() {
+			t.Errorf("expected only osv to take %s, got osv=%dms ossindex=%dms", slowBy, runs["osv"].DurationMs, runs["ossindex"].DurationMs)
+		}
+		if ms := got.AggregateReport.Policy.EvaluationDeadlineMs; ms != DefaultMaxExecutionDuration.Milliseconds() {
+			t.Errorf("got deadline %dms, want the enforced %s", ms, DefaultMaxExecutionDuration)
+		}
+	})
+
+	t.Run("a policy that excludes every provider is named as the reason", func(t *testing.T) {
+		got := waitForStatus(t, store, submit(t, "deny-all").ID, api.SubmissionFailed)
+		if got.Reason != api.ReasonNoProvidersConfigured || got.Error != policyExcludedReason || len(got.Reports) != 0 {
+			t.Fatalf("got reason=%q error=%q reports=%+v", got.Reason, got.Error, got.Reports)
+		}
+		if got.PolicyVerdict != api.VerdictUndetermined || got.EvidenceStatus != api.EvidenceUnavailable {
+			t.Fatalf("got %q/%q, want undetermined/unavailable", got.PolicyVerdict, got.EvidenceStatus)
 		}
 	})
 }

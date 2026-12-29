@@ -153,6 +153,9 @@ func (s *Server) parseJSONSubmission(w http.ResponseWriter, r *http.Request) (cr
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return createSubmissionRequest{}, errors.New("unexpected trailing data after JSON object")
 	}
+	if err := rejectDuplicateJSONFields(body); err != nil {
+		return createSubmissionRequest{}, err
+	}
 	// Fail closed on a field that was sent as null or as an empty string.
 	// It runs last, so a malformed body is still reported as malformed.
 	if err := rejectEmptyJSONFields(body); err != nil {

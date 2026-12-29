@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/eclipse-scintx/scintx/adapter"
 	"github.com/eclipse-scintx/scintx/api"
@@ -50,6 +51,13 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 	polDef := o.policyFor(*sub).Definition()
 	matched := o.matchAdapters(artIn, inputType, polDef)
 	if len(matched) == 0 {
+		for _, prov := range o.adapters {
+			if supportsArtifact(prov.Descriptor(), artIn, inputType) {
+				// No adapter ran and none refused, so there is no report to
+				// store. The provider selection says why each was left out.
+				return errExcludedByPolicy
+			}
+		}
 		return o.recordUnsupportedInput(sub, artIn, inputType)
 	}
 
@@ -66,7 +74,10 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			startedAt := time.Now()
 			run := runAdapter(ctx, prov, sub.ID, sub.Attempts, artIn, reqCaps)
+			run.report.StartedAt = startedAt.UTC()
+			run.report.Duration = time.Since(startedAt)
 			// Log every adapter failure here. A permanent failure of one
 			// adapter does not fail the submission when another adapter
 			// answered (see selectAdapterError in adapter_errors.go), so

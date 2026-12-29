@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -157,7 +158,14 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// maxProblemDetailBytes caps the "detail" text of a problem response.
+const maxProblemDetailBytes = 512
+
 func writeProblem(w http.ResponseWriter, status int, title, detail string) {
+	// The detail may quote client input. Do not send a huge value back.
+	if len(detail) > maxProblemDetailBytes {
+		detail = strings.ToValidUTF8(detail[:maxProblemDetailBytes], "") + "..."
+	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(api.ProblemDetails{

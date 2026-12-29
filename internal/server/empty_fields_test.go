@@ -120,3 +120,45 @@ func TestMultipartRejectsEmptyPurl(t *testing.T) {
 	}
 	orch.Wait()
 }
+
+// A repeated field has no clear value, so the request must fail, as it does
+// for multipart. Go matches keys without regard to case, so the check must too.
+func TestJSONRejectsDuplicateFields(t *testing.T) {
+	srv, _ := newTestServer(t)
+	handler := srv.Routes()
+	for name, body := range map[string]string{
+		"purl twice":               `{"artifact":{"purl":"pkg:npm/a@1.0.0","purl":"pkg:npm/b@1.0.0"}}`,
+		"purl in two cases":        `{"artifact":{"purl":"pkg:npm/a@1.0.0","PURL":"pkg:npm/b@1.0.0"}}`,
+		"policy in two cases":      `{"artifact":{"purl":"pkg:npm/a@1.0.0"},"policy":"x","Policy":"baseline-security"}`,
+		"digest value twice":       `{"artifact":{"purl":"pkg:npm/a@1.0.0","digest":{"algorithm":"sha256","value":"a","value":"b"}}}`,
+		"artifact twice":           `{"artifact":{"purl":"pkg:npm/a@1.0.0"},"artifact":{"purl":"pkg:npm/b@1.0.0"}}`,
+		"null artifact at the end": `{"artifact":{"purl":"","digest":{"algorithm":"sha256","value":"` + validSHA256 + `"}},"artifact":null}`,
+	} {
+		rec := postJSON(handler, body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "duplicate field") {
+			t.Errorf("%s: expected 400 duplicate field, got %d: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// An error may quote client input, but it must not send a huge value back.
+func TestProblemDetailIsBounded(t *testing.T) {
+	srv, _ := newTestServer(t)
+	handler := srv.Routes()
+	// A multi-byte character, so a cut in the middle of one would show.
+	long := strings.Repeat("\u00e9", 100_000)
+	for name, body := range map[string]string{
+		"purl":             `{"artifact":{"purl":"` + long + `"}}`,
+		"digest algorithm": `{"artifact":{"digest":{"algorithm":"` + long + `","value":"aa"}}}`,
+		"unknown field":    `{"` + long + `":1}`,
+	} {
+		rec := postJSON(handler, body)
+		if rec.Code < 400 || rec.Code >= 500 || rec.Body.Len() > 4096 || strings.Contains(rec.Body.String(), "\ufffd") {
+			t.Errorf("%s: expected a short 4xx, got %d with %d bytes", name, rec.Code, rec.Body.Len())
+		}
+	}
+	rec := postMultipart(t, handler, "/v1/submissions", func(mw *multipart.Writer) { _ = mw.WriteField(long, "1") })
+	if rec.Code != http.StatusBadRequest || rec.Body.Len() > 4096 {
+		t.Errorf("multipart field: expected a short 400, got %d with %d bytes", rec.Code, rec.Body.Len())
+	}
+}

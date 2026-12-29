@@ -31,6 +31,13 @@ const publicFailureReason = "submission execution failed"
 // without a real scan.
 var ErrNoExecutor = errors.New("no provider adapters are configured")
 
+// errExcludedByPolicy is the outcome when an adapter supports the artifact but
+// the policy selects none of them. The artifact itself is fine.
+var errExcludedByPolicy = errors.New(policyExcludedReason)
+
+// policyExcludedReason is the public "error" text for errExcludedByPolicy.
+const policyExcludedReason = "the policy selects no provider that supports this artifact"
+
 // noExecutorReason is the public "error" text for ErrNoExecutor. It names no
 // internal detail, so it is safe to show to a client.
 const noExecutorReason = "no provider adapters are configured; the artifact was not scanned"
@@ -52,13 +59,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	sub.AggregateReport = nil
 	sub.PolicyReport = nil
 
-	maxDur := o.maxExecutionDuration
-	if maxDur <= 0 {
-		maxDur = DefaultMaxExecutionDuration
-	}
-	if polDef := o.policyFor(sub).Definition(); polDef.ParsedDeadline > 0 && polDef.ParsedDeadline < maxDur {
-		maxDur = polDef.ParsedDeadline
-	}
+	maxDur := o.executionLimit(o.policyFor(sub).Definition())
 
 	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)
 	var leaseLost atomic.Bool
@@ -134,12 +135,28 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		// outcomeFailed. It is the default so that an outcome this switch
 		// does not know also fails closed.
 		log.Error("submission execution failed", "error", hookErr)
-		reason := api.ReasonAllProvidersFailed
-		if isUnsupportedInputError(hookErr) {
+		reason, publicErr := api.ReasonAllProvidersFailed, publicFailureReason
+		switch {
+		case errors.Is(hookErr, errExcludedByPolicy):
+			reason, publicErr = api.ReasonNoProvidersConfigured, policyExcludedReason
+		case isUnsupportedInputError(hookErr):
 			reason = api.ReasonUnsupportedArtifact
 		}
-		o.failSubmission(&sub, reason, publicFailureReason)
+		o.failSubmission(&sub, reason, publicErr)
 	}
+}
+
+// executionLimit returns how long one attempt may run: the policy's
+// evaluationDeadline, but never longer than the gateway's own limit.
+func (o *Orchestrator) executionLimit(polDef api.PolicyDefinition) time.Duration {
+	limit := o.maxExecutionDuration
+	if limit <= 0 {
+		limit = DefaultMaxExecutionDuration
+	}
+	if polDef.ParsedDeadline > 0 {
+		limit = min(limit, polDef.ParsedDeadline)
+	}
+	return limit
 }
 
 // maxBackoffDoublings caps the exponential retry delay at 64 times the base
