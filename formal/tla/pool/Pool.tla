@@ -337,6 +337,11 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 NoStrandedWork ==
     \A r \in Rows : (status[r] = "queued" /\ ~stopClosed) ~> (status[r] # "queued" \/ stopClosed)
 
+\* Rule 1 for one row. No action treats a row differently because of its
+\* number, so this stands for every row and is much cheaper to check.
+FirstRowNotStranded ==
+    (status[1] = "queued" /\ ~stopClosed) ~> (status[1] # "queued" \/ stopClosed)
+
 \* Rule 2, QuietAfterShutdown. Once ShutdownWithContext returns, no worker
 \* runs an attempt and none can claim again. Harm if broken: server.Shutdown
 \* closes the store next, so a late attempt's final write is lost and a

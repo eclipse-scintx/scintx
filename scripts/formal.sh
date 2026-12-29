@@ -5,9 +5,10 @@
 
 # Model-check the TLA+ models in formal/tla with TLC.
 # Usage: ./scripts/formal.sh [MODEL ...]    (MODEL is a folder name, such as leases)
+#        FORMAL_SLOW=1 ./scripts/formal.sh  (also run the slow/*.cfg, for minutes)
 #
-# Each model folder holds <Name>.tla, <Name>.cfg, and mutants/*.cfg.
-# <Name>.cfg must pass. Each mutant config switches off one guard of the
+# Each model folder holds <Name>.tla, <Name>*.cfg, and mutants/*.cfg.
+# Every <Name>*.cfg must pass. Each mutant config switches off one guard of the
 # real code, and must fail on the rule named on its "\* expect:" line.
 # A check that never fails proves nothing, so a mutant that passes fails
 # this script.
@@ -43,12 +44,14 @@ fetch_tlc() {
 }
 
 # run_tlc SPEC CFG OUT: runs TLC in the model folder and writes its output to OUT.
+# "-lncheck final" checks temporal rules once, on the full state graph, instead
+# of again and again while the graph grows.
 run_tlc() {
   local spec="$1" cfg="$2" out="$3" meta
   meta="$(mktemp -d)"
   (cd "$(dirname "${spec}")" &&
     "${JAVA}" -XX:+UseParallelGC -cp "$(native_path "${TLC_JAR}")" tlc2.TLC \
-      -workers auto -metadir "$(native_path "${meta}")" \
+      -workers auto -lncheck final -metadir "$(native_path "${meta}")" \
       -config "$(native_path "${cfg}")" "$(basename "${spec}")") >"${out}" 2>&1 || true
   rm -rf "${meta}"
 }
@@ -74,15 +77,22 @@ check_model() {
   [[ -n "${spec}" ]] || die "${dir} has no .tla model"
   out="$(mktemp)"
 
-  run_tlc "${spec}" "${spec%.tla}.cfg" "${out}"
-  rule="$(broken_rule "${out}")"
-  if [[ -z "${rule}" ]]; then
-    log "${name}: every rule holds ($(sed -n 's/^\([0-9,]*\) states generated.*/\1/p' "${out}" | tail -1) states)"
-  else
-    log "${name}: ${rule} breaks. TLC output:"
-    cat "${out}" >&2
-    failed=1
+  local cfg cfgs=("${spec%.tla}"*.cfg)
+  if [[ "${FORMAL_SLOW:-}" == "1" && -d "${dir}/slow" ]]; then
+    cfgs+=("${dir}"/slow/*.cfg)
   fi
+  for cfg in "${cfgs[@]}"; do
+    [[ -f "${cfg}" ]] || die "${dir} has no config for ${spec}"
+    run_tlc "${spec}" "${cfg}" "${out}"
+    rule="$(broken_rule "${out}")"
+    if [[ -z "${rule}" ]]; then
+      log "${name}/$(basename "${cfg}" .cfg): every rule holds ($(sed -n 's/^\([0-9,]*\) states generated.*/\1/p' "${out}" | tail -1) states)"
+    else
+      log "${name}/$(basename "${cfg}" .cfg): ${rule} breaks. TLC output:"
+      cat "${out}" >&2
+      failed=1
+    fi
+  done
 
   local mutant expect
   for mutant in "${dir}"/mutants/*.cfg; do
