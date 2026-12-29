@@ -30,10 +30,10 @@ CONSTANTS
 \* Guards of the real code. Each is TRUE in Content.cfg. A mutant config
 \* turns one off to show that a rule depends on it.
 CONSTANTS
-  CommitBeforePut,           \* submit.go:SubmitWithContent commits the blob before PutSubmission
-  KeepsBytesAfterPutError,   \* submit.go:SubmitWithContent leaves the blob to the sweeper when PutSubmission fails
+  CommitBeforePut,           \* submit.go:SubmitWithPolicy commits the blob before PutSubmission
+  KeepsBytesAfterPutError,   \* submit.go:SubmitWithPolicy leaves the blob to the sweeper when PutSubmission fails
   CommitStartsGrace,         \* file_upload.go:Commit sets the blob's mtime to the commit time
-  RowWriteEndsBeforeGrace,   \* submit.go:SubmitWithContent bounds PutSubmission by rowWriteTimeout, below orphanGrace
+  RowWriteEndsBeforeGrace,   \* submit.go:SubmitWithPolicy bounds PutSubmission by rowWriteTimeout, below orphanGrace
   DeleteAfterTerminalSave,   \* outcome.go: deleteContent runs only after the terminal save succeeded
   SweepWaitsForGrace,        \* blob_sweep.go:blobIsNeeded keeps a row-less blob younger than orphanGrace
   SweepKeepsOnLookupError,   \* blob_sweep.go:blobIsNeeded keeps the blob when GetSubmission fails
@@ -104,7 +104,7 @@ Init ==
 \* The HTTP handler.
 
 \* The body or the artifact is bad, or the client went away. The deferred
-\* Discard in parseMultipartSubmission, or the one in SubmitWithContent
+\* Discard in parseMultipartSubmission, or the one in SubmitWithPolicy
 \* after ValidateAndNormalizeArtifact fails, removes the staging file.
 RejectUpload ==
   /\ hpc \in {"uploading", "parsed"}
@@ -112,7 +112,7 @@ RejectUpload ==
   /\ staging' = FALSE
   /\ UNCHANGED <<stagingStale, blob, blobOld, row, counted, wpc, spc, openedMissing>>
 
-\* NextPart returns io.EOF and SubmitWithContent has validated the artifact.
+\* NextPart returns io.EOF and SubmitWithPolicy has validated the artifact.
 FinishUpload ==
   /\ hpc = "uploading"
   /\ hpc' = "parsed"
@@ -140,7 +140,7 @@ CommitFails ==
   /\ staging' \in BOOLEAN
   /\ UNCHANGED <<stagingStale, blob, blobOld, row, counted, wpc, spc, openedMissing>>
 
-\* submit.go:SubmitWithContent, PutSubmission (insertAccepted) succeeds.
+\* submit.go:SubmitWithPolicy, PutSubmission (insertAccepted) succeeds.
 PutLands ==
   /\ hpc = beforePut
   /\ hpc' = afterPut
@@ -161,7 +161,7 @@ PutLandsButErrs ==
   /\ row' = "accepted"
   /\ UNCHANGED <<staging, stagingStale, blob, blobOld, counted, wpc, spc, openedMissing>>
 
-\* SubmitWithContent answers 500 after the PutSubmission error and leaves the
+\* SubmitWithPolicy answers 500 after the PutSubmission error and leaves the
 \* blob to the sweeper, because the row may have landed. Its deferred Discard
 \* removes a staging file not yet committed.
 AnswerPutError ==

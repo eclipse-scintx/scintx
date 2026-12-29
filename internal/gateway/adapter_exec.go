@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -62,12 +63,16 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 	}
 
 	runs := make([]adapterRun, len(matched))
+	// Read the runs of earlier attempts before any provider starts. Read inside
+	// the loop, a run that just finished could stand in for another adapter with
+	// the same slug, which would then never run.
+	earlier := o.settledRunsOf(sub.ID)
 	var wg sync.WaitGroup
 	for i, prov := range matched {
 		desc := prov.Descriptor()
 		slug := desc.Slug
 		reqCaps := matchedCapabilities(desc, polDef)
-		if prev, ok := o.settledRun(sub.ID, slug); ok {
+		if prev, ok := earlier[slug]; ok {
 			runs[i] = prev
 			continue
 		}
@@ -279,29 +284,46 @@ func (o *Orchestrator) prepareAdapterArtifact(sub *api.Submission) (adapter.Arti
 	}
 }
 
-func (o *Orchestrator) settledRun(submissionID, slug string) (adapterRun, bool) {
+// settledSubmission holds the settled provider runs of one submission between
+// its attempts, so that a retry asks only the providers that failed.
+type settledSubmission struct {
+	bySlug  map[string]adapterRun
+	savedAt time.Time // of the latest run
+}
+
+// settledRunTTL is how long settled runs wait for the next attempt. This
+// gateway forgets them when it ends the submission, but it is never told when
+// another gateway does. The TTL is well above every retry delay. Losing an
+// entry too early only repeats a provider call.
+const settledRunTTL = time.Hour
+
+// settledRunsOf returns a copy of the settled runs of a submission, by slug.
+func (o *Orchestrator) settledRunsOf(submissionID string) map[string]adapterRun {
 	o.settledMu.Lock()
 	defer o.settledMu.Unlock()
-	bySlug := o.settledRuns[submissionID]
-	if bySlug == nil {
-		return adapterRun{}, false
+	if settled := o.settledRuns[submissionID]; settled != nil {
+		return maps.Clone(settled.bySlug)
 	}
-	run, ok := bySlug[slug]
-	return run, ok
+	return nil
 }
 
 func (o *Orchestrator) saveSettledRun(submissionID, slug string, run adapterRun) {
 	o.settledMu.Lock()
 	defer o.settledMu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(o.settledRuns, func(_ string, s *settledSubmission) bool {
+		return now.Sub(s.savedAt) > settledRunTTL
+	})
 	if o.settledRuns == nil {
-		o.settledRuns = make(map[string]map[string]adapterRun)
+		o.settledRuns = make(map[string]*settledSubmission)
 	}
-	bySlug := o.settledRuns[submissionID]
-	if bySlug == nil {
-		bySlug = make(map[string]adapterRun)
-		o.settledRuns[submissionID] = bySlug
+	settled := o.settledRuns[submissionID]
+	if settled == nil {
+		settled = &settledSubmission{bySlug: make(map[string]adapterRun)}
+		o.settledRuns[submissionID] = settled
 	}
-	bySlug[slug] = run
+	settled.bySlug[slug] = run
+	settled.savedAt = now
 }
 
 func (o *Orchestrator) clearSettledRuns(submissionID string) {

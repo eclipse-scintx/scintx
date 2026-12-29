@@ -69,7 +69,7 @@ CVSS v2.0 defines no qualitative ratings. SCINTX rates a v2.0 score on the same 
 
 A score given as a number must be a plain decimal from 0 to 10. `NaN`, `Inf`, and exponent or hexadecimal spellings are refused.
 
-**How this is proven.** `adapter/cvss_test.go` and `adapter/cvss_v4_test.go` check the worked examples of the specifications, the rules above, and each refused form. On 2026-11-28 the equations were also compared with the 878,034 reference vectors of Red Hat's [`cvss`](https://github.com/RedHatProductSecurity/cvss) library: the Base, Temporal, and Environmental scores for v2.0, v3.0, and v3.1, and the score for v4.0. Every score matched. Those vectors are under the LGPL, so they are not stored in this repository.
+**How this is proven.** `adapter/cvss_test.go` and `adapter/cvss_v4_test.go` check the worked examples of the specifications, the rules above, and each refused form. On 2026-11-28 the equations were also compared with the 878,034 reference vectors of Red Hat's [`cvss`](https://github.com/RedHatProductSecurity/cvss) library: the Base, Temporal, and Environmental scores for v2.0, v3.0, and v3.1, and the score for v4.0. Every score matched. Those vectors are under the LGPL, so they are not stored in this repository. `adapter/testdata/cvss_v4_reference.txt` holds our own random v4.0 vectors, at least one for each of the 270 MacroVectors, with the scores that library computes for them.
 
 ---
 

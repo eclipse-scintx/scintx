@@ -20,7 +20,7 @@ CONSTANTS
     \* Guards of the real code. Pool.cfg sets each one TRUE. A mutant sets one FALSE.
     StopCheckGuard,     \* worker.go claimAndExecuteOne: select on o.stopCh first
     CascadeWake,        \* worker.go claimAndExecuteOne: o.signalWake() after a claim
-    SubmitWake,         \* submit.go SubmitWithContent: o.signalWake() after PutSubmission
+    SubmitWake,         \* submit.go SubmitWithPolicy: o.signalWake() after PutSubmission
     PollWake,           \* worker.go pollLoop: o.signalWake() on ticker.C
     PollStopCase,       \* worker.go pollLoop: case <-o.stopCh
     WorkerStopCase,     \* worker.go workerLoop: case <-o.stopCh
@@ -220,7 +220,7 @@ SweeperExits ==
     /\ sweeper' = "exited"
     /\ UNCHANGED <<status, pc, runs, sawStop, wake, started, signalPending, announced, poll, sh>>
 
-\* submit.go SubmitWithContent: o.store.PutSubmission stores an accepted row.
+\* submit.go SubmitWithPolicy: o.store.PutSubmission stores an accepted row.
 SubmitStores(r) ==
     /\ status[r] = "empty"
     /\ ~signalPending[r]
@@ -229,7 +229,7 @@ SubmitStores(r) ==
     /\ announced' = [announced EXCEPT ![r] = TRUE]
     /\ UNCHANGED <<pc, runs, sawStop, wake, started, poll, sweeper, sh>>
 
-\* submit.go SubmitWithContent: o.signalWake() after PutSubmission.
+\* submit.go SubmitWithPolicy: o.signalWake() after PutSubmission.
 SubmitWakes(r) ==
     /\ signalPending[r]
     /\ signalPending' = [signalPending EXCEPT ![r] = FALSE]

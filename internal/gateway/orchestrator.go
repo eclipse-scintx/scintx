@@ -57,7 +57,7 @@ type Orchestrator struct {
 	inFlight        atomic.Int32
 	lastClaimErrLog atomic.Int64
 	settledMu       sync.Mutex
-	settledRuns     map[string]map[string]adapterRun
+	settledRuns     map[string]*settledSubmission
 }
 
 // HasExecutor reports whether an execution hook or provider adapter is installed.

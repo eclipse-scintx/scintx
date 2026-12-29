@@ -109,7 +109,9 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		timedOut:          timedOut,
 		attemptsExhausted: sub.AttemptsExhausted(o.maxAttempts),
 	})
-	if outcome != outcomeRetry && outcome != outcomeShutdown && outcome != outcomeLeaseLost {
+	// Only a retry needs the settled runs. After a shutdown or a lost lease,
+	// the next attempt may run on another gateway.
+	if outcome != outcomeRetry {
 		o.clearSettledRuns(sub.ID)
 	}
 	switch outcome {
