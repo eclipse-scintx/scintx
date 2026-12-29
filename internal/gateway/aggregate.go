@@ -32,6 +32,7 @@ func (o *Orchestrator) finalizeTerminalReports(sub *api.Submission) {
 // finalizeExhausted completes a submission that fails at claim time because no
 // attempt is left.
 func (o *Orchestrator) finalizeExhausted(sub *api.Submission) {
+	o.clearSettledRuns(sub.ID)
 	policy.FinalizeDefault(sub, o.gatewayInfo(), o.executionLimit(o.policyFor(*sub).Definition()))
 }
 

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,4 +286,69 @@ func TestDescribeStorage(t *testing.T) {
 			t.Errorf("DescribeStorage(%q) = %q, %q, want %q", dsn, driver, location, want)
 		}
 	}
+}
+
+// Settled provider runs wait in memory for a retry. They must not stay when
+// another gateway ends the submission, because this one is never told.
+func TestSettledRunsAreForgotten(t *testing.T) {
+	entry := func(o *Orchestrator, id string) bool { _, ok := o.settledRun(id, "osv"); return ok }
+
+	t.Run("after a retry time with no next attempt", func(t *testing.T) {
+		o := &Orchestrator{}
+		o.saveSettledRun("old", "osv", adapterRun{})
+		o.saveSettledRun("recent", "osv", adapterRun{})
+		o.settledRuns["old"].savedAt = time.Now().Add(-settledRunTTL - time.Second)
+		o.saveSettledRun("new", "osv", adapterRun{})
+		if entry(o, "old") || !entry(o, "recent") || !entry(o, "new") {
+			t.Fatalf("kept %v, want recent and new", o.settledRuns)
+		}
+	})
+	t.Run("when the attempts run out", func(t *testing.T) {
+		o := &Orchestrator{}
+		o.saveSettledRun("s", "osv", adapterRun{})
+		o.finalizeExhausted(&api.Submission{ID: "s"})
+		if entry(o, "s") {
+			t.Fatal("kept the runs of a finished submission")
+		}
+	})
+	t.Run("when the lease is lost", func(t *testing.T) {
+		// OSV answers at once. OSS Index hangs, so the scan is still running
+		// when the first renewal finds a newer attempt.
+		hang := make(chan struct{})
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/query" {
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			<-hang
+		}))
+		defer upstream.Close()
+		defer close(hang)
+		renewed, answer := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		store := faultyStore{Store: NewMemoryStore(), renew: func(context.Context) error {
+			once.Do(func() { close(renewed) })
+			<-answer
+			return ErrStaleAttempt
+		}}
+		orch := newOrchestrator(config.Default(), store, func(o *Orchestrator) {
+			o.adapters = []adapter.ProviderAdapter{
+				osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client()),
+				ossindex.NewAdapter(ossindex.Config{BaseURL: upstream.URL, Token: "t"}, upstream.Client()),
+			}
+			o.leaseDuration = 900 * time.Millisecond
+			o.pollInterval = time.Hour
+		})
+		sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"})
+		<-renewed
+		kept := entry(orch, sub.ID)
+		close(answer)
+		orch.Shutdown() // Waits for the scan to stop.
+		if !kept {
+			t.Fatal("the OSV run was never kept, so this test shows nothing")
+		}
+		if entry(orch, sub.ID) {
+			t.Fatal("kept the runs of a submission that another worker owns")
+		}
+	})
 }

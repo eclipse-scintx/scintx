@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -279,29 +280,47 @@ func (o *Orchestrator) prepareAdapterArtifact(sub *api.Submission) (adapter.Arti
 	}
 }
 
+// settledSubmission holds the settled provider runs of one submission between
+// its attempts, so that a retry asks only the providers that failed.
+type settledSubmission struct {
+	bySlug  map[string]adapterRun
+	savedAt time.Time // of the latest run
+}
+
+// settledRunTTL is how long settled runs wait for the next attempt. This
+// gateway forgets them when it ends the submission, but it is never told when
+// another gateway does. The TTL is well above every retry delay. Losing an
+// entry too early only repeats a provider call.
+const settledRunTTL = time.Hour
+
 func (o *Orchestrator) settledRun(submissionID, slug string) (adapterRun, bool) {
 	o.settledMu.Lock()
 	defer o.settledMu.Unlock()
-	bySlug := o.settledRuns[submissionID]
-	if bySlug == nil {
+	settled := o.settledRuns[submissionID]
+	if settled == nil {
 		return adapterRun{}, false
 	}
-	run, ok := bySlug[slug]
+	run, ok := settled.bySlug[slug]
 	return run, ok
 }
 
 func (o *Orchestrator) saveSettledRun(submissionID, slug string, run adapterRun) {
 	o.settledMu.Lock()
 	defer o.settledMu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(o.settledRuns, func(_ string, s *settledSubmission) bool {
+		return now.Sub(s.savedAt) > settledRunTTL
+	})
 	if o.settledRuns == nil {
-		o.settledRuns = make(map[string]map[string]adapterRun)
+		o.settledRuns = make(map[string]*settledSubmission)
 	}
-	bySlug := o.settledRuns[submissionID]
-	if bySlug == nil {
-		bySlug = make(map[string]adapterRun)
-		o.settledRuns[submissionID] = bySlug
+	settled := o.settledRuns[submissionID]
+	if settled == nil {
+		settled = &settledSubmission{bySlug: make(map[string]adapterRun)}
+		o.settledRuns[submissionID] = settled
 	}
-	bySlug[slug] = run
+	settled.bySlug[slug] = run
+	settled.savedAt = now
 }
 
 func (o *Orchestrator) clearSettledRuns(submissionID string) {
