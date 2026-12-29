@@ -45,7 +45,7 @@ func runStoreContract(t *testing.T, store Store) {
 	}
 	claim := func(t *testing.T, at time.Time) (api.Submission, bool) {
 		t.Helper()
-		sub, ok, err := store.ClaimNextSubmission(ctx, at, time.Minute, contractMaxAttempts)
+		sub, ok, err := store.ClaimNextSubmission(ctx, at, time.Minute, contractMaxAttempts, api.GatewayInfo{})
 		if err != nil {
 			t.Fatalf("ClaimNextSubmission failed: %v", err)
 		}

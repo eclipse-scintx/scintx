@@ -153,6 +153,14 @@ func TestSubmissionAndStatus(t *testing.T) {
 		if badPolRec.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("expected 422 for unknown policy id, got %d: %s", badPolRec.Code, badPolRec.Body.String())
 		}
+		if !strings.Contains(badPolRec.Body.String(), "unknown-policy") {
+			t.Fatalf("expected the error to name the unknown policy, got %s", badPolRec.Body.String())
+		}
+		// The error must not send a huge value back to the client.
+		longPolRec := postJSON(osvHandler, `{"artifact":{"purl":"pkg:npm/lodash@4.17.20"},"policy":"`+strings.Repeat("x", 100_000)+`"}`)
+		if longPolRec.Code != http.StatusUnprocessableEntity || longPolRec.Body.Len() > 1024 {
+			t.Fatalf("expected a short 422 for a long policy id, got %d with %d bytes", longPolRec.Code, longPolRec.Body.Len())
+		}
 	})
 
 	// The ID format is checked first, so a malformed ID never reaches the

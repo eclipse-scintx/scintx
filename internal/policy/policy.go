@@ -185,7 +185,8 @@ func (c *Catalog) Resolve(id string) (*Policy, error) {
 	if pol, ok := c.policies[target]; ok {
 		return pol, nil
 	}
-	return nil, fmt.Errorf("%w: unknown policy %q", api.ErrValidation, target)
+	// The ID comes from the client, so the message quotes at most 64 characters.
+	return nil, fmt.Errorf("%w: unknown policy %.64q", api.ErrValidation, target)
 }
 
 // Definition returns the underlying PolicyDefinition.
@@ -524,8 +525,8 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 
 // FinalizeDefault populates AggregateReport, PolicyReport, EvidenceStatus,
 // PolicyVerdict, and ProviderSummary on sub when a submission fails at claim
-// time due to exhausted attempts.
-func FinalizeDefault(sub *api.Submission) {
+// time due to exhausted attempts. gw names the gateway that failed it.
+func FinalizeDefault(sub *api.Submission, gw api.GatewayInfo) {
 	pol := Default()
 	def := pol.Definition()
 	if sub.Policy == nil {
@@ -540,14 +541,7 @@ func FinalizeDefault(sub *api.Submission) {
 				AcceptedAt: sub.AcceptedAt,
 			},
 			Artifact: sub.Artifact,
-			Gateway: api.GatewayInfo{
-				InstanceID: "gateway-001",
-				Version:    "0.1.0",
-				Configuration: api.GatewayConfigRef{
-					Revision:    "default",
-					SnapshotRef: "config-snapshot-default",
-				},
-			},
+			Gateway:  gw,
 			Policy: api.PolicySummary{
 				ID:                   sub.Policy.ID,
 				Version:              sub.Policy.Version,
