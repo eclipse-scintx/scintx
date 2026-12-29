@@ -67,12 +67,12 @@ const (
 // "accepted" or "running" state whose lease is unset or expired (lease_until <= now).
 // Fresh submissions (lower attempts) are prioritized ahead of retries so
 // transient retries never head-of-line block new submissions.
-func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, error) {
+func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, bool, error) {
 	if maxAttempts <= 0 {
 		maxAttempts = DefaultMaxAttempts
 	}
 	for {
-		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts)
+		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts, gw)
 		switch {
 		case err != nil:
 			return api.Submission{}, false, err
@@ -88,7 +88,7 @@ func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, lease
 
 // claimOneCandidate looks at the single best candidate row. The submission
 // it returns is only set for candidateClaimed.
-func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, claimResult, error) {
+func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, claimResult, error) {
 	// recordedAt goes into the submission's own timestamps. The lease does
 	// not use it (see leaseArg).
 	recordedAt := now.UTC()
@@ -128,7 +128,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 			return api.Submission{}, queueEmpty, err
 		}
-		policy.FinalizeDefault(&sub)
+		policy.FinalizeDefault(&sub, gw)
 		newLease = ""
 		completedAt = sql.NullString{
 			String: formatTimestampUTC(*sub.CompletedAt),

@@ -68,7 +68,10 @@ type Store interface {
 	PutSubmission(ctx context.Context, sub api.Submission) error
 	// ClaimNextSubmission atomically claims the next eligible submission whose
 	// status is "accepted" or "running" with an expired (or unset) lease.
-	ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, error)
+	//
+	// A submission with no attempt left fails here instead. gw names the
+	// gateway in the reports written for it.
+	ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, bool, error)
 	// RenewLease extends the lease_until timestamp for an in-flight "running"
 	// submission owned by the given attempt number.
 	//

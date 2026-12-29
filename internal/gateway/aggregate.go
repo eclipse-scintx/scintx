@@ -28,7 +28,8 @@ func (o *Orchestrator) finalizeTerminalReports(sub *api.Submission) {
 	sub.PolicyVerdict = sub.PolicyReport.PolicyVerdict
 }
 
-func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.PolicyDefinition) *api.AggregateReport {
+// gatewayInfo identifies this gateway in the reports it writes.
+func (o *Orchestrator) gatewayInfo() api.GatewayInfo {
 	var instanceID, version, revision string
 	if o.cfg != nil {
 		instanceID = o.cfg.Gateway.InstanceID
@@ -44,7 +45,17 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 	if revision == "" {
 		revision = "default"
 	}
+	return api.GatewayInfo{
+		InstanceID: instanceID,
+		Version:    version,
+		Configuration: api.GatewayConfigRef{
+			Revision:    revision,
+			SnapshotRef: "config-snapshot-" + revision,
+		},
+	}
+}
 
+func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.PolicyDefinition) *api.AggregateReport {
 	artIn, inputType := o.prepareAdapterArtifact(&sub)
 	artIn.OpenContent = nil
 
@@ -113,14 +124,7 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 			AcceptedAt: sub.AcceptedAt,
 		},
 		Artifact: sub.Artifact,
-		Gateway: api.GatewayInfo{
-			InstanceID: instanceID,
-			Version:    version,
-			Configuration: api.GatewayConfigRef{
-				Revision:    revision,
-				SnapshotRef: "config-snapshot-" + revision,
-			},
-		},
+		Gateway:  o.gatewayInfo(),
 		Policy: api.PolicySummary{
 			ID:                   polDef.ID,
 			Version:              polDef.Version,

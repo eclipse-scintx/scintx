@@ -44,7 +44,7 @@ func TestSQLStoreLeaseRecoveryAndAttemptCap(t *testing.T) {
 		t.Fatal("expected duplicate submission ID creation to fail closed")
 	}
 
-	claimed, ok, err := store1.ClaimNextSubmission(ctx, now, crashedLease, DefaultMaxAttempts)
+	claimed, ok, err := store1.ClaimNextSubmission(ctx, now, crashedLease, DefaultMaxAttempts, api.GatewayInfo{})
 	if err != nil || !ok {
 		t.Fatalf("ClaimNextSubmission(1) failed: err=%v ok=%v", err, ok)
 	}
@@ -52,7 +52,7 @@ func TestSQLStoreLeaseRecoveryAndAttemptCap(t *testing.T) {
 		t.Fatalf("expected running with attempts=1, got %+v", claimed)
 	}
 
-	if _, ok, err := store1.ClaimNextSubmission(ctx, now.Add(crashedLease/5), crashedLease, DefaultMaxAttempts); err != nil || ok {
+	if _, ok, err := store1.ClaimNextSubmission(ctx, now.Add(crashedLease/5), crashedLease, DefaultMaxAttempts, api.GatewayInfo{}); err != nil || ok {
 		t.Fatalf("expected active lease to prevent premature claim, got ok=%v err=%v", ok, err)
 	}
 	if err := store1.Close(); err != nil {
@@ -111,11 +111,11 @@ func TestStaleAttemptIsFenced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	worker1Claim, ok, err := store.ClaimNextSubmission(ctx, now, shortLease, DefaultMaxAttempts)
+	worker1Claim, ok, err := store.ClaimNextSubmission(ctx, now, shortLease, DefaultMaxAttempts, api.GatewayInfo{})
 	if err != nil || !ok || worker1Claim.Attempts != 1 {
 		t.Fatalf("worker1 claim failed: ok=%v err=%v", ok, err)
 	}
-	worker2Claim, ok, err := store.ClaimNextSubmission(ctx, afterExpiry, longLease, DefaultMaxAttempts)
+	worker2Claim, ok, err := store.ClaimNextSubmission(ctx, afterExpiry, longLease, DefaultMaxAttempts, api.GatewayInfo{})
 	if err != nil || !ok || worker2Claim.Attempts != 2 {
 		t.Fatalf("worker2 claim failed: ok=%v err=%v", ok, err)
 	}

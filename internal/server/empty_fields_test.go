@@ -53,6 +53,9 @@ func TestJSONRejectsEmptyArtifactFields(t *testing.T) {
 		"empty digest object next to purl": `{"artifact":{"purl":"pkg:npm/x@1.0.0","digest":{}}}`,
 		"null artifact":                    `{"artifact":null}`,
 		"no artifact":                      `{}`,
+		"empty policy":                     `{"artifact":{"purl":"pkg:npm/x@1.0.0"},"policy":""}`,
+		// Go matches JSON keys without regard to case, so this is "policy" too.
+		"empty policy in other case": `{"artifact":{"purl":"pkg:npm/x@1.0.0"},"Policy":""}`,
 	}
 	for name, body := range rejected {
 		if rec := postJSON(handler, body); rec.Code != http.StatusUnprocessableEntity {

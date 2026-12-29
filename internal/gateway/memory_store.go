@@ -78,7 +78,7 @@ func (s *MemoryStore) PutSubmission(_ context.Context, sub api.Submission) error
 // ClaimNextSubmission atomically claims the next eligible submission from the
 // active pending set. Fresh submissions (fewer attempts) are prioritized ahead
 // of retries, and ties are broken by AcceptedAt FIFO order.
-func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, error) {
+func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, gw api.GatewayInfo) (api.Submission, bool, error) {
 	if maxAttempts <= 0 {
 		maxAttempts = DefaultMaxAttempts
 	}
@@ -122,7 +122,7 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 			if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 				return api.Submission{}, false, err
 			}
-			policy.FinalizeDefault(&sub)
+			policy.FinalizeDefault(&sub, gw)
 			s.submissions[bestID] = memoryEntry{sub: sub}
 			delete(s.pending, bestID)
 			continue

@@ -135,6 +135,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   policy evaluation. Earlier the run was ignored, so a `partial` submission
   could end as `satisfied` with `complete` evidence. Under
   `baseline-security` it now ends as `violated` by `provider-run-incomplete`.
+- The aggregate report of a submission that fails with
+  `max_attempts_exceeded` names the gateway that wrote it, not a fixed
+  `gateway-001`.
+- An empty `policy` is refused with `422` in any letter case (`"Policy": ""`
+  used to select the default policy), and the error for an unknown policy
+  quotes at most 64 characters of it.
 
 ### Security
 

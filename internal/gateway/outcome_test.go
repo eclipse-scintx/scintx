@@ -199,7 +199,7 @@ func TestRunningRowsNeverPersistUncommittedReports(t *testing.T) {
 	now := time.Now().UTC()
 	sub := api.Submission{SchemaVersion: api.SchemaVersionV1, ID: api.NewID("submission"), Status: api.SubmissionAccepted, AcceptedAt: now, Artifact: api.ArtifactInput{PURL: "pkg:npm/a@1.0.0"}}
 	_ = store.PutSubmission(context.Background(), sub)
-	claimed, _, _ := store.ClaimNextSubmission(context.Background(), now, time.Minute, 3)
+	claimed, _, _ := store.ClaimNextSubmission(context.Background(), now, time.Minute, 3, api.GatewayInfo{})
 	claimed.Reports = []api.ProviderReport{{Provider: "osv"}}
 	orch.scheduleRetry(claimed, ErrRetryable)
 	orch.releaseForShutdown(claimed)

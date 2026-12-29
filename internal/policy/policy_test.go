@@ -310,7 +310,7 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 			Artifact: art,
 			Policy:   &api.PolicyReportRef{ID: "custom-policy", Version: "2.0.0"},
 		}
-		FinalizeDefault(&sub)
+		FinalizeDefault(&sub, api.GatewayInfo{})
 		if sub.AggregateReport == nil || sub.AggregateReport.Policy.ID != "custom-policy" {
 			t.Fatalf("expected AggregateReport with custom-policy, got %+v", sub.AggregateReport)
 		}
