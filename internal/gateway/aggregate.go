@@ -136,6 +136,11 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 		})
 	}
 
+	deadline := polDef.ParsedDeadline
+	if deadline <= 0 {
+		deadline = o.executionLimit(polDef) // The policy is not loaded.
+	}
+
 	reports := sub.Reports
 	if reports == nil {
 		reports = []api.ProviderReport{}
@@ -154,7 +159,7 @@ func (o *Orchestrator) buildAggregateReport(sub api.Submission, polDef api.Polic
 			ID:                   polDef.ID,
 			Version:              polDef.Version,
 			Capabilities:         polDef.Capabilities,
-			EvaluationDeadlineMs: o.executionLimit(polDef).Milliseconds(),
+			EvaluationDeadlineMs: deadline.Milliseconds(),
 		},
 		Providers:       selections,
 		ProviderRuns:    runs,

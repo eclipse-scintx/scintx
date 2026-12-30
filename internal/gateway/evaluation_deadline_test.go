@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,6 +102,65 @@ func TestEvaluationDeadlineCoversEveryAttempt(t *testing.T) {
 		got := waitForStatus(t, store, submit(t, orch).ID, api.SubmissionPartial)
 		if got.Attempts != 1 || got.Reason != api.ReasonPartialProviderFailure || got.ProviderSummary.Completed != 1 {
 			t.Fatalf("attempts=%d reason=%q summary=%+v, want one attempt that keeps the OSV report", got.Attempts, got.Reason, got.ProviderSummary)
+		}
+	})
+
+	t.Run("a long Retry-After does not cancel the retry of another provider", func(t *testing.T) {
+		var osvCalls, ossCalls atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/query" {
+				// This wait still fits now, but not once OSV has answered.
+				ossCalls.Add(1)
+				w.Header().Set("Retry-After", "3599")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			if osvCalls.Add(1) == 1 {
+				time.Sleep(1200 * time.Millisecond)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer upstream.Close()
+		store := NewMemoryStore()
+		orch := newOrchestrator(config.Default(), store, policies, withRetryBackoff(time.Millisecond), withPollInterval(time.Millisecond), func(o *Orchestrator) {
+			o.maxExecutionDuration = 2 * deadline
+			o.adapters = []adapter.ProviderAdapter{
+				osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client()),
+				ossindex.NewAdapter(ossindex.Config{BaseURL: upstream.URL, Token: "t"}, upstream.Client()),
+			}
+		})
+		defer orch.Shutdown()
+		got := waitForStatus(t, store, submit(t, orch).ID, api.SubmissionPartial)
+		if got.Attempts != 2 || got.ProviderSummary.Completed != 1 {
+			t.Errorf("attempts=%d summary=%+v, want OSV to answer on the second attempt", got.Attempts, got.ProviderSummary)
+		}
+		if n := ossCalls.Load(); n != 1 {
+			t.Errorf("OSS Index was asked %d times, although it asked to wait", n)
+		}
+		if e := vulnCheck(got.Reports[1]).Error; e == nil || e.Code != api.ErrRateLimited || e.Retryable {
+			t.Errorf("OSS Index error %+v, want a final rate_limited", e)
+		}
+	})
+
+	t.Run("an unsupported artifact keeps its reason after the deadline", func(t *testing.T) {
+		store := NewMemoryStore()
+		sub := api.Submission{
+			SchemaVersion: api.SchemaVersionV1, ID: api.NewID("submission"), Status: api.SubmissionAccepted,
+			AcceptedAt: time.Now().Add(-2 * deadline).UTC(), Policy: &api.PolicyReportRef{ID: "hour", Version: "1.0.0"},
+			Artifact: api.ArtifactInput{Digest: &api.Digest{Algorithm: "sha256", Value: strings.Repeat("a", 64)}},
+		}
+		if err := store.PutSubmission(context.Background(), sub); err != nil {
+			t.Fatal(err)
+		}
+		orch := newOrchestrator(config.Default(), store, policies, func(o *Orchestrator) {
+			o.adapters = []adapter.ProviderAdapter{osv.NewAdapter(osv.Config{}, nil)}
+		})
+		defer orch.Shutdown()
+		if got := waitForStatus(t, store, sub.ID, api.SubmissionFailed); got.Reason != api.ReasonUnsupportedArtifact {
+			t.Errorf("reason=%q, want %s", got.Reason, api.ReasonUnsupportedArtifact)
 		}
 	})
 

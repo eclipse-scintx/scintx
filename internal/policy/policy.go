@@ -442,7 +442,30 @@ func checkBelongs(capName api.Capability, chk api.Check, expr string) error {
 	return nil
 }
 
-func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
+// capabilityFindingType is the one type that the findings of a capability have.
+var capabilityFindingType = map[api.Capability]api.FindingType{
+	api.CapabilityVulnerabilities: api.FindingTypeVulnerability,
+	api.CapabilityThreats:         api.FindingTypeMalware,
+	api.CapabilityLicenses:        api.FindingTypeLicense,
+	api.CapabilityHealth:          api.FindingTypeHealth,
+	api.CapabilityIntegrity:       api.FindingTypeIntegrity,
+	api.CapabilityDependencies:    api.FindingTypeDependency,
+}
+
+// checkFindingType refuses a finding type that capName never reports, such as
+// malware under vulnerabilities. A rule that looks for it would never match,
+// and so every artifact would pass. validateRuleMap refuses an unknown capability.
+func checkFindingType(capName api.Capability, value, expr string) error {
+	if err := checkValue("type", value, findingTypeValues); err != nil {
+		return err
+	}
+	if want, ok := capabilityFindingType[capName]; ok && value != string(want) {
+		return fmt.Errorf("capability %q has no findings of type %q in expression %q (expected %q)", capName, value, expr, want)
+	}
+	return nil
+}
+
+func parseFindingAtom(capName api.Capability, raw, fullNorm string) (findingAtom, error) {
 	m := findingAtomRe.FindStringSubmatch(strings.TrimSpace(raw))
 	if m == nil {
 		return findingAtom{}, fmt.Errorf("unsupported policy expression %q", fullNorm)
@@ -456,7 +479,7 @@ func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
 	case "severity":
 		err = checkValue(field, m[3], severityValues)
 	case "type":
-		err = checkValue(field, m[3], findingTypeValues)
+		err = checkFindingType(capName, m[3], fullNorm)
 	}
 	if err != nil {
 		return findingAtom{}, err
@@ -492,7 +515,7 @@ func parseExpression(raw string) (*parsedExpr, error) {
 				}
 				atoms := make([]findingAtom, 0, len(innerParts))
 				for _, ip := range innerParts {
-					at, err := parseFindingAtom(ip, norm)
+					at, err := parseFindingAtom(api.Capability(m[1]), ip, norm)
 					if err != nil {
 						return nil, err
 					}
@@ -500,7 +523,7 @@ func parseExpression(raw string) (*parsedExpr, error) {
 				}
 				clauses = append(clauses, findingClause{negated: true, atoms: atoms})
 			} else {
-				at, err := parseFindingAtom(rc, norm)
+				at, err := parseFindingAtom(api.Capability(m[1]), rc, norm)
 				if err != nil {
 					return nil, err
 				}

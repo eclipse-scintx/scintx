@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -101,6 +102,7 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		}()
 	}
 	wg.Wait()
+	o.settleLateRetries(ctx, sub.ID, runs)
 
 	// Always attach all completed and errored ProviderReports to sub.Reports
 	// before re-panicking or returning an error so provenance is preserved on
@@ -129,6 +131,41 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		}
 	}
 	return aggErr
+}
+
+// settleLateRetries gives up on each provider whose Retry-After no longer fits
+// before the deadline of ctx. It did fit when the provider answered, but slower
+// providers used up time since. Without this, the long wait of one provider
+// would also cancel the retry of another. It must run after every provider is
+// done.
+func (o *Orchestrator) settleLateRetries(ctx context.Context, submissionID string, runs []adapterRun) {
+	for i, run := range runs {
+		var ae *adapter.AdapterError
+		if !errors.Is(run.err, ErrRetryable) || !errors.As(run.err, &ae) {
+			continue
+		}
+		final := *ae // CapRetryAfter changes its argument.
+		run.err = adapter.CapRetryAfter(ctx, &final)
+		if final.Retryable {
+			continue
+		}
+		for capName, capRep := range run.report.Capabilities {
+			for chkName, chk := range capRep.Checks {
+				if chk.Error != nil {
+					last := *chk.Error
+					last.Retryable = false
+					chk.Error = &last
+					capRep.Checks[chkName] = chk
+				}
+			}
+			run.report.Capabilities[capName] = capRep
+		}
+		runs[i] = run
+		// The provider asked for no request before then, so keep its answer.
+		if run.settled(ctx) {
+			o.saveSettledRun(submissionID, run.report.Provider, run)
+		}
+	}
 }
 
 // declaredCapabilities returns the sorted capabilities in desc that declare at

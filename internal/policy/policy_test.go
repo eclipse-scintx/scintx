@@ -215,7 +215,6 @@ func TestRuleValuesMustExist(t *testing.T) {
 	}
 	for _, tc := range []struct{ def, prop, format string }{
 		{"finding", "severity", finding(`f.severity == "%s"`)},
-		{"finding", "type", finding(`f.type == "%s"`)},
 		{"adapterError", "code", run(`r.error.code == "%s"`)},
 		{"capabilityReport", "status", run(`r.status == "%s"`)},
 		{"capabilityReport", "status", `licenses.status == "%s"`},
@@ -233,6 +232,58 @@ func TestRuleValuesMustExist(t *testing.T) {
 	for _, when := range []string{run(`r.error.code != ""`), finding(`f.id == "anything"`), finding(`f.artifact.purl == "pkg:npm/a@1"`)} {
 		if err := parse(when); err != nil {
 			t.Error(err)
+		}
+	}
+}
+
+// A finding type under the wrong capability never matches, so the gateway must
+// refuse the policy. Every type of the schema must stay usable in one place.
+func TestRuleFindingTypesMustBelongToTheirCapability(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "schema", "provider-report.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs struct {
+			Finding struct {
+				Properties struct {
+					Type struct {
+						Enum []api.FindingType `json:"enum"`
+					} `json:"type"`
+				} `json:"properties"`
+			} `json:"finding"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	types := schema.Defs.Finding.Properties.Type.Enum
+	if len(types) == 0 {
+		t.Fatal("the schema lists no finding types")
+	}
+	for _, typ := range types {
+		owners := 0
+		for capName, own := range capabilityFindingType {
+			for _, cond := range []string{`f.type == "%s"`, `f.severity == "high" && !(f.type != "%s")`} {
+				when := string(capName) + ".findings.any(f => " + strings.ReplaceAll(cond, "%s", string(typ)) + ")"
+				def := Default().def
+				def.Capabilities = []api.Capability{capName}
+				def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
+				def.Annotations = nil
+				err := Validate(&def)
+				if typ == own && err != nil {
+					t.Error(err)
+				}
+				if typ != own && (err == nil || !strings.Contains(err.Error(), "has no findings of type")) {
+					t.Errorf("%s: got error %v, want the type refused", when, err)
+				}
+			}
+			if typ == own {
+				owners++
+			}
+		}
+		if owners != 1 {
+			t.Errorf("finding type %q belongs to %d capabilities, want 1", typ, owners)
 		}
 	}
 }
@@ -629,7 +680,7 @@ func TestRuleConditions(t *testing.T) {
 		anyFinding(`f.severity != "low"`):                                                     true,
 		anyFinding(`f.severity != "high"`):                                                    false,
 		anyFinding(`f.type == "vulnerability"`):                                               true,
-		anyFinding(`f.type == "malware"`):                                                     false,
+		anyFinding(`f.type != "vulnerability"`):                                               false,
 		anyFinding(`f.id == "CVE-1"`):                                                         true,
 		anyFinding(`f.id == "CVE-2"`):                                                         false,
 		anyFinding(`f.artifact.purl == "pkg:npm/dep@1.0.0"`):                                  true,
@@ -639,7 +690,7 @@ func TestRuleConditions(t *testing.T) {
 		anyFinding(`f.severity == "low" && f.id == "CVE-1"`):                                  false,
 		anyFinding(`f.severity == "high" && !(f.id == "CVE-1")`):                              false,
 		anyFinding(`f.severity == "high" && !(f.id == "CVE-2")`):                              true,
-		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type == "malware")`):       true,
+		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type != "vulnerability")`): true,
 		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type == "vulnerability")`): false,
 		`aggregateReport.providerRuns.any(r => r.error.code == "rate_limited")`:               true,
 		`aggregateReport.providerRuns.any(r => r.error.code == "provider_timeout")`:           false,

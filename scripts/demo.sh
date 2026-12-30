@@ -172,6 +172,10 @@ if (( ! EXTERNAL_GATEWAY )); then
     log "mode: live providers (SCINTX_DEMO_LIVE=1), using the provider settings in the environment"
   fi
 
+  # This variable wins over SCINTX_DATABASE_URL (see start_gateway). The demo
+  # would open the caller's database and scan its waiting submissions, by
+  # default with fixtures that report unknown packages as clean.
+  unset SCINTX_DATABASE_URL_FILE
   DEMO_DB="$(mktemp -u /tmp/scintx-demo-XXXXXX.db)"
   # The demo gets its own blob directory, so it never writes into ./data/blobs.
   DEMO_BLOBS="$(mktemp -d /tmp/scintx-demo-blobs-XXXXXX)"

@@ -134,6 +134,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A policy's `evaluationDeadline` counts from the time a submission is accepted
   and covers all retries. Every attempt used to get the full time again. A retry
   that could only start after the deadline is not made.
+- A policy rule that looks for a finding type its capability never reports, such
+  as `f.type == "malware"` under `vulnerabilities`, is refused at startup. The
+  rule never matched, so it let every artifact pass.
+- `make demo` ignores `SCINTX_DATABASE_URL_FILE`. It used to open that database
+  and scan the submissions waiting there with recorded fixtures.
 - An annotation rule that could not be evaluated is listed in
   `unresolvedRules`, and the evidence is not `complete`. It used to be left out.
   It does not change the verdict, so a `satisfied` report can list one.
@@ -142,8 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A policy file with more than one YAML document is refused at startup. Only
   the first document used to be read.
 - Aggregate reports state what happened: each provider run has its own start
-  time and duration, and `evaluationDeadlineMs` is the limit the gateway
-  enforced. When the policy excludes every provider that supports an artifact,
+  time and duration, and `evaluationDeadlineMs` is the deadline of the policy.
+  When the policy excludes every provider that supports an artifact,
   the submission fails with `no_providers_configured`, not
   `unsupported_artifact`.
 - A gateway forgets the provider results it keeps between retries when another

@@ -543,8 +543,8 @@ func TestAggregateReportStatesWhatHappened(t *testing.T) {
 		if runs["osv"].DurationMs < slowBy.Milliseconds() || runs["ossindex"].DurationMs >= slowBy.Milliseconds() {
 			t.Errorf("expected only osv to take %s, got osv=%dms ossindex=%dms", slowBy, runs["osv"].DurationMs, runs["ossindex"].DurationMs)
 		}
-		if ms := got.AggregateReport.Policy.EvaluationDeadlineMs; ms != DefaultMaxExecutionDuration.Milliseconds() {
-			t.Errorf("got deadline %dms, want the enforced %s", ms, DefaultMaxExecutionDuration)
+		if ms := got.AggregateReport.Policy.EvaluationDeadlineMs; ms != (48 * time.Hour).Milliseconds() {
+			t.Errorf("got deadline %dms, want the 48h of the policy", ms)
 		}
 	})
 
