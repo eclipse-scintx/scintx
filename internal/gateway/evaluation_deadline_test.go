@@ -145,6 +145,37 @@ func TestEvaluationDeadlineCoversEveryAttempt(t *testing.T) {
 		}
 	})
 
+	t.Run("a Retry-After past the end of this attempt is still retried", func(t *testing.T) {
+		var ossCalls atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/v1/query":
+				time.Sleep(1200 * time.Millisecond)
+				_, _ = w.Write([]byte(`{}`))
+			case ossCalls.Add(1) == 1:
+				// The wait fits into the attempt now, but not once OSV has answered.
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+			default:
+				_, _ = w.Write([]byte(`[{"coordinates":"pkg:npm/lodash@4.17.20","vulnerabilities":[]}]`))
+			}
+		}))
+		defer upstream.Close()
+		store := NewMemoryStore()
+		orch := newOrchestrator(config.Default(), store, policies, withRetryBackoff(time.Millisecond), withPollInterval(time.Millisecond), func(o *Orchestrator) {
+			o.maxExecutionDuration = 2 * time.Second
+			o.adapters = []adapter.ProviderAdapter{
+				osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client()),
+				ossindex.NewAdapter(ossindex.Config{BaseURL: upstream.URL, Token: "t"}, upstream.Client()),
+			}
+		})
+		defer orch.Shutdown()
+		if got := waitForStatus(t, store, submit(t, orch).ID, api.SubmissionCompleted); got.Attempts != 2 {
+			t.Errorf("attempts=%d, want OSS Index to answer on the second", got.Attempts)
+		}
+	})
+
 	t.Run("an unsupported artifact keeps its reason after the deadline", func(t *testing.T) {
 		store := NewMemoryStore()
 		sub := api.Submission{

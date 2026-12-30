@@ -134,9 +134,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A policy's `evaluationDeadline` counts from the time a submission is accepted
   and covers all retries. Every attempt used to get the full time again. A retry
   that could only start after the deadline is not made.
-- A policy rule that looks for a finding type its capability never reports, such
-  as `f.type == "malware"` under `vulnerabilities`, is refused at startup. The
-  rule never matched, so it let every artifact pass.
+- A policy rule whose conditions on `f.type` can never hold, such as
+  `f.type == "malware"` under `vulnerabilities`, is refused at startup. The rule
+  never matched, so it let every artifact pass.
+- A PURL version that names no fixed release, such as `latest` or `1.x`, is
+  refused with `unsupported_artifact_input`, like a version range.
+- An Alpine `distro` with a patch number, such as `alpine-3.14.2`, is looked up
+  as `v3.14`. OSV has no records under the longer name, so vulnerable packages
+  looked clean. A `distro` that names no release, such as `edge`, is refused.
 - `make demo` ignores `SCINTX_DATABASE_URL_FILE`. It used to open that database
   and scan the submissions waiting there with recorded fixtures.
 - An annotation rule that could not be evaluated is listed in

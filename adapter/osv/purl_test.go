@@ -110,6 +110,11 @@ func TestAlpineRequiresDistroQualifier(t *testing.T) {
 		"pkg:apk/alpine/openssl@1.1.1k-r0",
 		"pkg:apk/alpine/openssl@1.1.1k-r0?arch=x86_64",
 		"pkg:alpine/openssl@1.1.1k-r0",
+		// OSV has no ecosystem for these and would answer "no findings".
+		"pkg:apk/alpine/openssl@1.1.1k-r0?distro=edge",
+		"pkg:apk/alpine/openssl@1.1.1k-r0?distro=alpine-3",
+		"pkg:apk/alpine/openssl@1.1.1k-r0?distro=alpine-3.22_alpha20250108",
+		"pkg:apk/alpine/openssl@1.1.1k-r0?distro=debian-3.14",
 	} {
 		err := validateOSVQueryPURL(mapOSVQueryPURL(purl))
 		var ae *adapter.AdapterError
@@ -138,6 +143,9 @@ func TestFallbackNamesArePercentDecoded(t *testing.T) {
 	}{
 		{"pkg:apk/alpine/libstdc++@10.3.1-r0?distro=v3.14", "Alpine:v3.14", "libstdc++", "10.3.1-r0"},
 		{"pkg:alpine/g++@10.3.1-r0?distro=3.14", "Alpine:v3.14", "g++", "10.3.1-r0"},
+		// OSV names the release branch, without the patch number.
+		{"pkg:apk/alpine/openssl@1.1.1k-r0?distro=alpine-3.14.2", "Alpine:v3.14", "openssl", "1.1.1k-r0"},
+		{"pkg:apk/alpine/openssl@1.1.1k-r0?distro=v3.14.10", "Alpine:v3.14", "openssl", "1.1.1k-r0"},
 		{"pkg:golang/github.com/Foo/a+b@v1.0.0", goOSVEcosystem, "github.com/Foo/a+b", "1.0.0"},
 	} {
 		got := fallbackFor(t, tc.purl)

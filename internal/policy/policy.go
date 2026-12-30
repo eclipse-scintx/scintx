@@ -452,20 +452,35 @@ var capabilityFindingType = map[api.Capability]api.FindingType{
 	api.CapabilityDependencies:    api.FindingTypeDependency,
 }
 
-// checkFindingType refuses a finding type that capName never reports, such as
-// malware under vulnerabilities. A rule that looks for it would never match,
-// and so every artifact would pass. validateRuleMap refuses an unknown capability.
-func checkFindingType(capName api.Capability, value, expr string) error {
-	if err := checkValue("type", value, findingTypeValues); err != nil {
-		return err
+// checkFindingTypes refuses a rule whose conditions on f.type can never hold,
+// such as type == "malware" under vulnerabilities. It would never match, and so
+// every artifact would pass. A condition that always holds, such as
+// type != "malware" there, changes nothing and is fine. validateRuleMap refuses
+// an unknown capability.
+func checkFindingTypes(capName api.Capability, clauses []findingClause, expr string) error {
+	own, ok := capabilityFindingType[capName]
+	if !ok {
+		return nil
 	}
-	if want, ok := capabilityFindingType[capName]; ok && value != string(want) {
-		return fmt.Errorf("capability %q has no findings of type %q in expression %q (expected %q)", capName, value, expr, want)
+	for _, clause := range clauses {
+		allOnType, allHold := true, true
+		for _, atom := range clause.atoms {
+			if atom.field != "type" {
+				allOnType = false
+				continue
+			}
+			allHold = allHold && compareString(string(own), atom.op, atom.value)
+		}
+		// A plain clause fails with any condition that never holds. A negated
+		// one fails when all its conditions always hold.
+		if never := !clause.negated && !allHold || clause.negated && allOnType && allHold; never {
+			return fmt.Errorf("expression %q never matches: every finding of capability %q has type %q", expr, capName, own)
+		}
 	}
 	return nil
 }
 
-func parseFindingAtom(capName api.Capability, raw, fullNorm string) (findingAtom, error) {
+func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
 	m := findingAtomRe.FindStringSubmatch(strings.TrimSpace(raw))
 	if m == nil {
 		return findingAtom{}, fmt.Errorf("unsupported policy expression %q", fullNorm)
@@ -479,7 +494,7 @@ func parseFindingAtom(capName api.Capability, raw, fullNorm string) (findingAtom
 	case "severity":
 		err = checkValue(field, m[3], severityValues)
 	case "type":
-		err = checkFindingType(capName, m[3], fullNorm)
+		err = checkValue(field, m[3], findingTypeValues)
 	}
 	if err != nil {
 		return findingAtom{}, err
@@ -515,7 +530,7 @@ func parseExpression(raw string) (*parsedExpr, error) {
 				}
 				atoms := make([]findingAtom, 0, len(innerParts))
 				for _, ip := range innerParts {
-					at, err := parseFindingAtom(api.Capability(m[1]), ip, norm)
+					at, err := parseFindingAtom(ip, norm)
 					if err != nil {
 						return nil, err
 					}
@@ -523,12 +538,15 @@ func parseExpression(raw string) (*parsedExpr, error) {
 				}
 				clauses = append(clauses, findingClause{negated: true, atoms: atoms})
 			} else {
-				at, err := parseFindingAtom(api.Capability(m[1]), rc, norm)
+				at, err := parseFindingAtom(rc, norm)
 				if err != nil {
 					return nil, err
 				}
 				clauses = append(clauses, findingClause{negated: false, atoms: []findingAtom{at}})
 			}
+		}
+		if err := checkFindingTypes(api.Capability(m[1]), clauses, norm); err != nil {
+			return nil, err
 		}
 		return &parsedExpr{
 			target:         "findings",

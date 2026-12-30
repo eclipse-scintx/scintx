@@ -6,6 +6,7 @@ package adapter
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -104,14 +105,19 @@ func ParseVersionedPURL(
 		}
 	}
 	decodedVer := parsed.DecodedVersion()
-	if strings.HasPrefix(decodedVer, "~") || strings.HasPrefix(decodedVer, "^") || strings.ContainsAny(decodedVer, "<>=*,[]() ") {
+	if strings.HasPrefix(decodedVer, "~") || strings.HasPrefix(decodedVer, "^") || strings.ContainsAny(decodedVer, "<>=*,[]() ") ||
+		!strings.ContainsAny(decodedVer, "0123456789") || wildcardVersionRe.MatchString(decodedVer) {
 		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
-			Message: providerSlug + " adapter requires an exact package version, not a version range",
+			Message: providerSlug + " adapter requires an exact package version, not a version range or a name such as \"latest\"",
 		}
 	}
 	return CanonicalPURL{Parsed: parsed, String: parsed.String()}, nil
 }
+
+// wildcardVersionRe matches a version with an "x" in place of a number, such as
+// "1.x". Like "latest", it names a different release from one day to the next.
+var wildcardVersionRe = regexp.MustCompile(`(^|\.)[xX](\.|$)`)
 
 // ValidateVersionedPURL verifies that rawPURL is a valid, exact-version PURL in
 // supportedEcosystems and returns the canonical PURL string and encoded version.

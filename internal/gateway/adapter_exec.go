@@ -102,7 +102,7 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 		}()
 	}
 	wg.Wait()
-	o.settleLateRetries(ctx, sub.ID, runs)
+	o.settleLateRetries(ctx, *sub, polDef, runs)
 
 	// Always attach all completed and errored ProviderReports to sub.Reports
 	// before re-panicking or returning an error so provenance is preserved on
@@ -134,18 +134,27 @@ func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission
 }
 
 // settleLateRetries gives up on each provider whose Retry-After no longer fits
-// before the deadline of ctx. It did fit when the provider answered, but slower
-// providers used up time since. Without this, the long wait of one provider
-// would also cancel the retry of another. It must run after every provider is
-// done.
-func (o *Orchestrator) settleLateRetries(ctx context.Context, submissionID string, runs []adapterRun) {
+// before the policy's evaluation deadline. It did fit when the provider
+// answered, but slower providers used up time since. Without this, the long wait
+// of one provider would also cancel the retry of another. It must run after
+// every provider is done.
+//
+// ctx may end sooner, with this attempt. A retry is a new attempt, so that end
+// does not matter here.
+func (o *Orchestrator) settleLateRetries(ctx context.Context, sub api.Submission, polDef api.PolicyDefinition, runs []adapterRun) {
+	deadline, ok := evaluationDeadline(sub, polDef)
+	if !ok {
+		return
+	}
+	untilDeadline, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
 	for i, run := range runs {
 		var ae *adapter.AdapterError
 		if !errors.Is(run.err, ErrRetryable) || !errors.As(run.err, &ae) {
 			continue
 		}
 		final := *ae // CapRetryAfter changes its argument.
-		run.err = adapter.CapRetryAfter(ctx, &final)
+		run.err = adapter.CapRetryAfter(untilDeadline, &final)
 		if final.Retryable {
 			continue
 		}
@@ -163,7 +172,7 @@ func (o *Orchestrator) settleLateRetries(ctx context.Context, submissionID strin
 		runs[i] = run
 		// The provider asked for no request before then, so keep its answer.
 		if run.settled(ctx) {
-			o.saveSettledRun(submissionID, run.report.Provider, run)
+			o.saveSettledRun(sub.ID, run.report.Provider, run)
 		}
 	}
 }

@@ -236,8 +236,8 @@ func TestRuleValuesMustExist(t *testing.T) {
 	}
 }
 
-// A finding type under the wrong capability never matches, so the gateway must
-// refuse the policy. Every type of the schema must stay usable in one place.
+// All findings of a capability have one type, so some conditions on f.type never
+// match. The gateway must refuse exactly those.
 func TestRuleFindingTypesMustBelongToTheirCapability(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "schema", "provider-report.schema.json"))
 	if err != nil {
@@ -264,18 +264,33 @@ func TestRuleFindingTypesMustBelongToTheirCapability(t *testing.T) {
 	for _, typ := range types {
 		owners := 0
 		for capName, own := range capabilityFindingType {
-			for _, cond := range []string{`f.type == "%s"`, `f.severity == "high" && !(f.type != "%s")`} {
+			// Each condition maps to whether it can match when typ is, and when
+			// it is not, the type of this capability.
+			for cond, matches := range map[string][2]bool{
+				`f.type == "%s"`:                                           {true, false},
+				`f.type != "%s"`:                                           {false, true},
+				`!(f.type == "%s")`:                                        {false, true},
+				`!(f.type != "%s")`:                                        {true, false},
+				`f.severity == "high" && f.type != "%s"`:                   {false, true},
+				`f.severity == "high" && !(f.type == "%s")`:                {false, true},
+				`f.severity == "high" && !(f.id == "X" && f.type == "%s")`: {true, true},
+				`f.severity == "high" && !(f.id == "X" && f.type != "%s")`: {true, true},
+			} {
 				when := string(capName) + ".findings.any(f => " + strings.ReplaceAll(cond, "%s", string(typ)) + ")"
 				def := Default().def
 				def.Capabilities = []api.Capability{capName}
 				def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
 				def.Annotations = nil
 				err := Validate(&def)
-				if typ == own && err != nil {
+				want := matches[1]
+				if typ == own {
+					want = matches[0]
+				}
+				if want && err != nil {
 					t.Error(err)
 				}
-				if typ != own && (err == nil || !strings.Contains(err.Error(), "has no findings of type")) {
-					t.Errorf("%s: got error %v, want the type refused", when, err)
+				if !want && (err == nil || !strings.Contains(err.Error(), "never matches")) {
+					t.Errorf("%s: got error %v, want the rule refused", when, err)
 				}
 			}
 			if typ == own {
@@ -680,7 +695,7 @@ func TestRuleConditions(t *testing.T) {
 		anyFinding(`f.severity != "low"`):                                                     true,
 		anyFinding(`f.severity != "high"`):                                                    false,
 		anyFinding(`f.type == "vulnerability"`):                                               true,
-		anyFinding(`f.type != "vulnerability"`):                                               false,
+		anyFinding(`f.type != "malware"`):                                                     true,
 		anyFinding(`f.id == "CVE-1"`):                                                         true,
 		anyFinding(`f.id == "CVE-2"`):                                                         false,
 		anyFinding(`f.artifact.purl == "pkg:npm/dep@1.0.0"`):                                  true,
@@ -690,7 +705,7 @@ func TestRuleConditions(t *testing.T) {
 		anyFinding(`f.severity == "low" && f.id == "CVE-1"`):                                  false,
 		anyFinding(`f.severity == "high" && !(f.id == "CVE-1")`):                              false,
 		anyFinding(`f.severity == "high" && !(f.id == "CVE-2")`):                              true,
-		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type != "vulnerability")`): true,
+		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type == "malware")`):       true,
 		anyFinding(`f.severity == "high" && !(f.id == "CVE-1" && f.type == "vulnerability")`): false,
 		`aggregateReport.providerRuns.any(r => r.error.code == "rate_limited")`:               true,
 		`aggregateReport.providerRuns.any(r => r.error.code == "provider_timeout")`:           false,

@@ -6,6 +6,7 @@ package osv
 
 import (
 	"maps"
+	"regexp"
 	"strings"
 
 	"github.com/eclipse-scintx/scintx/adapter"
@@ -142,7 +143,7 @@ func osvHonoursQualifier(cp adapter.CanonicalPURL) func(key string) bool {
 // look up, or findings of a different package (#96):
 //   - OSV-1/OSV-2: VS Code extensions from registries other than Visual Studio
 //     Marketplace or Open VSX.
-//   - OSV-4: Alpine APK PURLs without a "?distro=" release qualifier.
+//   - OSV-4: Alpine APK PURLs whose "?distro=" is missing or names no release.
 //   - OSV-6: qualifiers OSV ignores, such as a non-default repository_url.
 func validateOSVConformance(cp adapter.CanonicalPURL) error {
 	if err := validateVSCodeRepository(cp); err != nil {
@@ -151,14 +152,28 @@ func validateOSVConformance(cp adapter.CanonicalPURL) error {
 	if err := adapter.CheckQualifiers(AdapterSlug, cp, osvHonoursQualifier(cp)); err != nil {
 		return err
 	}
-	if cp.Ecosystem() == adapter.EcosystemAPK && cp.Namespace() == "alpine" &&
-		cp.Qualifier(adapter.PURLQualifierDistro) == "" {
+	if cp.Ecosystem() == adapter.EcosystemAPK && cp.Namespace() == "alpine" && alpineRelease(cp) == "" {
 		return &adapter.AdapterError{
 			Code:    adapter.ErrUnsupportedInput,
-			Message: "osv adapter requires a distro qualifier on Alpine PURLs, for example ?distro=v3.14",
+			Message: "osv adapter requires a distro qualifier with a release number on Alpine PURLs, for example ?distro=v3.14",
 		}
 	}
 	return nil
+}
+
+// alpineDistroRe matches the distro values that name an Alpine release: "3.14",
+// "v3.14", "alpine-3.14", each also with a patch number such as "3.14.2".
+var alpineDistroRe = regexp.MustCompile(`^(?:alpine-)?v?([0-9]+\.[0-9]+)(?:\.[0-9]+)*$`)
+
+// alpineRelease returns the release of an Alpine PURL as OSV names it, such as
+// "v3.14", or "" when distro names none. OSV keeps one ecosystem per release
+// branch. It has none for "v3.14.2" or "edge", and would answer "no findings".
+func alpineRelease(cp adapter.CanonicalPURL) string {
+	m := alpineDistroRe.FindStringSubmatch(strings.ToLower(cp.Qualifier(adapter.PURLQualifierDistro)))
+	if m == nil {
+		return ""
+	}
+	return "v" + m[1]
 }
 
 // buildConformanceFallbacks returns ecosystem+name+version fallback queries
@@ -186,15 +201,12 @@ func buildConformanceFallbacks(cp adapter.CanonicalPURL) []QueryRequest {
 		if cp.Namespace() != "alpine" {
 			return nil
 		}
-		distro := strings.TrimPrefix(strings.ToLower(cp.Qualifier(adapter.PURLQualifierDistro)), "alpine-")
-		if distro == "" {
+		release := alpineRelease(cp)
+		if release == "" {
 			return nil
 		}
-		if distro[0] >= '0' && distro[0] <= '9' {
-			distro = "v" + distro
-		}
 		return []QueryRequest{{
-			Package: &PackageQuery{Ecosystem: alpineOSVEcosystemPrefix + distro, Name: cp.Name()},
+			Package: &PackageQuery{Ecosystem: alpineOSVEcosystemPrefix + release, Name: cp.Name()},
 			Version: cp.Version(),
 		}}
 	default:
