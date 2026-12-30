@@ -10,6 +10,7 @@ This document describes the initial containerized Eclipse SCINTX gateway: its pa
 - **Gateway (`internal/gateway/`).** Stores each submission and runs a pool of workers that claim submissions and scan them with the provider adapters.
 - **Storage.** Submissions live in a database (SQLite or PostgreSQL), so they survive restarts. Uploaded bytes live in a separate blob store (`internal/blob/`).
 - **Provider adapters (`adapter/`).** Each adapter asks one vulnerability provider about an artifact and turns its answer into a report.
+- **Policy evaluation (`internal/policy/`).** Loads YAML policies (`policies/`) at startup and evaluates each finished submission's aggregated provider reports to produce a `PolicyReport` (`satisfied`, `violated`, or `undetermined`) with the triggered rules and evidence.
 - **Configuration (`internal/config/`).** Settings and secrets are loaded once at startup.
 - **Health probes.** Liveness and readiness endpoints, and a `scintx health` command for the container health check.
 
@@ -110,6 +111,10 @@ Logic that comes from a specification, such as Package URL or CVSS, is written o
 
 ---
 
-## 5. Next Stages
+## 5. Aggregation and Policy Decision
 
-Aggregation across providers and policy evaluation build on this foundation.
+When a submission reaches a terminal state (`completed`, `partial`, or `failed`), the gateway records the completion `reason`, builds an immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`) capturing provider selection, execution runs, and normalized reports, and evaluates the submission's YAML policy to produce a `PolicyReport` (`GET /v1/submissions/{id}/policy-report`) with `policyVerdict`, `evidenceStatus`, and the matched rules and evidence.
+
+The aggregate report records which providers were selected. Only selected providers count as provider runs in policy rules, and a selected provider that refuses the artifact counts as a failed run.
+
+The gateway stores the policy ID and version at acceptance and looks up the rules by ID when the submission finishes. It does not store the rules, so a policy change followed by a restart can affect submissions in progress. If the policy is no longer loaded, the submission fails closed. See [Policy changes](../README.md#persistent-storage-self-healing-restart-behavior-and-limitations).

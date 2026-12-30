@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eclipse-scintx/scintx/api"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // hookFunc is the signature of the test-only execution hook.
@@ -39,6 +40,16 @@ func withTestSettings(lease, maxExec time.Duration, hook hookFunc) orchestratorO
 		}
 		o.execHook = hook
 	}
+}
+
+// loadPolicies loads the policy files in dir, as the serve command does.
+func loadPolicies(t *testing.T, dir string) *policy.Catalog {
+	t.Helper()
+	cat, err := policy.LoadCatalog(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
 }
 
 // withRetryBackoff returns an option that sets the base retry delay. Tests

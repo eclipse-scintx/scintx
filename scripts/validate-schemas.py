@@ -113,16 +113,232 @@ FIXTURES = [
     ),
     (
         "submission.schema.json",
-        "submission completed response",
+        "submission completed response with normalized provider reports",
         {
             "schemaVersion": "1",
             "id": "submission-" + "a" * 32,
             "status": "completed",
+            "reason": "all_providers_completed",
+            "attempts": 1,
             "acceptedAt": "2026-04-20T21:14:03Z",
             "completedAt": "2026-04-20T21:14:05Z",
             "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+            "policy": {"id": "baseline-security", "version": "1.0.0"},
+            "providerSummary": {
+                "selected": 1,
+                "completed": 1,
+                "partial": 0,
+                "undetermined": 0,
+                "errored": 0,
+            },
+            "evidenceStatus": "complete",
+            "policyVerdict": "satisfied",
+            "reports": [
+                {
+                    "schemaVersion": "1",
+                    "id": f"report-submission-{'a' * 32}-osv-1",
+                    "providerRunId": f"submission-{'a' * 32}-osv-1",
+                    "provider": "osv",
+                    "adapterVersion": "0.1.0",
+                    "capabilities": {
+                        "vulnerabilities": {
+                            "status": "completed",
+                            "checks": {
+                                "known-vulnerabilities": {
+                                    "status": "evaluated",
+                                    "findings": [
+                                        {
+                                            "id": "GHSA-35jh-r3h4-6jhm",
+                                            "type": "vulnerability",
+                                            "severity": "high",
+                                            "title": "Command Injection in lodash",
+                                            "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                                            "identifiers": [
+                                                "GHSA-35jh-r3h4-6jhm",
+                                                "CVE-2021-23337",
+                                            ],
+                                            "metadata": {
+                                                "aliases": ["CVE-2021-23337"],
+                                            },
+                                        }
+                                    ],
+                                }
+                            },
+                        }
+                    },
+                    "providerVerdict": None,
+                    "responseMetadata": {
+                        "endpoint": "https://api.osv.dev/v1/query",
+                        "queryPurl": "pkg:npm/lodash@4.17.20",
+                    },
+                }
+            ],
+            "aggregateReport": {
+                "schemaVersion": "1",
+                "id": f"aggregate-submission-{'a' * 32}",
+                "submission": {
+                    "id": f"submission-{'a' * 32}",
+                    "acceptedAt": "2026-11-23T00:00:00Z",
+                },
+                "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                "gateway": {
+                    "instanceId": "gateway-001",
+                    "version": "0.1.0",
+                    "configuration": {
+                        "revision": "abc123",
+                        "snapshotRef": "config-snapshot-abc123",
+                    },
+                },
+                "policy": {
+                    "id": "baseline-security",
+                    "version": "1.0.0",
+                    "capabilities": ["threats", "vulnerabilities"],
+                    "evaluationDeadlineMs": 600000,
+                },
+                "providers": [
+                    {
+                        "slug": "osv",
+                        "adapterVersion": "0.1.0",
+                        "available": True,
+                        "eligible": True,
+                        "selected": True,
+                        "matched_capabilities": ["vulnerabilities"],
+                        "reasons": [],
+                        "providerRunId": f"submission-{'a' * 32}-osv-1",
+                    }
+                ],
+                "providerRuns": [
+                    {
+                        "id": f"submission-{'a' * 32}-osv-1",
+                        "provider": "osv",
+                        "status": "completed",
+                        "startedAt": "2026-11-23T00:00:00Z",
+                        "completedAt": "2026-11-23T00:00:01Z",
+                        "durationMs": 1000,
+                        "reportId": f"report-submission-{'a' * 32}-osv-1",
+                    }
+                ],
+                "providerReports": [],
+            },
+            "policyReport": {
+                "schemaVersion": "1",
+                "id": f"policy-report-submission-{'a' * 32}",
+                "submissionId": f"submission-{'a' * 32}",
+                "aggregateReportId": f"aggregate-submission-{'a' * 32}",
+                "policy": {
+                    "id": "baseline-security",
+                    "version": "1.0.0",
+                },
+                "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                "evaluationStatus": "completed",
+                "evidenceStatus": "complete",
+                "policyVerdict": "satisfied",
+                "violations": [],
+                "annotations": [
+                    {
+                        "id": "needs-review",
+                        "description": "Artifact has high-severity findings",
+                        "matches": [
+                            {
+                                "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+                                "evidence": [
+                                    {
+                                        "type": "finding",
+                                        "capability": "vulnerabilities",
+                                        "check": "known-vulnerabilities",
+                                        "provider": "osv",
+                                        "providerRunId": f"submission-{'a' * 32}-osv-1",
+                                        "providerReportId": f"report-submission-{'a' * 32}-osv-1",
+                                        "findingId": "GHSA-35jh-r3h4-6jhm",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
         },
         True,
+    ),
+    (
+        "policy-report.schema.json",
+        "policy report invalid verdict (should fail)",
+        {
+            "schemaVersion": "1",
+            "id": f"policy-report-submission-{'a' * 32}",
+            "submissionId": f"submission-{'a' * 32}",
+            "policy": {"id": "baseline-security", "version": "1.0.0"},
+            "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+            "evaluationStatus": "completed",
+            "evidenceStatus": "complete",
+            "policyVerdict": "allow",
+            "violations": [],
+            "annotations": [],
+        },
+        False,
+    ),
+    (
+        "provider-report.schema.json",
+        "provider report errored check",
+        {
+            "schemaVersion": "1",
+            "id": "report-run-ossindex-1",
+            "providerRunId": "run-ossindex-1",
+            "provider": "ossindex",
+            "adapterVersion": "0.1.0",
+            "capabilities": {
+                "vulnerabilities": {
+                    "status": "errored",
+                    "checks": {
+                        "known-vulnerabilities": {
+                            "status": "errored",
+                            "findings": [],
+                            "error": {
+                                "code": "rate_limited",
+                                "message": "HTTP 429 from upstream",
+                                "retryable": True,
+                            },
+                        }
+                    },
+                }
+            },
+            "providerVerdict": None,
+        },
+        True,
+    ),
+    (
+        "provider-report.schema.json",
+        "provider report duplicate identifiers or invalid severity (should fail)",
+        {
+            "schemaVersion": "1",
+            "id": "report-run-osv-1",
+            "providerRunId": "run-osv-1",
+            "provider": "osv",
+            "adapterVersion": "0.1.0",
+            "capabilities": {
+                "vulnerabilities": {
+                    "status": "completed",
+                    "checks": {
+                        "known-vulnerabilities": {
+                            "status": "evaluated",
+                            "findings": [
+                                {
+                                    "id": "GHSA-35jh-r3h4-6jhm",
+                                    "type": "vulnerability",
+                                    "severity": "high",
+                                    "title": "Command Injection",
+                                    "identifiers": [
+                                        "GHSA-35jh-r3h4-6jhm",
+                                        "GHSA-35jh-r3h4-6jhm",
+                                    ],
+                                }
+                            ],
+                        }
+                    },
+                }
+            },
+        },
+        False,
     ),
     (
         # A submission where one provider answered and another failed.
@@ -133,11 +349,54 @@ FIXTURES = [
             "schemaVersion": "1",
             "id": "submission-" + "c" * 32,
             "status": "partial",
+            "reason": "partial_provider_failure",
             "acceptedAt": "2026-04-20T21:14:03Z",
             "completedAt": "2026-04-20T21:14:05Z",
             "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
         },
         True,
+    ),
+    (
+        "submission.schema.json",
+        "submission failed response with reason",
+        {
+            "schemaVersion": "1",
+            "id": "submission-" + "d" * 32,
+            "status": "failed",
+            "reason": "unsupported_artifact",
+            "attempts": 1,
+            "acceptedAt": "2026-04-20T21:14:03Z",
+            "completedAt": "2026-04-20T21:14:04Z",
+            "artifact": {"purl": "pkg:generic/foo@1.0.0"},
+            "error": "submission execution failed",
+        },
+        True,
+    ),
+    (
+        "submission.schema.json",
+        "submission terminal status without reason (should fail)",
+        {
+            "schemaVersion": "1",
+            "id": "submission-" + "e" * 32,
+            "status": "completed",
+            "acceptedAt": "2026-04-20T21:14:03Z",
+            "completedAt": "2026-04-20T21:14:05Z",
+            "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+        },
+        False,
+    ),
+    (
+        "submission.schema.json",
+        "submission running with terminal reason (should fail)",
+        {
+            "schemaVersion": "1",
+            "id": "submission-" + "f" * 32,
+            "status": "running",
+            "reason": "all_providers_completed",
+            "acceptedAt": "2026-04-20T21:14:03Z",
+            "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
+        },
+        False,
     ),
     (
         # A submission that was interrupted by one graceful shutdown and then
@@ -162,7 +421,9 @@ FIXTURES = [
             "schemaVersion": "1",
             "id": "submission-short",
             "status": "completed",
+            "reason": "all_providers_completed",
             "acceptedAt": "2026-04-20T21:14:03Z",
+            "completedAt": "2026-04-20T21:14:05Z",
             "artifact": {"purl": "pkg:npm/lodash@4.17.20"},
         },
         False,

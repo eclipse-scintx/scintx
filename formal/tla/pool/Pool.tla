@@ -20,7 +20,7 @@ CONSTANTS
     \* Guards of the real code. Pool.cfg sets each one TRUE. A mutant sets one FALSE.
     StopCheckGuard,     \* worker.go claimAndExecuteOne: select on o.stopCh first
     CascadeWake,        \* worker.go claimAndExecuteOne: o.signalWake() after a claim
-    SubmitWake,         \* submit.go SubmitWithContent: o.signalWake() after PutSubmission
+    SubmitWake,         \* submit.go SubmitWithPolicy: o.signalWake() after PutSubmission
     PollWake,           \* worker.go pollLoop: o.signalWake() on ticker.C
     PollStopCase,       \* worker.go pollLoop: case <-o.stopCh
     WorkerStopCase,     \* worker.go workerLoop: case <-o.stopCh
@@ -220,7 +220,7 @@ SweeperExits ==
     /\ sweeper' = "exited"
     /\ UNCHANGED <<status, pc, runs, sawStop, wake, started, signalPending, announced, poll, sh>>
 
-\* submit.go SubmitWithContent: o.store.PutSubmission stores an accepted row.
+\* submit.go SubmitWithPolicy: o.store.PutSubmission stores an accepted row.
 SubmitStores(r) ==
     /\ status[r] = "empty"
     /\ ~signalPending[r]
@@ -229,7 +229,7 @@ SubmitStores(r) ==
     /\ announced' = [announced EXCEPT ![r] = TRUE]
     /\ UNCHANGED <<pc, runs, sawStop, wake, started, poll, sweeper, sh>>
 
-\* submit.go SubmitWithContent: o.signalWake() after PutSubmission.
+\* submit.go SubmitWithPolicy: o.signalWake() after PutSubmission.
 SubmitWakes(r) ==
     /\ signalPending[r]
     /\ signalPending' = [signalPending EXCEPT ![r] = FALSE]
@@ -336,6 +336,11 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 \* "running" forever and its client polls a scan that never runs.
 NoStrandedWork ==
     \A r \in Rows : (status[r] = "queued" /\ ~stopClosed) ~> (status[r] # "queued" \/ stopClosed)
+
+\* Rule 1 for one row. No action treats a row differently because of its
+\* number, so this stands for every row and is much cheaper to check.
+FirstRowNotStranded ==
+    (status[1] = "queued" /\ ~stopClosed) ~> (status[1] # "queued" \/ stopClosed)
 
 \* Rule 2, QuietAfterShutdown. Once ShutdownWithContext returns, no worker
 \* runs an attempt and none can claim again. Harm if broken: server.Shutdown

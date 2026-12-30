@@ -4,7 +4,9 @@
 # EVERYTHING first, and then names the few things the build needs. The
 # reasons:
 #
-#   1. The image needs very little: the Go sources and one config file.
+#   1. The image needs very little: the Go sources, the default config, and
+#      the built-in policies. The fixture image also needs the recorded
+#      provider responses under test/e2e.
 #      The old list left out a few things, but still sent docs, scripts,
 #      schemas, tests, and local scratch directories.
 #   2. A file that nobody thought of can never slip in. That matters for
@@ -26,8 +28,9 @@
 #    Module files. The Dockerfile copies them first, to cache the downloads.
 !go.mod
 !go.sum
-#    The default configuration. It is copied into the image as /app/gateway.yaml.
+#    The default configuration and policies, copied into /app.
 !gateway.yaml
+!policies
 #    The Go packages that ./cmd/scintx is built from.
 #    adapter is a top-level package. cmd/scintx and internal/gateway import
 #    it. Leave it out and "docker build" fails with "no required module
@@ -36,8 +39,16 @@
 !api
 !cmd
 !internal
+#    Fixture-server sources and the recorded responses it embeds.
+#    Dockerfile.fixtures builds from this same context.
+!test
+!test/e2e
+!test/e2e/**
 
 # 3. Inside those directories, leave out what "go build" never reads.
 #    These lines must stay AFTER the "!" lines: the last matching line wins.
 **/*_test.go
 **/testdata
+#    The fixture server embeds these files. Keep them after **/testdata.
+!test/e2e/testdata
+!test/e2e/testdata/**

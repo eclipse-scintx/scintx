@@ -147,6 +147,24 @@ func TestReportConstructors(t *testing.T) {
 	}
 }
 
+// Versions of real releases that look a little like a wildcard or a name.
+func TestUnusualExactVersionsAreAccepted(t *testing.T) {
+	for _, purl := range []string{
+		"pkg:cargo/v8@v8",
+		"pkg:maven/com.example/lib@7.x-1.0",
+		"pkg:maven/com.example/lib@1.0.xerces2",
+		"pkg:maven/com.example/lib@Finchley.SR2",
+		// Both are on Maven Central.
+		"pkg:maven/org.springframework.cloud/spring-cloud-dependencies@Finchley.RELEASE",
+		"pkg:maven/io.projectreactor/reactor-bom@Californium-RELEASE",
+		"pkg:npm/lodash@4.17.21-next.0",
+	} {
+		if _, _, err := ValidateVersionedPURL("test", purl, []Ecosystem{EcosystemNPM, EcosystemMaven, EcosystemCargo}); err != nil {
+			t.Errorf("%s: %v", purl, err)
+		}
+	}
+}
+
 func TestValidateVersionedPURL(t *testing.T) {
 	supported := []Ecosystem{EcosystemNPM, EcosystemPyPI, EcosystemCargo, EcosystemMaven, EcosystemGolang, EcosystemRPM, EcosystemVSCodeExtension}
 
@@ -183,6 +201,13 @@ func TestValidateVersionedPURL(t *testing.T) {
 		"pkg:npm/lodash@>=4.0.0",
 		"pkg:npm/lodash@%5B4.0.0%2C4.17.20%29",
 		"pkg:npm/lodash@*",
+		"pkg:npm/lodash@latest",
+		"pkg:maven/org.apache.logging.log4j/log4j-core@RELEASE",
+		"pkg:maven/org.apache.logging.log4j/log4j-core@latest.release",
+		"pkg:npm/lodash@Master",
+		"pkg:npm/lodash@x",
+		"pkg:npm/lodash@4.x",
+		"pkg:npm/lodash@4.X.1",
 		"pkg:generic/foo@1.0.0",
 	} {
 		_, _, err := ValidateVersionedPURL("test", invalid, supported)

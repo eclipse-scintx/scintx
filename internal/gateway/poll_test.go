@@ -26,9 +26,9 @@ type countingStore struct {
 
 // ClaimNextSubmission counts the call AFTER the real store has answered. So
 // when the counter shows a number, that many claims are completely over.
-func (s *countingStore) ClaimNextSubmission(ctx context.Context, now time.Time, d time.Duration, maxAttempts int) (api.Submission, bool, error) {
+func (s *countingStore) ClaimNextSubmission(ctx context.Context, now time.Time, d time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, bool, error) {
 	defer s.claims.Add(1)
-	return s.Store.ClaimNextSubmission(ctx, now, d, maxAttempts)
+	return s.Store.ClaimNextSubmission(ctx, now, d, maxAttempts, finalize)
 }
 
 // pollTestWorkers is the pool size in these tests. It is well above one, so

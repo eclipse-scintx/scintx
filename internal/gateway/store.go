@@ -68,7 +68,11 @@ type Store interface {
 	PutSubmission(ctx context.Context, sub api.Submission) error
 	// ClaimNextSubmission atomically claims the next eligible submission whose
 	// status is "accepted" or "running" with an expired (or unset) lease.
-	ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, error)
+	//
+	// A submission with no attempt left fails here instead. finalize, if not
+	// nil, adds its reports before it is saved. It runs inside the claim, so it
+	// must not use the store.
+	ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, bool, error)
 	// RenewLease extends the lease_until timestamp for an in-flight "running"
 	// submission owned by the given attempt number.
 	//

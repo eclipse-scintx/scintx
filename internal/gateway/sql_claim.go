@@ -7,7 +7,6 @@ package gateway
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -66,12 +65,12 @@ const (
 // "accepted" or "running" state whose lease is unset or expired (lease_until <= now).
 // Fresh submissions (lower attempts) are prioritized ahead of retries so
 // transient retries never head-of-line block new submissions.
-func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, error) {
+func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, bool, error) {
 	if maxAttempts <= 0 {
 		maxAttempts = DefaultMaxAttempts
 	}
 	for {
-		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts)
+		sub, result, err := s.claimOneCandidate(ctx, now, leaseDuration, maxAttempts, finalize)
 		switch {
 		case err != nil:
 			return api.Submission{}, false, err
@@ -87,7 +86,7 @@ func (s *SQLStore) ClaimNextSubmission(ctx context.Context, now time.Time, lease
 
 // claimOneCandidate looks at the single best candidate row. The submission
 // it returns is only set for candidateClaimed.
-func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, claimResult, error) {
+func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, claimResult, error) {
 	// recordedAt goes into the submission's own timestamps. The lease does
 	// not use it (see leaseArg).
 	recordedAt := now.UTC()
@@ -111,8 +110,8 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		return api.Submission{}, queueEmpty, err
 	}
 
-	var sub api.Submission
-	if err := json.Unmarshal([]byte(payload), &sub); err != nil {
+	sub, err := decodeSubmission(payload)
+	if err != nil {
 		return api.Submission{}, queueEmpty, err
 	}
 
@@ -122,9 +121,13 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 	var completedAt sql.NullString
 
 	if exhausted {
+		sub.Reason = api.ReasonMaxAttemptsExceeded
 		reason := fmt.Sprintf("submission exceeded maximum execution attempts (%d)", maxAttempts)
 		if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 			return api.Submission{}, queueEmpty, err
+		}
+		if finalize != nil {
+			finalize(&sub)
 		}
 		newLease = ""
 		completedAt = sql.NullString{
@@ -138,7 +141,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		sub.Attempts++
 	}
 
-	newPayload, err := json.Marshal(sub)
+	newPayload, err := encodeSubmission(sub)
 	if err != nil {
 		return api.Submission{}, queueEmpty, err
 	}
@@ -150,7 +153,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 	// be written back to "running", and a lease renewed in between must not
 	// be overwritten.
 	res, err := tx.ExecContext(ctx, s.dialect(claimUpdateSQLite, claimUpdatePostgres),
-		string(sub.Status), sub.Attempts, newLease, completedAt, string(newPayload), sub.ID, prevAttempts, s.leaseArg(now, 0),
+		string(sub.Status), sub.Attempts, newLease, completedAt, newPayload, sub.ID, prevAttempts, s.leaseArg(now, 0),
 	)
 	if err != nil {
 		return api.Submission{}, queueEmpty, err

@@ -31,6 +31,17 @@ const publicFailureReason = "submission execution failed"
 // without a real scan.
 var ErrNoExecutor = errors.New("no provider adapters are configured")
 
+// errExcludedByPolicy is the outcome when an adapter supports the artifact but
+// the policy selects none of them. The artifact itself is fine.
+var errExcludedByPolicy = errors.New(policyExcludedReason)
+
+// policyExcludedReason is the public "error" text for errExcludedByPolicy.
+const policyExcludedReason = "the policy selects no provider that supports this artifact"
+
+// policyNotLoadedReason is the public "error" text for a submission whose
+// policy was removed between its acceptance and this attempt.
+const policyNotLoadedReason = "the policy of this submission is no longer loaded; the artifact was not scanned"
+
 // noExecutorReason is the public "error" text for ErrNoExecutor. It names no
 // internal detail, so it is safe to show to a client.
 const noExecutorReason = "no provider adapters are configured; the artifact was not scanned"
@@ -41,21 +52,41 @@ const noExecutorReason = "no provider adapters are configured; the artifact was 
 //
 // decideOutcome (attempt_outcome.go) picks how the attempt ends.
 func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Submission, claimedAt time.Time) {
-	// Start each claimed attempt with a clean report slice so reports are
-	// persisted only when this attempt reaches a terminal state.
+	// Start each claimed attempt with a clean report slice, reason, and
+	// policy report so they are persisted only when this attempt reaches a
+	// terminal state.
 	sub.Reports = nil
+	sub.Reason = ""
+	sub.ProviderSummary = nil
+	sub.EvidenceStatus = ""
+	sub.PolicyVerdict = ""
+	sub.AggregateReport = nil
+	sub.PolicyReport = nil
 
-	maxDur := o.maxExecutionDuration
-	if maxDur <= 0 {
-		maxDur = DefaultMaxExecutionDuration
+	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
+	pol, ok := o.policyFor(sub)
+	if !ok {
+		// Another policy could be weaker than the one the client chose.
+		log.Error("failing submission: its policy is not loaded", "policy", sub.Policy.ID, "version", sub.Policy.Version)
+		o.failSubmission(&sub, api.ReasonInternalError, policyNotLoadedReason)
+		return
+	}
+	polDef := pol.Definition()
+	maxDur := o.executionLimit(polDef)
+	timeoutMsg := fmt.Sprintf("submission execution timed out after %s", maxDur)
+	attemptEnd := time.Now().Add(maxDur)
+	// Retries share the policy's deadline, so a later attempt gets less time.
+	evalDeadline, hasDeadline := evaluationDeadline(sub, polDef)
+	if hasDeadline && evalDeadline.Before(attemptEnd) {
+		attemptEnd = evalDeadline
+		timeoutMsg = fmt.Sprintf("submission timed out: the policy's evaluation deadline of %s has passed", polDef.ParsedDeadline)
 	}
 
-	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)
+	execCtx, cancelExec := context.WithDeadline(ctx, attemptEnd)
 	var leaseLost atomic.Bool
 	stopHeartbeat := o.startLeaseHeartbeat(execCtx, cancelExec, sub, claimedAt, &leaseLost)
 	defer stopHeartbeat()
 
-	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	defer func() {
 		if r := recover(); r != nil {
 			stopHeartbeat()
@@ -67,7 +98,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 				if o.execHook != nil {
 					sub.Reports = nil
 				}
-				o.failSubmission(&sub, "internal execution error")
+				o.failSubmission(&sub, api.ReasonInternalError, "internal execution error")
 			}
 		}
 	}()
@@ -75,7 +106,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	var hookErr error
 	switch {
 	case len(o.adapters) > 0:
-		hookErr = o.evaluateAdapters(execCtx, &sub)
+		hookErr = o.evaluateAdapters(execCtx, &sub, polDef)
 	case o.execHook != nil:
 		hookSub := sub
 		hookSub.Artifact = o.artifactWithOpenContent(sub)
@@ -91,14 +122,19 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	// After this call leaseLost can no longer change.
 	leaseDeadline := stopHeartbeat()
 
+	// A retry that starts after the deadline could not run any provider. End
+	// now instead, with the reports there are.
+	retryTooLate := hasDeadline && !time.Now().Add(o.retryDelay(sub, hookErr)).Before(evalDeadline)
 	outcome := decideOutcome(attemptFacts{
 		hookErr:           hookErr,
 		leaseLost:         leaseLost.Load(),
 		shuttingDown:      ctx.Err() != nil,
 		timedOut:          timedOut,
-		attemptsExhausted: sub.AttemptsExhausted(o.maxAttempts),
+		attemptsExhausted: sub.AttemptsExhausted(o.maxAttempts) || retryTooLate,
 	})
-	if outcome != outcomeRetry && outcome != outcomeShutdown && outcome != outcomeLeaseLost {
+	// Only a retry needs the settled runs. After a shutdown or a lost lease,
+	// the next attempt may run on another gateway.
+	if outcome != outcomeRetry {
 		o.clearSettledRuns(sub.ID)
 	}
 	switch outcome {
@@ -108,12 +144,12 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		o.completeSubmission(sub, api.SubmissionCompleted, leaseDeadline)
 	case outcomeNoExecutor:
 		log.Warn("failing submission: no provider adapters are configured")
-		o.failSubmission(&sub, noExecutorReason)
+		o.failSubmission(&sub, api.ReasonNoProvidersConfigured, noExecutorReason)
 	case outcomeShutdown:
 		o.releaseForShutdown(sub)
 	case outcomeTimedOut:
-		log.Warn("submission execution timed out", "limit", maxDur.String())
-		o.failSubmission(&sub, fmt.Sprintf("submission execution timed out after %s", maxDur))
+		log.Warn("submission execution timed out", "cause", timeoutMsg)
+		o.failSubmission(&sub, api.ReasonExecutionTimeout, timeoutMsg)
 	case outcomeRetry:
 		o.scheduleRetry(sub, hookErr)
 	case outcomePartial:
@@ -124,8 +160,37 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 		// outcomeFailed. It is the default so that an outcome this switch
 		// does not know also fails closed.
 		log.Error("submission execution failed", "error", hookErr)
-		o.failSubmission(&sub, publicFailureReason)
+		reason, publicErr := api.ReasonAllProvidersFailed, publicFailureReason
+		switch {
+		case errors.Is(hookErr, errExcludedByPolicy):
+			reason, publicErr = api.ReasonNoProvidersConfigured, policyExcludedReason
+		case isUnsupportedInputError(hookErr):
+			reason = api.ReasonUnsupportedArtifact
+		}
+		o.failSubmission(&sub, reason, publicErr)
 	}
+}
+
+// evaluationDeadline returns when the policy stops waiting for providers. It
+// counts from the acceptance of the submission (#68), so waiting for a worker,
+// retries and restarts all use up the same time. It returns false when the
+// policy sets no deadline.
+func evaluationDeadline(sub api.Submission, polDef api.PolicyDefinition) (time.Time, bool) {
+	return sub.AcceptedAt.Add(polDef.ParsedDeadline), polDef.ParsedDeadline > 0
+}
+
+// executionLimit returns the longest time one attempt may run: the policy's
+// evaluationDeadline, but never longer than the gateway's own limit. An attempt
+// that starts late gets less (see evaluationDeadline).
+func (o *Orchestrator) executionLimit(polDef api.PolicyDefinition) time.Duration {
+	limit := o.maxExecutionDuration
+	if limit <= 0 {
+		limit = DefaultMaxExecutionDuration
+	}
+	if polDef.ParsedDeadline > 0 {
+		limit = min(limit, polDef.ParsedDeadline)
+	}
+	return limit
 }
 
 // maxBackoffDoublings caps the exponential retry delay at 64 times the base

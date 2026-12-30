@@ -41,6 +41,7 @@ func TestDecideOutcome(t *testing.T) {
 		{"shutdown wins over partial", attemptFacts{hookErr: partialPermanent, shuttingDown: true}, outcomeShutdown},
 
 		{"timeout", attemptFacts{hookErr: permanent, timedOut: true}, outcomeTimedOut},
+		{"no provider selected, claimed too late", attemptFacts{hookErr: errExcludedByPolicy, timedOut: true}, outcomeFailed},
 		{"a timeout is not retried", attemptFacts{hookErr: retryable, timedOut: true}, outcomeTimedOut},
 		{"timeout with a report ends as partial", attemptFacts{hookErr: partialRetryable, timedOut: true}, outcomePartial},
 

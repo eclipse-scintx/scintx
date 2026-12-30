@@ -41,7 +41,7 @@ func runLeaseContract(t *testing.T, store Store) {
 	// claimable reports whether a claim made at the given time gets the row.
 	claimable := func(t *testing.T, seconds int) (api.Submission, bool) {
 		t.Helper()
-		sub, ok, err := store.ClaimNextSubmission(ctx, at(seconds), time.Minute, contractMaxAttempts)
+		sub, ok, err := store.ClaimNextSubmission(ctx, at(seconds), time.Minute, contractMaxAttempts, nil)
 		if err != nil {
 			t.Fatalf("ClaimNextSubmission failed: %v", err)
 		}

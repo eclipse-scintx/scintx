@@ -5,6 +5,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -63,5 +64,61 @@ func rejectEmptyJSONFields(body []byte) error {
 			return errEmptyField(name)
 		}
 	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return err
+	}
+	for name, raw := range top {
+		// The strict decode matches keys without regard to case, so "Policy"
+		// must be checked like "policy".
+		var text string
+		if strings.EqualFold(name, "policy") && json.Unmarshal(raw, &text) == nil && isBlank(text) {
+			return errEmptyField("policy")
+		}
+	}
 	return nil
+}
+
+// rejectDuplicateJSONFields returns an error if any object in body has the
+// same key twice. The decoder would silently keep the last value, but the
+// gateway never guesses which value wins (multipart has the same rule).
+//
+// Keys that differ only in letter case are the same field, because the decoder
+// matches them that way. body must already be known to be valid JSON.
+func rejectDuplicateJSONFields(body []byte) error {
+	return walkJSONValue(json.NewDecoder(bytes.NewReader(body)))
+}
+
+// walkJSONValue reads one value from dec and checks every object inside it.
+func walkJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	open, isDelim := tok.(json.Delim)
+	if !isDelim {
+		return nil
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name, _ := key.(string)
+			// Upper then lower also folds the few letters, such as the Kelvin
+			// sign, that the decoder treats as equal to an ASCII letter.
+			folded := strings.ToLower(strings.ToUpper(name))
+			if seen[folded] {
+				return fmt.Errorf("duplicate field %q", name)
+			}
+			seen[folded] = true
+		}
+		if err := walkJSONValue(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token() // the closing bracket
+	return err
 }

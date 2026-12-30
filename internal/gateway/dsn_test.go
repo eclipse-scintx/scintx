@@ -25,7 +25,7 @@ func TestIsPostgresDSN(t *testing.T) {
 		{"keyword/value style with leading spaces", "  dbname=scintx sslmode=disable", true},
 		{"SQLite file URL", "file:data/scintx.db", false},
 		{"plain SQLite path", "data/scintx.db", false},
-		{"file: always means SQLite, even with a keyword in the name", "file:/data/host=1.db", false},
+		{"file: always means SQLite, even with a keyword in the name", "file:/data/my host=1.db", false},
 		{"Windows path with a keyword in the name", `C:\data\host=1.db`, false},
 		{"SQLite file URL with a query string", "file:data/scintx.db?_pragma=busy_timeout(1)&mode=rwc", false},
 	} {

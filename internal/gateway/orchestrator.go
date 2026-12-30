@@ -14,6 +14,7 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // Orchestrator accepts validated artifact submissions and runs a concurrent
@@ -37,6 +38,7 @@ type Orchestrator struct {
 	// provider adapters are wired in yet, so every submission fails closed.
 	execHook func(ctx context.Context, sub api.Submission) error
 	adapters []adapter.ProviderAdapter
+	policies *policy.Catalog
 	// blobs holds the bytes of uploaded content until its submission is
 	// finished (see content.go). Nil means content uploads are disabled.
 	blobs          blob.Store
@@ -54,7 +56,7 @@ type Orchestrator struct {
 	inFlight        atomic.Int32
 	lastClaimErrLog atomic.Int64
 	settledMu       sync.Mutex
-	settledRuns     map[string]map[string]adapterRun
+	settledRuns     map[string]*settledSubmission
 }
 
 // HasExecutor reports whether an execution hook or provider adapter is installed.
@@ -64,14 +66,22 @@ func (o *Orchestrator) HasExecutor() bool { return o.execHook != nil || len(o.ad
 // Tests use it to shorten leases or install an execution hook.
 type orchestratorOption func(*Orchestrator)
 
+// withPolicies sets the policies that submissions are judged by. Without it the
+// gateway knows only the built-in policy. The orchestrator never reads policy
+// files itself, so a file it cannot load is an error of the caller and never a
+// silent switch to other rules.
+func withPolicies(cat *policy.Catalog) orchestratorOption {
+	return func(o *Orchestrator) { o.policies = cat }
+}
+
 // NewOrchestrator constructs a gateway orchestrator and starts its concurrent
-// background worker pool.
+// background worker pool. It knows only the built-in policy.
 func NewOrchestrator(cfg *config.Config, store Store) *Orchestrator {
 	return newOrchestrator(cfg, store)
 }
 
 // NewOrchestratorWithBlobs is NewOrchestrator plus a blob store, which turns
-// on content uploads. The serve command uses it.
+// on content uploads.
 func NewOrchestratorWithBlobs(cfg *config.Config, store Store, blobs blob.Store) *Orchestrator {
 	return newOrchestrator(cfg, store, withBlobs(blobs))
 }
@@ -113,6 +123,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		maxExecutionDuration: max(DefaultMaxExecutionDuration, uploadTimeout),
 		pollInterval:         defaultPollInterval,
 		retryBackoff:         DefaultRetryBackoff,
+		policies:             policy.DefaultCatalog(),
 		sweepInterval:        defaultSweepInterval,
 		orphanGrace:          defaultOrphanGrace,
 		staleUploadAge:       staleUploadMultiplier * uploadTimeout,
@@ -152,20 +163,18 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 // out a retry backoff is not claimable yet, so these return before it runs.
 func (o *Orchestrator) DrainUntilIdle(ctx context.Context) {
 	for {
-		if o.claimAndExecuteOne(ctx, false) {
-			continue
+		for o.claimAndExecuteOne(ctx, false) {
 		}
-		if o.inFlight.Load() == 0 {
-			if !o.claimAndExecuteOne(ctx, false) && o.inFlight.Load() == 0 {
+		for o.inFlight.Load() > 0 {
+			select {
+			case <-ctx.Done():
 				return
+			case <-o.idleNotify:
+			case <-time.After(2 * time.Millisecond):
 			}
-			continue
 		}
-		select {
-		case <-ctx.Done():
+		if !o.claimAndExecuteOne(ctx, false) && o.inFlight.Load() == 0 {
 			return
-		case <-o.idleNotify:
-		case <-time.After(2 * time.Millisecond):
 		}
 	}
 }

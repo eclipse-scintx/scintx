@@ -9,10 +9,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- End-to-end M2-1 submission workflow:
+  - Provider dispatch filters adapters by schema version, declared capability
+    and digest coverage, and policy `capabilities`, `requested`, `allowlist`,
+    `denylist`, and `evaluationDeadline` (#115).
+  - Terminal submission completion `reason` (`all_providers_completed`,
+    `partial_provider_failure`, `all_providers_failed`,
+    `unsupported_artifact`, `no_providers_configured`, `execution_timeout`,
+    `max_attempts_exceeded`, `internal_error`) (#116).
+  - Normalized `ProviderReport` results (`api/report.go`,
+    `schema/provider-report.schema.json`) preserving finding identifiers,
+    severity, provider provenance, and backfilled capability/check statuses
+    (#117).
+  - Immutable `AggregateReport` (`GET /v1/submissions/{id}/aggregate-report`,
+    `schema/aggregate-report.schema.json`) and YAML policy evaluation
+    (`policies/baseline-security.yaml`, `SCINTX_POLICIES_DIR`,
+    `SCINTX_DEFAULT_POLICY`) producing a `PolicyReport`
+    (`GET /v1/submissions/{id}/policy-report`,
+    `schema/policy-report.schema.json`) with `policyVerdict` (`satisfied`,
+    `violated`, `undetermined`), `evidenceStatus` (`complete`, `partial`,
+    `unavailable`), and rule/finding evidence (#118, #119).
+  - Deterministic end-to-end workflow demonstration (`make demo`,
+    `scripts/demo.sh`, `test/e2e/cmd/fixture-server`) exercising submission,
+    multi-provider dispatch, normalized reports, aggregate report, and
+    `satisfied`, `violated`, and `undetermined` policy decisions against
+    recorded OSV and OSS Index fixtures by default (`test/e2e/testdata/`),
+    with `SCINTX_DEMO_LIVE=1` for live providers and `SCINTX_DEMO_URL` for
+    external gateway environments (#120, #48).
+  - Provider adapter integration in the reference environment (`#48`):
+    `SCINTX_OSV_BEARER_TOKEN_FILE` and `SCINTX_OSSINDEX_TOKEN_FILE` secret-file
+    support (`adapter.ResolveSecretEnv`, `osv.ConfigFromEnv`,
+    `ossindex.ConfigFromEnv`), recorded OSV and OSS Index fixtures in
+    `test/e2e/testdata/` (supporting `{ecosystem, name, version}` queries and
+    `GET /v1/vulns/{id}` hydration), and documented adapter coverage and gaps
+    in `docs/CONFORMANCE.md`.
+  - Docker Compose reference environment (`#49`): `compose.yaml` starts the
+    gateway, PostgreSQL, and a fixture server with health checks and
+    dependency ordering. Live provider access stays off unless
+    `compose.live.yaml` is added. `make compose-check` starts the
+    environment, runs the reference workflow, and tears it down.
+  - Automated tests for the core reference workflow (`#51`): `go test ./test/e2e`
+    covers submission, provider dispatch, status transitions, normalized
+    results, each policy decision and the rule that produced it, provider
+    failure, unsupported artifacts, and duplicate submission. CI runs these
+    tests in the `test` job.
 - `make formal` model-checks with TLA+ (TLC 1.7.4, needs Java 11 or later)
   how gateway workers claim, lease, fence, retry, and finish a submission
-  (`formal/tla/leases`), and how uploaded bytes are stored, read, and
-  deleted (`formal/tla/content`). Each mutant config switches off one guard of the code.
+  (`formal/tla/leases`), how they sleep, wake, and stop (`formal/tla/pool`),
+  and how uploaded bytes are stored, read, and deleted
+  (`formal/tla/content`). CI runs it. Each mutant config switches off one guard of the code.
   The check fails if a mutant passes, so every rule is shown to break
   without the guard it depends on.
 - Package URLs are parsed and canonicalized exactly as the specification
@@ -83,6 +128,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   healthy. Before, nothing built the image, so a broken `Dockerfile` or
   `.dockerignore` could not be seen. Run it locally with `make image-check`.
 - EPL-2.0 license.
+
+### Fixed
+
+- The database holds the provider reports of a submission once. They used to be
+  stored a second time inside the aggregate report. API responses are the same.
+- A policy's `evaluationDeadline` counts from the time a submission is accepted
+  and covers all retries. Every attempt used to get the full time again. A retry
+  that could only start after the deadline is not made.
+- A policy rule whose conditions on `f.type` can never hold, such as
+  `f.type == "malware"` under `vulnerabilities`, is refused at startup. The rule
+  never matched, so it let every artifact pass.
+- A PURL version that names no fixed release, such as `latest` or `1.x`, is
+  refused with `unsupported_artifact_input`, like a version range.
+- An Alpine `distro` with a patch number, such as `alpine-3.14.2`, is looked up
+  as `v3.14`. OSV has no records under the longer name, so vulnerable packages
+  looked clean. A `distro` that names no release, such as `edge`, is refused.
+- `make demo` ignores `SCINTX_DATABASE_URL_FILE`. It used to open that database
+  and scan the submissions waiting there with recorded fixtures.
+- An annotation rule that could not be evaluated is listed in
+  `unresolvedRules`, and the evidence is not `complete`. It used to be left out.
+  It does not change the verdict, so a `satisfied` report can list one.
+- The gateway logs a warning when the default `policies` directory is missing
+  and only the built-in policy is loaded.
+- A policy file with more than one YAML document is refused at startup. Only
+  the first document used to be read.
+- Aggregate reports state what happened: each provider run has its own start
+  time and duration, and `evaluationDeadlineMs` is the deadline of the policy.
+  When the policy excludes every provider that supports an artifact,
+  the submission fails with `no_providers_configured`, not
+  `unsupported_artifact`.
+- A gateway forgets the provider results it keeps between retries when another
+  gateway finishes the submission. They used to stay in memory until restart.
+- A policy with an `evaluationDeadline` under `1ms` is refused at startup.
+- A policy rule that compares a severity, finding type, status or error code
+  with a value that does not exist, such as `"Critical"`, is refused at
+  startup. The rule never matched, so it let every artifact pass.
+- A policy rule that names a check under the wrong capability, such as
+  `vulnerabilities.checks["malware"]`, is refused at startup. No provider could
+  ever evaluate it.
+- `evidenceStatus` is `complete` only when every capability the policy declares
+  was scanned. `baseline-security` now declares only `threats` and
+  `vulnerabilities`. It used to list `health`, `licenses` and `integrity` too,
+  which no provider covers, and still report `complete`.
+- `evidenceStatus` is `partial` when the policy requests a provider that the
+  gateway does not have. It used to be `complete`.
+- A submission whose policy is no longer loaded ends as `failed` with an
+  `undetermined` verdict. It used to be judged by the default policy, which
+  could be weaker. The `capabilities` in its aggregate report are empty.
+- The gateway loads policy files once. It used to load them a second time and
+  switch to the built-in policy without a message if that failed.
+- A submission that fails with `max_attempts_exceeded` is evaluated with its own
+  policy. Its report used to list the rules of `baseline-security`.
+- `make compose-check` runs in its own Compose project. Its cleanup used to
+  delete the volumes of a reference environment that was already running.
+- The Compose gateway is published on `127.0.0.1` only, unless
+  `SCINTX_COMPOSE_BIND` is set, and it uses `SCINTX_AUTH_BEARER_TOKEN`. It used
+  to listen on every interface and ignore the token.
+- A submission that nothing scanned is never `satisfied`. A custom policy whose
+  rules look only at statuses or provider runs used to pass it.
+- A JSON request that repeats a field, in any letter case, is refused with
+  `400`. The last value used to win.
+- A malformed multipart `mediaType` is always refused with `422`, and error
+  details are cut to 512 bytes.
+- A selected provider that refuses an artifact with
+  `unsupported_artifact_input` now counts as an incomplete provider run in
+  policy evaluation. Earlier the run was ignored, so a `partial` submission
+  could end as `satisfied` with `complete` evidence. Under
+  `baseline-security` it now ends as `violated` by `provider-run-incomplete`.
+- The aggregate report of a submission that fails with
+  `max_attempts_exceeded` names the gateway that wrote it, not a fixed
+  `gateway-001`.
+- An empty `policy` is refused with `422` in any letter case (`"Policy": ""`
+  used to select the default policy), and the error for an unknown policy
+  quotes at most 64 characters of it.
 
 ### Security
 

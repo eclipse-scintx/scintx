@@ -1,0 +1,27 @@
+{
+  "coordinates": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+  "description": "The Apache Log4j Implementation",
+  "reference": "https://ossindex.sonatype.org/component/pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+  "vulnerabilities": [
+    {
+      "id": "CVE-2021-44228",
+      "displayName": "CVE-2021-44228",
+      "title": "[CVE-2021-44228] CWE-917: Improper Neutralization of Special Elements used in an Expression Language Statement ('Expression Language Injection')",
+      "description": "Apache Log4j2 2.0-beta9 through 2.15.0 (excluding security releases 2.12.2, 2.12.3, and 2.3.1) JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints.",
+      "cvssScore": 10.0,
+      "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+      "cwe": "CWE-917",
+      "cve": "CVE-2021-44228",
+      "reference": "https://ossindex.sonatype.org/vulnerability/CVE-2021-44228",
+      "versionRanges": [
+        "[2.0-beta9,2.3.1)",
+        "[2.4,2.12.2)",
+        "[2.13.0,2.15.0)"
+      ],
+      "externalReferences": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2021-44228",
+        "https://logging.apache.org/log4j/2.x/security.html"
+      ]
+    }
+  ]
+}

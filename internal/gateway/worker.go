@@ -62,7 +62,7 @@ func (o *Orchestrator) claimAndExecuteOne(ctx context.Context, stopOnShutdown bo
 	// gets the same value, so its local deadline matches the stored lease.
 	// It is a plain time.Now() reading (see Store).
 	claimedAt := time.Now()
-	sub, ok, err := o.store.ClaimNextSubmission(ctx, claimedAt, o.leaseDuration, o.maxAttempts)
+	sub, ok, err := o.store.ClaimNextSubmission(ctx, claimedAt, o.leaseDuration, o.maxAttempts, o.finalizeExhausted)
 	if err != nil {
 		// Without this log line a database outage is invisible.
 		o.logClaimError(err)

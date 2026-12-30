@@ -43,6 +43,9 @@ func (s *MemoryStore) PutSubmission(_ context.Context, sub api.Submission) error
 	if !sub.Status.IsValid() {
 		return fmt.Errorf("invalid submission status %q", sub.Status)
 	}
+	if !sub.Reason.ValidFor(sub.Status) {
+		return fmt.Errorf("invalid submission reason %q for status %q", sub.Reason, sub.Status)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prev, exists := s.submissions[sub.ID]
@@ -74,7 +77,7 @@ func (s *MemoryStore) PutSubmission(_ context.Context, sub api.Submission) error
 // ClaimNextSubmission atomically claims the next eligible submission from the
 // active pending set. Fresh submissions (fewer attempts) are prioritized ahead
 // of retries, and ties are broken by AcceptedAt FIFO order.
-func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int) (api.Submission, bool, error) {
+func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leaseDuration time.Duration, maxAttempts int, finalize func(*api.Submission)) (api.Submission, bool, error) {
 	if maxAttempts <= 0 {
 		maxAttempts = DefaultMaxAttempts
 	}
@@ -113,9 +116,13 @@ func (s *MemoryStore) ClaimNextSubmission(_ context.Context, now time.Time, leas
 		// AttemptsExhausted leaves out attempts that a graceful shutdown cut
 		// short, so deploys cannot use up a submission's attempt budget.
 		if sub.AttemptsExhausted(maxAttempts) {
+			sub.Reason = api.ReasonMaxAttemptsExceeded
 			reason := fmt.Sprintf("submission exceeded maximum execution attempts (%d)", maxAttempts)
 			if err := sub.TransitionTo(api.SubmissionFailed, reason, recordedAt); err != nil {
 				return api.Submission{}, false, err
+			}
+			if finalize != nil {
+				finalize(&sub)
 			}
 			s.submissions[bestID] = memoryEntry{sub: sub}
 			delete(s.pending, bestID)

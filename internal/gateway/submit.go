@@ -38,6 +38,13 @@ func (o *Orchestrator) Submit(ctx context.Context, artifact api.ArtifactInput) (
 // before the row write throws the bytes away, and after a failed row write
 // the blob sweeper removes them unless the row landed anyway.
 func (o *Orchestrator) SubmitWithContent(ctx context.Context, artifact api.ArtifactInput, content blob.Upload) (api.Submission, error) {
+	return o.SubmitWithPolicy(ctx, artifact, content, "")
+}
+
+// SubmitWithPolicy validates the artifact and optional policy ID, pins the
+// resolved policy version on the submission, commits any uploaded content, and
+// stores the accepted submission row (#66, #67, #68, #69).
+func (o *Orchestrator) SubmitWithPolicy(ctx context.Context, artifact api.ArtifactInput, content blob.Upload, policyID string) (api.Submission, error) {
 	if content != nil {
 		// Discard does nothing after a successful Commit. So this one line
 		// covers every early return below without leaking the staged bytes.
@@ -47,6 +54,11 @@ func (o *Orchestrator) SubmitWithContent(ctx context.Context, artifact api.Artif
 	if err != nil {
 		return api.Submission{}, err
 	}
+	pol, err := o.policies.Resolve(policyID)
+	if err != nil {
+		return api.Submission{}, err
+	}
+	polDef := pol.Definition()
 	// The metadata and the bytes must come as a pair. A submission that says
 	// "I have content" with no stored bytes would mislead every provider.
 	if (normArtifact.ContentMeta != nil) != (content != nil) {
@@ -58,6 +70,10 @@ func (o *Orchestrator) SubmitWithContent(ctx context.Context, artifact api.Artif
 		ID:            api.NewID("submission"),
 		AcceptedAt:    now,
 		Artifact:      normArtifact,
+		Policy: &api.PolicyReportRef{
+			ID:      polDef.ID,
+			Version: polDef.Version,
+		},
 	}
 	if err := sub.TransitionTo(api.SubmissionAccepted, "", now); err != nil {
 		return api.Submission{}, err

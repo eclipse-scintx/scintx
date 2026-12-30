@@ -1,0 +1,25 @@
+{
+  "coordinates": "pkg:npm/lodash@4.17.20",
+  "description": "Lodash modular utilities.",
+  "reference": "https://ossindex.sonatype.org/component/pkg:npm/lodash@4.17.20",
+  "vulnerabilities": [
+    {
+      "id": "CVE-2021-23337",
+      "displayName": "CVE-2021-23337",
+      "title": "[CVE-2021-23337] CWE-77: Improper Neutralization of Special Elements used in a Command ('Command Injection')",
+      "description": "Lodash versions prior to 4.17.21 are vulnerable to Command Injection via the template function.",
+      "cvssScore": 7.2,
+      "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+      "cwe": "CWE-77",
+      "cve": "CVE-2021-23337",
+      "reference": "https://ossindex.sonatype.org/vulnerability/CVE-2021-23337",
+      "versionRanges": [
+        "[,4.17.21)"
+      ],
+      "externalReferences": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2021-23337",
+        "https://github.com/lodash/lodash/commit/3469357cff396a26c363f8c1b5a91dde28ba4b1c"
+      ]
+    }
+  ]
+}

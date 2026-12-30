@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+#
+# SPDX-License-Identifier: EPL-2.0
+
+# Overlay for live provider access:
+#   docker compose -f compose.yaml -f compose.live.yaml up --build
+#
+# OSV uses the public API unless SCINTX_OSV_BASE_URL is set in the environment.
+# OSS Index stays off unless SCINTX_OSSINDEX_TOKEN or SCINTX_OSSINDEX_BASE_URL
+# is set. No provider credentials are stored in this file.
+
+services:
+  fixtures:
+    profiles:
+      - live-disabled
+
+  gateway:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+    environment:
+      SCINTX_OSV_BASE_URL: ${SCINTX_OSV_BASE_URL:-}
+      SCINTX_OSV_BEARER_TOKEN: ${SCINTX_OSV_BEARER_TOKEN:-}
+      SCINTX_OSSINDEX_TOKEN: ${SCINTX_OSSINDEX_TOKEN:-}
+      SCINTX_OSSINDEX_USERNAME: ${SCINTX_OSSINDEX_USERNAME:-}
+      SCINTX_OSSINDEX_BASE_URL: ${SCINTX_OSSINDEX_BASE_URL:-}

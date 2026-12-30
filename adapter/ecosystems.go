@@ -6,6 +6,7 @@ package adapter
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -104,14 +105,30 @@ func ParseVersionedPURL(
 		}
 	}
 	decodedVer := parsed.DecodedVersion()
-	if strings.HasPrefix(decodedVer, "~") || strings.HasPrefix(decodedVer, "^") || strings.ContainsAny(decodedVer, "<>=*,[]() ") {
+	if strings.HasPrefix(decodedVer, "~") || strings.HasPrefix(decodedVer, "^") || strings.ContainsAny(decodedVer, "<>=*,[]() ") ||
+		movingVersions[strings.ToLower(decodedVer)] || wildcardVersionRe.MatchString(decodedVer) {
 		return CanonicalPURL{}, &AdapterError{
 			Code:    ErrUnsupportedInput,
-			Message: providerSlug + " adapter requires an exact package version, not a version range",
+			Message: providerSlug + " adapter requires an exact package version, not a version range or a name such as \"latest\"",
 		}
 	}
 	return CanonicalPURL{Parsed: parsed, String: parsed.String()}, nil
 }
+
+// movingVersions are the names, in lower case, that package managers and
+// repositories give to a release or branch that changes over time. A version
+// without a digit can be a real release, such as Finchley.RELEASE on Maven
+// Central, so only these names are refused.
+var movingVersions = map[string]bool{
+	"latest": true, "latest.release": true, "latest.integration": true, "release": true,
+	"stable": true, "current": true, "next": true, "canary": true, "nightly": true, "edge": true,
+	"snapshot": true, "head": true, "trunk": true, "master": true, "main": true,
+	"dev-master": true, "dev-main": true,
+}
+
+// wildcardVersionRe matches a version with an "x" in place of a number, such as
+// "1.x". Like "latest", it names a different release from one day to the next.
+var wildcardVersionRe = regexp.MustCompile(`(^|\.)[xX](\.|$)`)
 
 // ValidateVersionedPURL verifies that rawPURL is a valid, exact-version PURL in
 // supportedEcosystems and returns the canonical PURL string and encoded version.

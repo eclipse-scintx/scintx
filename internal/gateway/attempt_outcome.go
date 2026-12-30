@@ -26,7 +26,8 @@ const (
 	// the lease so the next gateway instance can claim the submission with
 	// no wait. The attempt is not counted.
 	outcomeShutdown
-	// outcomeTimedOut: the attempt ran longer than maxExecutionDuration and
+	// outcomeTimedOut: the attempt ran longer than maxExecutionDuration, or
+	// past the policy's evaluation deadline, and
 	// no adapter produced a report. Fail closed.
 	outcomeTimedOut
 	// outcomeRetry: a transient error, and attempts are left. Run the
@@ -49,9 +50,11 @@ type attemptFacts struct {
 	leaseLost bool
 	// shuttingDown is set when the worker context was canceled.
 	shuttingDown bool
-	// timedOut is set when the attempt ran into maxExecutionDuration.
+	// timedOut is set when the attempt ran into maxExecutionDuration or the
+	// policy's evaluation deadline.
 	timedOut bool
-	// attemptsExhausted is set when no further attempt is allowed.
+	// attemptsExhausted is set when no further attempt is allowed, or when it
+	// would start after the policy's evaluation deadline.
 	attemptsExhausted bool
 }
 
@@ -68,6 +71,8 @@ type attemptFacts struct {
 //     interrupted hook returned.
 //   - A timeout is never retried. It ends as "partial" when an adapter
 //     already produced a report, and as "failed" when none did.
+//   - An artifact that no provider takes is not a timeout, however late it was
+//     claimed. More time would not help, and the reason must say so.
 func decideOutcome(f attemptFacts) attemptOutcome {
 	partial := isPartialResult(f.hookErr)
 	retryable := errors.Is(f.hookErr, ErrRetryable)
@@ -80,7 +85,7 @@ func decideOutcome(f attemptFacts) attemptOutcome {
 		return outcomeNoExecutor
 	case f.shuttingDown:
 		return outcomeShutdown
-	case f.timedOut && !partial:
+	case f.timedOut && !partial && !noProviderFits(f.hookErr):
 		return outcomeTimedOut
 	case !f.timedOut && retryable && !f.attemptsExhausted:
 		return outcomeRetry
@@ -89,4 +94,10 @@ func decideOutcome(f attemptFacts) attemptOutcome {
 	default:
 		return outcomeFailed
 	}
+}
+
+// noProviderFits reports whether err says that no provider can scan the
+// artifact: each one refuses it, or the policy leaves out those that would not.
+func noProviderFits(err error) bool {
+	return errors.Is(err, errExcludedByPolicy) || isUnsupportedInputError(err)
 }

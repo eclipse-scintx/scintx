@@ -128,7 +128,7 @@ func TestInvalidCVSSInputIsRefused(t *testing.T) {
 		"v3 trailing slash":        v3 + "/",
 		"v3 segment with no colon": v3 + "/garbage",
 		"v3 lowercase value":       "CVSS:3.1/AV:n/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-		"v2 wrong order":           "AC:L/AV:N/Au:N/C:P/I:P/A:P",
+		"v2 wrong order":           "AV:N/AC:L/Au:N/I:P/C:P/A:P",
 		"v2 repeated metric":       v2 + "/E:F/E:H",
 		"v2 unknown value":         "AV:N/AC:L/Au:N/C:H/I:P/A:P",
 		"v2 missing base metric":   "AV:N/AC:L/Au:N/C:P/I:P",
