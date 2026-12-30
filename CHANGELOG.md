@@ -131,9 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- An annotation rule that could not be evaluated is listed in the new
-  `unresolvedAnnotations` field of the policy report, and the evidence is
-  `partial`. It used to be left out, and the evidence could be `complete`.
+- An annotation rule that could not be evaluated is listed in
+  `unresolvedRules`, and the evidence is not `complete`. It used to be left out.
+  It does not change the verdict, so a `satisfied` report can list one.
 - The gateway logs a warning when the default `policies` directory is missing
   and only the built-in policy is loaded.
 - A policy file with more than one YAML document is refused at startup. Only

@@ -1102,7 +1102,7 @@
             ]
           },
           "unresolvedRules": {
-            "description": "Violation rules that could not be evaluated.",
+            "description": "Violation and annotation rules that could not be evaluated. evidenceStatus is then not complete. Only a violation rule makes policyVerdict undetermined, so an unresolved annotation can appear with satisfied.",
             "type": "array",
             "items": {
               "type": "string",
@@ -1119,14 +1119,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PolicyTriggeredRule"
-            }
-          },
-          "unresolvedAnnotations": {
-            "description": "Annotation rules that could not be evaluated. They do not change policyVerdict, but evidenceStatus is not complete.",
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
             }
           }
         }

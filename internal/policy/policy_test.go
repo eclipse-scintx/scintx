@@ -478,7 +478,7 @@ func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable {
 			t.Fatalf("expected undetermined/unavailable on unsupported artifact, got verdict=%q evidence=%q", rep.PolicyVerdict, rep.EvidenceStatus)
 		}
-		if !slices.Equal(rep.UnresolvedRules, []string{"critical-vulnerability", "known-malware"}) {
+		if !slices.Equal(rep.UnresolvedRules, []string{"critical-vulnerability", "known-malware", "needs-review"}) {
 			t.Fatalf("unexpected unresolvedRules: %v", rep.UnresolvedRules)
 		}
 
@@ -586,8 +586,8 @@ func TestNothingScannedNeverSatisfies(t *testing.T) {
 			t.Fatal(err)
 		}
 		rep := pol.Evaluate(api.Submission{})
-		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable || !slices.Equal(rep.UnresolvedRules, []string{"rule"}) {
-			t.Errorf("%s: got %q/%q unresolved=%v, want undetermined/unavailable [rule]", when, rep.PolicyVerdict, rep.EvidenceStatus, rep.UnresolvedRules)
+		if rep.PolicyVerdict != api.VerdictUndetermined || rep.EvidenceStatus != api.EvidenceUnavailable || !slices.Equal(rep.UnresolvedRules, []string{"needs-review", "rule"}) {
+			t.Errorf("%s: got %q/%q unresolved=%v, want undetermined/unavailable [needs-review rule]", when, rep.PolicyVerdict, rep.EvidenceStatus, rep.UnresolvedRules)
 		}
 	}
 }
@@ -713,11 +713,23 @@ func TestUnresolvedAnnotationIsReported(t *testing.T) {
 			api.CapabilityThreats: adapter.NewCompletedCapabilityReport(api.CheckMalware, nil),
 		},
 	}}})
-	if !slices.Equal(rep.UnresolvedAnnotations, []string{"typosquat"}) || len(rep.UnresolvedRules) != 0 {
-		t.Errorf("unresolved annotations=%v rules=%v, want [typosquat] and none", rep.UnresolvedAnnotations, rep.UnresolvedRules)
+	if !slices.Equal(rep.UnresolvedRules, []string{"typosquat"}) {
+		t.Errorf("unresolved rules=%v, want [typosquat]", rep.UnresolvedRules)
 	}
 	if rep.PolicyVerdict != api.VerdictSatisfied || rep.EvidenceStatus != api.EvidencePartial {
 		t.Errorf("got %q/%q, want satisfied/partial", rep.PolicyVerdict, rep.EvidenceStatus)
+	}
+}
+
+func TestUnresolvedRuleIDIsListedOnce(t *testing.T) {
+	// The violation and the annotation share an ID, and nothing was scanned.
+	pol, err := ParseAndValidate([]byte(strings.Replace(annotatedPolicyYAML, "  typosquat:", "  malware:", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := pol.Evaluate(api.Submission{})
+	if rep.PolicyVerdict != api.VerdictUndetermined || !slices.Equal(rep.UnresolvedRules, []string{"malware"}) {
+		t.Errorf("got %q unresolved=%v, want undetermined [malware]", rep.PolicyVerdict, rep.UnresolvedRules)
 	}
 }
 

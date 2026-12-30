@@ -264,7 +264,7 @@ func TestGatewayE2E(t *testing.T) {
 			polled.PolicyVerdict != api.VerdictUndetermined || polled.EvidenceStatus != api.EvidenceUnavailable {
 			t.Fatalf("expected failed/unsupported_artifact/undetermined/unavailable, got %+v", polled)
 		}
-		if polled.PolicyReport == nil || !slices.Equal(polled.PolicyReport.UnresolvedRules, []string{"critical-vulnerability", "known-malware"}) {
+		if polled.PolicyReport == nil || !slices.Equal(polled.PolicyReport.UnresolvedRules, []string{"critical-vulnerability", "known-malware", "needs-review"}) {
 			t.Fatalf("unexpected policy report on unsupported artifact: %+v", polled.PolicyReport)
 		}
 	})

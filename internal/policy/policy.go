@@ -596,6 +596,12 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		verdict = api.VerdictUndetermined
 	}
 
+	// Unresolved annotations are reported too, but never change the verdict. A
+	// violation and an annotation may share an ID, which is then listed once.
+	unresolved := slices.Concat(unresolvedViolations, unresolvedAnnotations)
+	slices.Sort(unresolved)
+	unresolved = slices.Compact(unresolved)
+
 	aggID := "aggregate-" + sub.ID
 	if sub.AggregateReport != nil && sub.AggregateReport.ID != "" {
 		aggID = sub.AggregateReport.ID
@@ -614,11 +620,9 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		EvaluationStatus: api.EvaluationCompleted,
 		EvidenceStatus:   evidence,
 		PolicyVerdict:    verdict,
-		UnresolvedRules:  unresolvedViolations,
+		UnresolvedRules:  unresolved,
 		Violations:       violations,
 		Annotations:      annotations,
-
-		UnresolvedAnnotations: unresolvedAnnotations,
 	}
 }
 

@@ -125,11 +125,9 @@ type PolicyReport struct {
 	EvaluationStatus  EvaluationStatus `json:"evaluationStatus"`
 	EvidenceStatus    EvidenceStatus   `json:"evidenceStatus"`
 	PolicyVerdict     PolicyVerdict    `json:"policyVerdict"`
-	UnresolvedRules   []string         `json:"unresolvedRules,omitempty"`
-	Violations        []TriggeredRule  `json:"violations"`
-	Annotations       []TriggeredRule  `json:"annotations"`
-
-	// UnresolvedAnnotations lists the annotation rules that could not be
-	// evaluated. Like annotations, they never change the verdict.
-	UnresolvedAnnotations []string `json:"unresolvedAnnotations,omitempty"`
+	// UnresolvedRules lists the violation and annotation rules that could not be
+	// evaluated. Only a violation rule makes the verdict undetermined.
+	UnresolvedRules []string        `json:"unresolvedRules,omitempty"`
+	Violations      []TriggeredRule `json:"violations"`
+	Annotations     []TriggeredRule `json:"annotations"`
 }

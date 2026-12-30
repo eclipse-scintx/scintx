@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -125,8 +126,8 @@ func TestReferenceWorkflow(t *testing.T) {
 		if report.PolicyVerdict != api.VerdictUndetermined || report.EvidenceStatus != api.EvidenceUnavailable {
 			t.Fatalf("verdict=%q evidence=%q, want undetermined/unavailable", report.PolicyVerdict, report.EvidenceStatus)
 		}
-		if len(report.UnresolvedRules) != 2 || report.UnresolvedRules[0] != "critical-vulnerability" || report.UnresolvedRules[1] != "known-malware" {
-			t.Fatalf("expected unresolved critical-vulnerability and known-malware, got %v", report.UnresolvedRules)
+		if !slices.Equal(report.UnresolvedRules, []string{"critical-vulnerability", "known-malware", "needs-review"}) {
+			t.Fatalf("expected unresolved critical-vulnerability, known-malware and needs-review, got %v", report.UnresolvedRules)
 		}
 	})
 
