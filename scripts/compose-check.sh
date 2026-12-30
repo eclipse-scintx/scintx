@@ -40,6 +40,9 @@ fail() {
 }
 
 log "compose-check: starting the reference environment with ${TOOL} compose"
+# The workflow below sends no token and connects to 127.0.0.1, so ignore other
+# values in the environment or .env.
+SCINTX_AUTH_BEARER_TOKEN="" SCINTX_COMPOSE_BIND=127.0.0.1 \
 SCINTX_COMPOSE_PORT="${PORT}" "${COMPOSE[@]}" up --build --wait --detach \
   || fail "the Compose environment did not become healthy"
 

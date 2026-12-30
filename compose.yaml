@@ -57,8 +57,11 @@ services:
       SCINTX_OSSINDEX_BASE_URL: http://fixtures:8081
       # Dummy token: the fixture server accepts any non-empty Basic Auth.
       SCINTX_OSSINDEX_TOKEN: compose-fixture-token
+      # Empty means no authentication.
+      SCINTX_AUTH_BEARER_TOKEN: ${SCINTX_AUTH_BEARER_TOKEN:-}
     ports:
-      - "${SCINTX_COMPOSE_PORT:-8080}:8080"
+      # Only this machine can connect, unless SCINTX_COMPOSE_BIND says otherwise.
+      - "${SCINTX_COMPOSE_BIND:-127.0.0.1}:${SCINTX_COMPOSE_PORT:-8080}:8080"
     volumes:
       - gateway-data:/data
       - ./policies:/app/policies:ro

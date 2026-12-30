@@ -153,6 +153,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   policy. Its report used to list the rules of `baseline-security`.
 - `make compose-check` runs in its own Compose project. Its cleanup used to
   delete the volumes of a reference environment that was already running.
+- The Compose gateway is published on `127.0.0.1` only, unless
+  `SCINTX_COMPOSE_BIND` is set, and it uses `SCINTX_AUTH_BEARER_TOKEN`. It used
+  to listen on every interface and ignore the token.
 - A submission that nothing scanned is never `satisfied`. A custom policy whose
   rules look only at statuses or provider runs used to pass it.
 - A JSON request that repeats a field, in any letter case, is refused with

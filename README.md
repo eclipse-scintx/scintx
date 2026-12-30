@@ -101,7 +101,7 @@ To use live providers instead of the fixture server:
 docker compose -f compose.yaml -f compose.live.yaml up --build
 ```
 
-OSV then uses the public API. OSS Index stays off unless `SCINTX_OSSINDEX_TOKEN` or `SCINTX_OSSINDEX_BASE_URL` is set in the environment. `SCINTX_COMPOSE_PORT` changes the published gateway port (default `8080`).
+OSV then uses the public API. OSS Index stays off unless `SCINTX_OSSINDEX_TOKEN` or `SCINTX_OSSINDEX_BASE_URL` is set in the environment. `SCINTX_COMPOSE_PORT` changes the published gateway port (default `8080`). The port is published on `127.0.0.1` only. To let other machines connect, set `SCINTX_AUTH_BEARER_TOKEN` and `SCINTX_COMPOSE_BIND=0.0.0.0`, in the environment or in `.env`.
 
 `make compose-check` starts the default environment, runs the reference workflow, and tears it down. CI runs the same check on every pull request.
 
