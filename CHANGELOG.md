@@ -131,6 +131,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An annotation rule that could not be evaluated is listed in the new
+  `unresolvedAnnotations` field of the policy report, and the evidence is
+  `partial`. It used to be left out, and the evidence could be `complete`.
+- The gateway logs a warning when the default `policies` directory is missing
+  and only the built-in policy is loaded.
+- A policy file with more than one YAML document is refused at startup. Only
+  the first document used to be read.
 - Aggregate reports state what happened: each provider run has its own start
   time and duration, and `evaluationDeadlineMs` is the limit the gateway
   enforced. When the policy excludes every provider that supports an artifact,

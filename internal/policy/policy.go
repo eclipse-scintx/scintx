@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -142,6 +144,10 @@ func LoadDir(dir string) (map[string]*Policy, error) {
 // LoadCatalog builds a validated Policy Catalog from policiesDir and defaultPolicy (#68, #73).
 // The built-in baseline-security policy is always available unless overridden by
 // a policy file with id "baseline-security" in policiesDir.
+//
+// Only DefaultPoliciesDir may be missing, so that the gateway runs without any
+// files. That logs a warning, because the built-in rules may be weaker than the
+// ones in the directory that the operator meant.
 func LoadCatalog(policiesDir, defaultPolicy string) (*Catalog, error) {
 	def := Default()
 	policies := map[string]*Policy{def.def.ID: def}
@@ -153,6 +159,8 @@ func LoadCatalog(policiesDir, defaultPolicy string) (*Catalog, error) {
 			if dir != DefaultPoliciesDir || !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
+			slog.Warn("policies directory not found: only the built-in policy is loaded",
+				"policiesDir", dir, "policy", DefaultPolicyID)
 		} else {
 			maps.Copy(policies, dirPols)
 		}
@@ -215,6 +223,10 @@ func ParseAndValidate(data []byte) (*Policy, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&def); err != nil {
 		return nil, fmt.Errorf("parse policy YAML: %w", err)
+	}
+	// Decode reads one document. Ignoring the rest would drop rules silently.
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("parse policy YAML: a policy file must hold exactly one YAML document")
 	}
 	if err := Validate(&def); err != nil {
 		return nil, err
@@ -565,9 +577,9 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	capCoverage := computeCapabilityCoverage(def.Capabilities, sub.Reports)
 
 	violations, unresolvedViolations := evaluateRules(def.Violations, sub, runs, capCoverage)
-	annotations, _ := evaluateRules(def.Annotations, sub, runs, capCoverage)
+	annotations, unresolvedAnnotations := evaluateRules(def.Annotations, sub, runs, capCoverage)
 
-	evidence := computeEvidenceStatus(sub.Reports, runs, capCoverage, unresolvedViolations)
+	evidence := computeEvidenceStatus(sub.Reports, runs, capCoverage, slices.Concat(unresolvedViolations, unresolvedAnnotations))
 	if evidence == api.EvidenceComplete && requestedProviderMissing(def, sub.AggregateReport) {
 		evidence = api.EvidencePartial
 	}
@@ -605,6 +617,8 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		UnresolvedRules:  unresolvedViolations,
 		Violations:       violations,
 		Annotations:      annotations,
+
+		UnresolvedAnnotations: unresolvedAnnotations,
 	}
 }
 

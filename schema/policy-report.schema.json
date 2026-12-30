@@ -65,6 +65,7 @@
       "enum": ["satisfied", "violated", "undetermined"]
     },
     "unresolvedRules": {
+      "description": "Violation rules that could not be evaluated.",
       "type": "array",
       "items": {
         "type": "string",
@@ -81,6 +82,14 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/triggeredRule"
+      }
+    },
+    "unresolvedAnnotations": {
+      "description": "Annotation rules that could not be evaluated. They do not change policyVerdict, but evidenceStatus is not complete.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
       }
     }
   },

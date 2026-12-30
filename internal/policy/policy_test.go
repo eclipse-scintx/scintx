@@ -5,7 +5,9 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -679,5 +681,72 @@ func TestErroredCheckDoesNotResolveARule(t *testing.T) {
 	}}}})
 	if rep.PolicyVerdict != api.VerdictUndetermined || !slices.Equal(rep.UnresolvedRules, []string{"malware"}) {
 		t.Fatalf("got %q unresolved=%v, want undetermined [malware]", rep.PolicyVerdict, rep.UnresolvedRules)
+	}
+}
+
+const annotatedPolicyYAML = `schemaVersion: "1"
+id: annotated
+name: Annotated
+version: 1.0.0
+description: An annotation on a check that no adapter evaluates
+capabilities:
+  - threats
+violations:
+  malware:
+    description: Malware
+    when: threats.checks["malware"].findings.size() > 0
+annotations:
+  typosquat:
+    description: Typosquatting
+    when: threats.checks["typosquatting"].findings.size() > 0
+evaluationDeadline: 1m
+`
+
+func TestUnresolvedAnnotationIsReported(t *testing.T) {
+	pol, err := ParseAndValidate([]byte(annotatedPolicyYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := pol.Evaluate(api.Submission{Reports: []api.ProviderReport{{
+		Provider: "osv", ProviderRunID: "run-1",
+		Capabilities: map[api.Capability]api.CapabilityReport{
+			api.CapabilityThreats: adapter.NewCompletedCapabilityReport(api.CheckMalware, nil),
+		},
+	}}})
+	if !slices.Equal(rep.UnresolvedAnnotations, []string{"typosquat"}) || len(rep.UnresolvedRules) != 0 {
+		t.Errorf("unresolved annotations=%v rules=%v, want [typosquat] and none", rep.UnresolvedAnnotations, rep.UnresolvedRules)
+	}
+	if rep.PolicyVerdict != api.VerdictSatisfied || rep.EvidenceStatus != api.EvidencePartial {
+		t.Errorf("got %q/%q, want satisfied/partial", rep.PolicyVerdict, rep.EvidenceStatus)
+	}
+}
+
+func TestPolicyFileHoldsOneDocument(t *testing.T) {
+	for _, extra := range []string{"---\n" + annotatedPolicyYAML, "---\nbogus: true\n", "---\n: [\n"} {
+		if _, err := ParseAndValidate([]byte(annotatedPolicyYAML + extra)); err == nil || !strings.Contains(err.Error(), "exactly one YAML document") {
+			t.Errorf("extra document %q: got err=%v, want a refusal", extra, err)
+		}
+	}
+	if _, err := ParseAndValidate([]byte("---\n" + annotatedPolicyYAML + "...\n# end\n")); err != nil {
+		t.Errorf("one document with markers was refused: %v", err)
+	}
+}
+
+func TestMissingPoliciesDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	cat, err := LoadCatalog(DefaultPoliciesDir, "")
+	if err != nil || len(cat.List()) != 1 {
+		t.Fatalf("default directory missing: got catalog %+v err=%v, want only the built-in policy", cat, err)
+	}
+	if !strings.Contains(logs.String(), "policies directory not found") {
+		t.Errorf("no warning about the missing directory in %q", logs.String())
+	}
+	if _, err := LoadCatalog("other", ""); err == nil {
+		t.Error("a missing custom directory was accepted")
 	}
 }

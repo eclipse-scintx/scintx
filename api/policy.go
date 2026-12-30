@@ -128,4 +128,8 @@ type PolicyReport struct {
 	UnresolvedRules   []string         `json:"unresolvedRules,omitempty"`
 	Violations        []TriggeredRule  `json:"violations"`
 	Annotations       []TriggeredRule  `json:"annotations"`
+
+	// UnresolvedAnnotations lists the annotation rules that could not be
+	// evaluated. Like annotations, they never change the verdict.
+	UnresolvedAnnotations []string `json:"unresolvedAnnotations,omitempty"`
 }

@@ -3,13 +3,12 @@
   "info": {
     "title": "Eclipse SCINTX gateway SDK development contract",
     "version": "0.0.1",
-    "description": "Submission workflow and stored aggregate and policy reports on Eclipse SCINTX milestone-2 at db4a774. The document version is independent of the gateway release and payload schemaVersion. The response schemas describe output from this revision. Readers should tolerate additive fields and new capabilities. Preserve unfamiliar values and never infer success from an unknown state, verdict or evidence status.",
+    "description": "Submission workflow and stored aggregate and policy reports of the Eclipse SCINTX gateway in the same repository revision. The document version is independent of the gateway release and payload schemaVersion. The response schemas describe output from that revision. Readers should tolerate additive fields and new capabilities. Preserve unfamiliar values and never infer success from an unknown state, verdict or evidence status.",
     "license": {
       "name": "Eclipse Public License 2.0",
       "identifier": "EPL-2.0"
     }
   },
-  "x-gateway-baseline": "db4a774f411a93c08358ee10bc02ffe5f9503738",
   "security": [
     {},
     {
@@ -268,7 +267,7 @@
       "get": {
         "operationId": "getPolicyReport",
         "summary": "Read the policy report for a terminal submission",
-        "description": "Returns the stored report for a terminal submission. When embedded, policyReport represents the same report. The gateway at this baseline records the selected policy ID and version at acceptance. A changed catalog on restart or exhausted attempts can cause it to use different rules. An unknown submission returns 404 not_found. An accepted or running submission returns 409 report_not_ready without Retry-After.",
+        "description": "Returns the stored report for a terminal submission. When embedded, policyReport represents the same report. The gateway records the selected policy ID and version at acceptance, but not the rules. If it restarts with changed policy files before the submission finishes, the rules then loaded under that ID apply, and the version in this report can differ from the one on the submission. If no policy with that ID is loaded, evaluationStatus is failed and policyVerdict is undetermined. An unknown submission returns 404 not_found. An accepted or running submission returns 409 report_not_ready without Retry-After.",
         "parameters": [
           {
             "name": "id",
@@ -1103,6 +1102,7 @@
             ]
           },
           "unresolvedRules": {
+            "description": "Violation rules that could not be evaluated.",
             "type": "array",
             "items": {
               "type": "string",
@@ -1119,6 +1119,14 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PolicyTriggeredRule"
+            }
+          },
+          "unresolvedAnnotations": {
+            "description": "Annotation rules that could not be evaluated. They do not change policyVerdict, but evidenceStatus is not complete.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
             }
           }
         }
