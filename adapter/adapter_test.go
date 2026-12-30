@@ -154,6 +154,9 @@ func TestUnusualExactVersionsAreAccepted(t *testing.T) {
 		"pkg:maven/com.example/lib@7.x-1.0",
 		"pkg:maven/com.example/lib@1.0.xerces2",
 		"pkg:maven/com.example/lib@Finchley.SR2",
+		// Both are on Maven Central.
+		"pkg:maven/org.springframework.cloud/spring-cloud-dependencies@Finchley.RELEASE",
+		"pkg:maven/io.projectreactor/reactor-bom@Californium-RELEASE",
 		"pkg:npm/lodash@4.17.21-next.0",
 	} {
 		if _, _, err := ValidateVersionedPURL("test", purl, []Ecosystem{EcosystemNPM, EcosystemMaven, EcosystemCargo}); err != nil {
@@ -200,6 +203,8 @@ func TestValidateVersionedPURL(t *testing.T) {
 		"pkg:npm/lodash@*",
 		"pkg:npm/lodash@latest",
 		"pkg:maven/org.apache.logging.log4j/log4j-core@RELEASE",
+		"pkg:maven/org.apache.logging.log4j/log4j-core@latest.release",
+		"pkg:npm/lodash@Master",
 		"pkg:npm/lodash@x",
 		"pkg:npm/lodash@4.x",
 		"pkg:npm/lodash@4.X.1",
