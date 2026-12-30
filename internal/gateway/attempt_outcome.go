@@ -26,7 +26,8 @@ const (
 	// the lease so the next gateway instance can claim the submission with
 	// no wait. The attempt is not counted.
 	outcomeShutdown
-	// outcomeTimedOut: the attempt ran longer than maxExecutionDuration and
+	// outcomeTimedOut: the attempt ran longer than maxExecutionDuration, or
+	// past the policy's evaluation deadline, and
 	// no adapter produced a report. Fail closed.
 	outcomeTimedOut
 	// outcomeRetry: a transient error, and attempts are left. Run the
@@ -49,9 +50,11 @@ type attemptFacts struct {
 	leaseLost bool
 	// shuttingDown is set when the worker context was canceled.
 	shuttingDown bool
-	// timedOut is set when the attempt ran into maxExecutionDuration.
+	// timedOut is set when the attempt ran into maxExecutionDuration or the
+	// policy's evaluation deadline.
 	timedOut bool
-	// attemptsExhausted is set when no further attempt is allowed.
+	// attemptsExhausted is set when no further attempt is allowed, or when it
+	// would start after the policy's evaluation deadline.
 	attemptsExhausted bool
 }
 

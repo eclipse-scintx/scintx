@@ -73,8 +73,16 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	}
 	polDef := pol.Definition()
 	maxDur := o.executionLimit(polDef)
+	timeoutMsg := fmt.Sprintf("submission execution timed out after %s", maxDur)
+	attemptEnd := time.Now().Add(maxDur)
+	// Retries share the policy's deadline, so a later attempt gets less time.
+	evalDeadline, hasDeadline := evaluationDeadline(sub, polDef)
+	if hasDeadline && evalDeadline.Before(attemptEnd) {
+		attemptEnd = evalDeadline
+		timeoutMsg = fmt.Sprintf("submission timed out: the policy's evaluation deadline of %s has passed", polDef.ParsedDeadline)
+	}
 
-	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)
+	execCtx, cancelExec := context.WithDeadline(ctx, attemptEnd)
 	var leaseLost atomic.Bool
 	stopHeartbeat := o.startLeaseHeartbeat(execCtx, cancelExec, sub, claimedAt, &leaseLost)
 	defer stopHeartbeat()
@@ -114,12 +122,15 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	// After this call leaseLost can no longer change.
 	leaseDeadline := stopHeartbeat()
 
+	// A retry that starts after the deadline could not run any provider. End
+	// now instead, with the reports there are.
+	retryTooLate := hasDeadline && !time.Now().Add(o.retryDelay(sub, hookErr)).Before(evalDeadline)
 	outcome := decideOutcome(attemptFacts{
 		hookErr:           hookErr,
 		leaseLost:         leaseLost.Load(),
 		shuttingDown:      ctx.Err() != nil,
 		timedOut:          timedOut,
-		attemptsExhausted: sub.AttemptsExhausted(o.maxAttempts),
+		attemptsExhausted: sub.AttemptsExhausted(o.maxAttempts) || retryTooLate,
 	})
 	// Only a retry needs the settled runs. After a shutdown or a lost lease,
 	// the next attempt may run on another gateway.
@@ -137,8 +148,8 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	case outcomeShutdown:
 		o.releaseForShutdown(sub)
 	case outcomeTimedOut:
-		log.Warn("submission execution timed out", "limit", maxDur.String())
-		o.failSubmission(&sub, api.ReasonExecutionTimeout, fmt.Sprintf("submission execution timed out after %s", maxDur))
+		log.Warn("submission execution timed out", "cause", timeoutMsg)
+		o.failSubmission(&sub, api.ReasonExecutionTimeout, timeoutMsg)
 	case outcomeRetry:
 		o.scheduleRetry(sub, hookErr)
 	case outcomePartial:
@@ -160,8 +171,17 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	}
 }
 
-// executionLimit returns how long one attempt may run: the policy's
-// evaluationDeadline, but never longer than the gateway's own limit.
+// evaluationDeadline returns when the policy stops waiting for providers. It
+// counts from the acceptance of the submission (#68), so waiting for a worker,
+// retries and restarts all use up the same time. It returns false when the
+// policy sets no deadline.
+func evaluationDeadline(sub api.Submission, polDef api.PolicyDefinition) (time.Time, bool) {
+	return sub.AcceptedAt.Add(polDef.ParsedDeadline), polDef.ParsedDeadline > 0
+}
+
+// executionLimit returns the longest time one attempt may run: the policy's
+// evaluationDeadline, but never longer than the gateway's own limit. An attempt
+// that starts late gets less (see evaluationDeadline).
 func (o *Orchestrator) executionLimit(polDef api.PolicyDefinition) time.Duration {
 	limit := o.maxExecutionDuration
 	if limit <= 0 {

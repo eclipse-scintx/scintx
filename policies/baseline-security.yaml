@@ -33,6 +33,7 @@ annotations:
     description: Artifact has high-severity findings
     when: vulnerabilities.findings.any(f => f.severity == "high")
 
+# Counted from the time the submission is accepted, retries included.
 evaluationDeadline: 10m
 
 providers:

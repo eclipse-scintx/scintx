@@ -131,6 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A policy's `evaluationDeadline` counts from the time a submission is accepted
+  and covers all retries. Every attempt used to get the full time again. A retry
+  that could only start after the deadline is not made.
 - An annotation rule that could not be evaluated is listed in
   `unresolvedRules`, and the evidence is not `complete`. It used to be left out.
   It does not change the verdict, so a `satisfied` report can list one.
