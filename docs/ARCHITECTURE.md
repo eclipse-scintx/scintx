@@ -117,4 +117,4 @@ When a submission reaches a terminal state (`completed`, `partial`, or `failed`)
 
 The aggregate report records which providers were selected. Only selected providers count as provider runs in policy rules, and a selected provider that refuses the artifact counts as a failed run.
 
-The gateway stores the policy ID and version at acceptance and looks up the rules by ID when the submission finishes. It does not store the rules, so a policy change followed by a restart can affect submissions in progress. See [Policy changes](../README.md#persistent-storage-self-healing-restart-behavior-and-limitations).
+The gateway stores the policy ID and version at acceptance and looks up the rules by ID when the submission finishes. It does not store the rules, so a policy change followed by a restart can affect submissions in progress. If the policy is no longer loaded, the submission fails closed. See [Policy changes](../README.md#persistent-storage-self-healing-restart-behavior-and-limitations).

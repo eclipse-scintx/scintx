@@ -38,6 +38,10 @@ var errExcludedByPolicy = errors.New(policyExcludedReason)
 // policyExcludedReason is the public "error" text for errExcludedByPolicy.
 const policyExcludedReason = "the policy selects no provider that supports this artifact"
 
+// policyNotLoadedReason is the public "error" text for a submission whose
+// policy was removed between its acceptance and this attempt.
+const policyNotLoadedReason = "the policy of this submission is no longer loaded; the artifact was not scanned"
+
 // noExecutorReason is the public "error" text for ErrNoExecutor. It names no
 // internal detail, so it is safe to show to a client.
 const noExecutorReason = "no provider adapters are configured; the artifact was not scanned"
@@ -59,14 +63,22 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	sub.AggregateReport = nil
 	sub.PolicyReport = nil
 
-	maxDur := o.executionLimit(o.policyFor(sub).Definition())
+	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
+	pol, ok := o.policyFor(sub)
+	if !ok {
+		// Another policy could be weaker than the one the client chose.
+		log.Error("failing submission: its policy is not loaded", "policy", sub.Policy.ID, "version", sub.Policy.Version)
+		o.failSubmission(&sub, api.ReasonInternalError, policyNotLoadedReason)
+		return
+	}
+	polDef := pol.Definition()
+	maxDur := o.executionLimit(polDef)
 
 	execCtx, cancelExec := context.WithTimeout(ctx, maxDur)
 	var leaseLost atomic.Bool
 	stopHeartbeat := o.startLeaseHeartbeat(execCtx, cancelExec, sub, claimedAt, &leaseLost)
 	defer stopHeartbeat()
 
-	log := slog.With("id", sub.ID, "attempt", sub.Attempts)
 	defer func() {
 		if r := recover(); r != nil {
 			stopHeartbeat()
@@ -86,7 +98,7 @@ func (o *Orchestrator) ExecuteClaimedSubmission(ctx context.Context, sub api.Sub
 	var hookErr error
 	switch {
 	case len(o.adapters) > 0:
-		hookErr = o.evaluateAdapters(execCtx, &sub)
+		hookErr = o.evaluateAdapters(execCtx, &sub, polDef)
 	case o.execHook != nil:
 		hookSub := sub
 		hookSub.Artifact = o.artifactWithOpenContent(sub)

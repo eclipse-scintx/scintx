@@ -16,13 +16,46 @@ import (
 // finalizeTerminalReports builds the AggregateReport, PolicyReport, and
 // top-level summary fields on sub before it is persisted in a terminal state (#68, #75).
 func (o *Orchestrator) finalizeTerminalReports(sub *api.Submission) {
-	pol := o.policyFor(*sub)
+	pol, ok := o.policyFor(*sub)
+	if !ok {
+		o.finalizeWithoutPolicy(sub)
+		return
+	}
 	polDef := pol.Definition()
 	if sub.Policy == nil {
 		sub.Policy = &api.PolicyReportRef{ID: polDef.ID, Version: polDef.Version}
 	}
 	sub.AggregateReport = o.buildAggregateReport(*sub, polDef)
 	sub.PolicyReport = pol.Evaluate(*sub)
+	copyReportSummary(sub)
+}
+
+// finalizeWithoutPolicy builds the reports of a submission whose policy is no
+// longer loaded. They name that policy, but its rules and capabilities are
+// unknown, so no provider was selected and no rule was evaluated.
+func (o *Orchestrator) finalizeWithoutPolicy(sub *api.Submission) {
+	sub.AggregateReport = o.buildAggregateReport(*sub, api.PolicyDefinition{
+		ID: sub.Policy.ID, Version: sub.Policy.Version, Capabilities: []api.Capability{},
+	})
+	sub.AggregateReport.Providers = []api.ProviderSelection{}
+	sub.PolicyReport = &api.PolicyReport{
+		SchemaVersion:     api.SchemaVersionV1,
+		ID:                "policy-report-" + sub.ID,
+		SubmissionID:      sub.ID,
+		AggregateReportID: sub.AggregateReport.ID,
+		Policy:            *sub.Policy,
+		Artifact:          sub.Artifact,
+		EvaluationStatus:  api.EvaluationFailed,
+		EvidenceStatus:    api.EvidenceUnavailable,
+		PolicyVerdict:     api.VerdictUndetermined,
+		Violations:        []api.TriggeredRule{},
+		Annotations:       []api.TriggeredRule{},
+	}
+	copyReportSummary(sub)
+}
+
+// copyReportSummary sets the top-level summary fields from the two reports.
+func copyReportSummary(sub *api.Submission) {
 	sub.ProviderSummary = summarizeRuns(sub.AggregateReport.ProviderRuns)
 	sub.EvidenceStatus = sub.PolicyReport.EvidenceStatus
 	sub.PolicyVerdict = sub.PolicyReport.PolicyVerdict

@@ -226,7 +226,7 @@ func (sizeCappedContentAdapter) Evaluate(_ context.Context, req adapter.Evaluati
 
 func TestContentAdapterMaxContentBytesMatching(t *testing.T) {
 	blobs, store := newTestBlobs(t), NewMemoryStore()
-	orch := NewOrchestratorWithAdapters(config.Default(), store, blobs, sizeCappedContentAdapter{maxBytes: 8})
+	orch := NewOrchestratorWithAdapters(config.Default(), store, blobs, nil, sizeCappedContentAdapter{maxBytes: 8})
 	defer orch.Shutdown()
 
 	small := submitContent(t, orch, []byte("12345678"))
@@ -365,7 +365,7 @@ func TestDigestAdapterAlgorithmMatching(t *testing.T) {
 	}
 
 	store := NewMemoryStore()
-	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, sha256Adapter)
+	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, nil, sha256Adapter)
 	defer orch.Shutdown()
 
 	matchSub := mustSubmit(t, orch, api.ArtifactInput{
@@ -424,7 +424,7 @@ func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
 	}
 
 	store := NewMemoryStore()
-	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, noCapAdapter, badSchemaAdapter, multiCapAdapter)
+	orch := NewOrchestratorWithAdapters(config.Default(), store, nil, nil, noCapAdapter, badSchemaAdapter, multiCapAdapter)
 	defer orch.Shutdown()
 
 	sub := mustSubmit(t, orch, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
@@ -450,7 +450,7 @@ func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
 		}
 		emptyRepAdapter.desc.SupportedSchemaVersion = api.SchemaVersionV1
 		s2 := NewMemoryStore()
-		o2 := NewOrchestratorWithAdapters(config.Default(), s2, nil, emptyRepAdapter)
+		o2 := NewOrchestratorWithAdapters(config.Default(), s2, nil, nil, emptyRepAdapter)
 		defer o2.Shutdown()
 
 		sub2 := mustSubmit(t, o2, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
@@ -473,7 +473,7 @@ func TestCapabilityCoverageAndOutcomeRecording(t *testing.T) {
 			},
 		}
 		s3 := NewMemoryStore()
-		o3 := NewOrchestratorWithAdapters(config.Default(), s3, nil, deniedAdapter, multiCapAdapter)
+		o3 := NewOrchestratorWithAdapters(config.Default(), s3, nil, nil, deniedAdapter, multiCapAdapter)
 		defer o3.Shutdown()
 
 		sub3 := mustSubmit(t, o3, api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.21"})
@@ -512,11 +512,12 @@ func TestAggregateReportStatesWhatHappened(t *testing.T) {
 	}
 	writePolicy("long-deadline", "")
 	writePolicy("deny-all", "providers:\n  denylist: [osv, ossindex]\n")
+	writePolicy("requests-missing", "providers:\n  requested: [osv, not-installed]\n")
+	writePolicy("allows-missing", "providers:\n  allowlist: [osv, not-installed]\n")
 
 	cfg := config.Default()
-	cfg.Gateway.PoliciesDir = dir
 	store := NewMemoryStore()
-	orch := NewOrchestratorWithAdapters(cfg, store, nil,
+	orch := NewOrchestratorWithAdapters(cfg, store, nil, loadPolicies(t, dir),
 		osv.NewAdapter(osv.Config{BaseURL: srv.URL}, srv.Client()),
 		ossindex.NewAdapter(ossindex.Config{BaseURL: srv.URL, Token: "t"}, srv.Client()))
 	defer orch.Shutdown()
@@ -546,6 +547,19 @@ func TestAggregateReportStatesWhatHappened(t *testing.T) {
 			t.Errorf("got deadline %dms, want the enforced %s", ms, DefaultMaxExecutionDuration)
 		}
 	})
+
+	// A requested provider must answer. An allowlist only permits one.
+	for policyID, want := range map[string]api.EvidenceStatus{
+		"requests-missing": api.EvidencePartial,
+		"allows-missing":   api.EvidenceComplete,
+	} {
+		t.Run(policyID+" ends with "+string(want)+" evidence", func(t *testing.T) {
+			got := waitForStatus(t, store, submit(t, policyID).ID, api.SubmissionCompleted)
+			if got.PolicyVerdict != api.VerdictSatisfied || got.EvidenceStatus != want {
+				t.Fatalf("got %q/%q, want satisfied/%s", got.PolicyVerdict, got.EvidenceStatus, want)
+			}
+		})
+	}
 
 	t.Run("a policy that excludes every provider is named as the reason", func(t *testing.T) {
 		got := waitForStatus(t, store, submit(t, "deny-all").ID, api.SubmissionFailed)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,11 +208,10 @@ func TestExhaustedSubmissionReportsItsGatewayAndDeadline(t *testing.T) {
 				}
 			}
 			cfg := config.Default()
-			cfg.Gateway.PoliciesDir = policiesDir
 			cfg.Gateway.InstanceID = "prod-eu-7"
 			cfg.Gateway.Version = "9.9.9"
 			cfg.Revision = "abc123"
-			orch := NewOrchestrator(cfg, store)
+			orch := newOrchestrator(cfg, store, withPolicies(loadPolicies(t, policiesDir)))
 			defer orch.Shutdown()
 
 			got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
@@ -235,6 +235,61 @@ func TestExhaustedSubmissionReportsItsGatewayAndDeadline(t *testing.T) {
 			}
 			if got.PolicyVerdict != api.VerdictUndetermined || got.EvidenceStatus != api.EvidenceUnavailable || got.ProviderSummary == nil {
 				t.Fatalf("got %q, %q, %+v, want undetermined, unavailable and a summary", got.PolicyVerdict, got.EvidenceStatus, got.ProviderSummary)
+			}
+		})
+	}
+}
+
+// A submission whose policy is gone must not be judged by the default policy,
+// which can be weaker. No provider may run for it either.
+func TestSubmissionWhosePolicyIsGoneFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		claims int // Attempts used up before this gateway starts.
+		reason api.SubmissionReason
+	}{
+		{"at the next attempt", 0, api.ReasonInternalError},
+		{"with no attempt left", DefaultMaxAttempts, api.ReasonMaxAttemptsExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := NewMemoryStore()
+			sub := api.Submission{
+				SchemaVersion: api.SchemaVersionV1, ID: api.NewID("submission"), Status: api.SubmissionAccepted,
+				AcceptedAt: time.Now().UTC(), Artifact: api.ArtifactInput{PURL: "pkg:npm/x@1.0.0"},
+				Policy: &api.PolicyReportRef{ID: "removed", Version: "2.0.0"},
+			}
+			if err := store.PutSubmission(ctx, sub); err != nil {
+				t.Fatal(err)
+			}
+			for range tc.claims {
+				claimed, ok, err := store.ClaimNextSubmission(ctx, time.Now(), time.Minute, DefaultMaxAttempts, nil)
+				if err != nil || !ok {
+					t.Fatalf("claim failed: ok=%v err=%v", ok, err)
+				}
+				if err := store.ReleaseLease(ctx, claimed.ID, claimed.Attempts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var ran atomic.Bool
+			orch := newOrchestrator(config.Default(), store, withTestSettings(0, 0, func(context.Context, api.Submission) error {
+				ran.Store(true)
+				return nil
+			}))
+			defer orch.Shutdown()
+
+			got := waitForStatus(t, store, sub.ID, api.SubmissionFailed)
+			if ran.Load() || got.Reason != tc.reason {
+				t.Fatalf("ran=%v reason=%q, want no run and %q", ran.Load(), got.Reason, tc.reason)
+			}
+			if got.PolicyVerdict != api.VerdictUndetermined || got.EvidenceStatus != api.EvidenceUnavailable {
+				t.Fatalf("got %q/%q, want undetermined/unavailable", got.PolicyVerdict, got.EvidenceStatus)
+			}
+			if rep := got.PolicyReport; rep.Policy != *sub.Policy || rep.EvaluationStatus != api.EvaluationFailed {
+				t.Fatalf("got policy report %+v, want a failed evaluation of %+v", rep, *sub.Policy)
+			}
+			if agg := got.AggregateReport; agg.Policy.ID != "removed" || len(agg.Policy.Capabilities) != 0 || len(agg.Providers) != 0 {
+				t.Fatalf("got aggregate report %+v, want only the ID of the removed policy", agg)
 			}
 		})
 	}

@@ -568,6 +568,9 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 	annotations, _ := evaluateRules(def.Annotations, sub, runs, capCoverage)
 
 	evidence := computeEvidenceStatus(sub.Reports, runs, capCoverage, unresolvedViolations)
+	if evidence == api.EvidenceComplete && requestedProviderMissing(def, sub.AggregateReport) {
+		evidence = api.EvidencePartial
+	}
 	if evidence == api.EvidenceUnavailable && len(violations) == 0 && len(unresolvedViolations) == 0 {
 		// Nothing was scanned. A rule on statuses or provider runs matches
 		// nothing then, and that must not count as a pass.
@@ -603,6 +606,16 @@ func (p *Policy) Evaluate(sub api.Submission) *api.PolicyReport {
 		Violations:       violations,
 		Annotations:      annotations,
 	}
+}
+
+// requestedProviderMissing reports whether this gateway cannot run a provider
+// that the policy requests: it is not registered, or its adapter is unusable.
+// The policy asked for its answer, so the evidence is not complete without it.
+// A requested provider that does not cover the artifact is not missing.
+func requestedProviderMissing(def api.PolicyDefinition, agg *api.AggregateReport) bool {
+	return agg != nil && slices.ContainsFunc(agg.Providers, func(sel api.ProviderSelection) bool {
+		return !sel.Available && slices.Contains(def.Providers.Requested, sel.Slug)
+	})
 }
 
 // summarizeSelectedRuns derives the status of each selected provider run from
@@ -700,7 +713,8 @@ func computeCapabilityCoverage(declared []api.Capability, reports []api.Provider
 	return cov
 }
 
-// computeEvidenceStatus returns complete only when every selected provider run
+// computeEvidenceStatus rates the evidence of the runs (Evaluate also looks at
+// requested providers that could not run). It returns complete only when every selected provider run
 // and every capability the policy declares completed (#75). A capability that no
 // provider covers is missing evidence, even when no rule needs it.
 func computeEvidenceStatus(

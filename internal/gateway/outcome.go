@@ -191,14 +191,14 @@ func (o *Orchestrator) releaseForShutdown(sub api.Submission) {
 	}
 }
 
-func (o *Orchestrator) policyFor(sub api.Submission) *policy.Policy {
-	if sub.Policy != nil && o.policies != nil {
-		if pol, err := o.policies.Resolve(sub.Policy.ID); err == nil {
-			return pol
-		}
+// policyFor returns the policy that sub was accepted under. It returns false
+// when that policy is no longer loaded. A submission stored without a policy
+// uses the default one.
+func (o *Orchestrator) policyFor(sub api.Submission) (*policy.Policy, bool) {
+	id := ""
+	if sub.Policy != nil {
+		id = sub.Policy.ID
 	}
-	if o.policy != nil {
-		return o.policy
-	}
-	return policy.Default()
+	pol, err := o.policies.Resolve(id)
+	return pol, err == nil
 }

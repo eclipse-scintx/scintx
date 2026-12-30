@@ -39,7 +39,6 @@ type Orchestrator struct {
 	execHook func(ctx context.Context, sub api.Submission) error
 	adapters []adapter.ProviderAdapter
 	policies *policy.Catalog
-	policy   *policy.Policy
 	// blobs holds the bytes of uploaded content until its submission is
 	// finished (see content.go). Nil means content uploads are disabled.
 	blobs          blob.Store
@@ -67,14 +66,22 @@ func (o *Orchestrator) HasExecutor() bool { return o.execHook != nil || len(o.ad
 // Tests use it to shorten leases or install an execution hook.
 type orchestratorOption func(*Orchestrator)
 
+// withPolicies sets the policies that submissions are judged by. Without it the
+// gateway knows only the built-in policy. The orchestrator never reads policy
+// files itself, so a file it cannot load is an error of the caller and never a
+// silent switch to other rules.
+func withPolicies(cat *policy.Catalog) orchestratorOption {
+	return func(o *Orchestrator) { o.policies = cat }
+}
+
 // NewOrchestrator constructs a gateway orchestrator and starts its concurrent
-// background worker pool.
+// background worker pool. It knows only the built-in policy.
 func NewOrchestrator(cfg *config.Config, store Store) *Orchestrator {
 	return newOrchestrator(cfg, store)
 }
 
 // NewOrchestratorWithBlobs is NewOrchestrator plus a blob store, which turns
-// on content uploads. The serve command uses it.
+// on content uploads.
 func NewOrchestratorWithBlobs(cfg *config.Config, store Store, blobs blob.Store) *Orchestrator {
 	return newOrchestrator(cfg, store, withBlobs(blobs))
 }
@@ -107,11 +114,6 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 	}
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	uploadTimeout := cfg.Gateway.UploadReadTimeout()
-	cat, err := policy.LoadCatalog(cfg.Gateway.PoliciesDir, cfg.Gateway.DefaultPolicy)
-	if err != nil {
-		cat = policy.DefaultCatalog()
-	}
-	pol, _ := cat.Resolve("")
 	o := &Orchestrator{
 		cfg:                  cfg,
 		store:                store,
@@ -121,8 +123,7 @@ func newOrchestrator(cfg *config.Config, store Store, opts ...orchestratorOption
 		maxExecutionDuration: max(DefaultMaxExecutionDuration, uploadTimeout),
 		pollInterval:         defaultPollInterval,
 		retryBackoff:         DefaultRetryBackoff,
-		policies:             cat,
-		policy:               pol,
+		policies:             policy.DefaultCatalog(),
 		sweepInterval:        defaultSweepInterval,
 		orphanGrace:          defaultOrphanGrace,
 		staleUploadAge:       staleUploadMultiplier * uploadTimeout,

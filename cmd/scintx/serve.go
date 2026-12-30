@@ -143,7 +143,7 @@ func runServe() error {
 	if ok {
 		adapters = append(adapters, ossindex.NewAdapter(ossCfg, nil))
 	}
-	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
+	orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobs, cat, adapters...)
 	srv := server.New(cfg, store, orch)
 	logStartup(cfg, cfgPath, cat, adapters)
 	warnAboutRiskyDefaults(cfg, orch, adapters)
@@ -195,6 +195,26 @@ func logStartup(cfg *config.Config, cfgPath string, cat *policy.Catalog, adapter
 			continue
 		}
 		slog.Info("using provider adapter", providerLogAttrs(prov.Descriptor())...)
+	}
+	warnAboutMissingProviders(cat, adapters)
+}
+
+// warnAboutMissingProviders names each provider that a policy requests but this
+// gateway does not have. Reports under that policy never get complete evidence.
+func warnAboutMissingProviders(cat *policy.Catalog, adapters []adapter.ProviderAdapter) {
+	registered := make(map[string]bool, len(adapters))
+	for _, prov := range adapters {
+		if prov != nil {
+			registered[prov.Descriptor().Slug] = true
+		}
+	}
+	for _, pol := range cat.List() {
+		for _, slug := range pol.Providers.Requested {
+			if !registered[slug] {
+				slog.Warn("policy requests a provider that is not configured: its evidence will be partial at best",
+					"policy", pol.ID, "provider", slug)
+			}
+		}
 	}
 }
 

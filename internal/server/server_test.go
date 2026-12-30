@@ -34,7 +34,7 @@ func newTestServer(t *testing.T, adapters ...adapter.ProviderAdapter) (*Server, 
 	blobs := newTestBlobs(t)
 	var orch *gateway.Orchestrator
 	if len(adapters) > 0 {
-		orch = gateway.NewOrchestratorWithAdapters(cfg, store, blobs, adapters...)
+		orch = gateway.NewOrchestratorWithAdapters(cfg, store, blobs, nil, adapters...)
 	} else {
 		orch = gateway.NewOrchestratorWithExecutor(cfg, store, blobs, succeedingHook)
 	}

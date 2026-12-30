@@ -23,9 +23,11 @@ import (
 
 	"github.com/eclipse-scintx/scintx/adapter/ossindex"
 	"github.com/eclipse-scintx/scintx/adapter/osv"
+	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob/blobtest"
 	"github.com/eclipse-scintx/scintx/internal/config"
 	"github.com/eclipse-scintx/scintx/internal/gateway"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 	"github.com/eclipse-scintx/scintx/internal/server"
 )
 
@@ -264,14 +266,17 @@ func TestResponsesMatchThePublishedSchemas(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(policies, "only-ossindex.yaml"), []byte(contractPolicyYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	cat, err := policy.LoadCatalog(policies, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	hold := make(chan struct{})
 	start := func(upstream http.Handler) string {
 		provider := httptest.NewServer(upstream)
 		t.Cleanup(provider.Close)
 		cfg := config.Default()
-		cfg.Gateway.PoliciesDir = policies
 		store := gateway.NewMemoryStore()
-		orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobtest.Open(t),
+		orch := gateway.NewOrchestratorWithAdapters(cfg, store, blobtest.Open(t), cat,
 			osv.NewAdapter(osv.Config{BaseURL: provider.URL}, provider.Client()),
 			ossindex.NewAdapter(ossindex.Config{BaseURL: provider.URL, Token: "e2e-pat"}, provider.Client()))
 		gw := httptest.NewServer(server.New(cfg, store, orch).Routes())
@@ -372,6 +377,29 @@ func TestResponsesMatchThePublishedSchemas(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("policy no longer loaded", func(t *testing.T) {
+		store := gateway.NewMemoryStore()
+		id := api.NewID("submission")
+		if err := store.PutSubmission(t.Context(), api.Submission{
+			SchemaVersion: api.SchemaVersionV1, ID: id, Status: api.SubmissionAccepted, AcceptedAt: time.Now().UTC(),
+			Artifact: api.ArtifactInput{PURL: lodashPURL}, Policy: &api.PolicyReportRef{ID: "removed", Version: "1.0.0"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		orch := gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
+		gw := httptest.NewServer(server.New(cfg, store, orch).Routes())
+		t.Cleanup(func() { gw.Close(); orch.Shutdown() })
+		orch.Wait()
+		url := gw.URL + submissionsPath + "/" + id
+		if done := read(t, http.MethodGet, url, jsonType, "", http.StatusOK, "submission.schema.json"); done["status"] != "failed" {
+			t.Fatalf("status %v, want failed", done["status"])
+		}
+		for _, name := range []string{"aggregate", "policy"} {
+			read(t, http.MethodGet, url+"/"+name+"-report", jsonType, "", http.StatusOK, name+"-report.schema.json")
+		}
+	})
 
 	t.Run("problems", func(t *testing.T) {
 		const problem = "problem-details.schema.json"

@@ -52,7 +52,7 @@ func startGateway(tb testing.TB, cfg *config.Config, dsn string, adapters ...ada
 	}
 	var orch *gateway.Orchestrator
 	if len(adapters) > 0 {
-		orch = gateway.NewOrchestratorWithAdapters(cfg, store, nil, adapters...)
+		orch = gateway.NewOrchestratorWithAdapters(cfg, store, nil, nil, adapters...)
 	} else {
 		orch = gateway.NewOrchestratorWithExecutor(cfg, store, nil, succeedingHook)
 	}

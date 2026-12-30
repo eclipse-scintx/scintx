@@ -238,10 +238,8 @@ func TestPolicySelectsProviders(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "select.yaml"), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cfg := config.Default()
-			cfg.Gateway.PoliciesDir = dir
 			store := NewMemoryStore()
-			orch := newOrchestrator(cfg, store, func(o *Orchestrator) {
+			orch := newOrchestrator(config.Default(), store, withPolicies(loadPolicies(t, dir)), func(o *Orchestrator) {
 				o.adapters = []adapter.ProviderAdapter{
 					osv.NewAdapter(osv.Config{BaseURL: upstream.URL}, upstream.Client()),
 					ossindex.NewAdapter(ossindex.Config{BaseURL: upstream.URL, Token: "t"}, upstream.Client()),

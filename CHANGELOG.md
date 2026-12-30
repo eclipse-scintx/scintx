@@ -149,6 +149,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was scanned. `baseline-security` now declares only `threats` and
   `vulnerabilities`. It used to list `health`, `licenses` and `integrity` too,
   which no provider covers, and still report `complete`.
+- `evidenceStatus` is `partial` when the policy requests a provider that the
+  gateway does not have. It used to be `complete`.
+- A submission whose policy is no longer loaded ends as `failed` with an
+  `undetermined` verdict. It used to be judged by the default policy, which
+  could be weaker. The `capabilities` in its aggregate report are empty.
+- The gateway loads policy files once. It used to load them a second time and
+  switch to the built-in policy without a message if that failed.
 - A submission that fails with `max_attempts_exceeded` is evaluated with its own
   policy. Its report used to list the rules of `baseline-security`.
 - `make compose-check` runs in its own Compose project. Its cleanup used to

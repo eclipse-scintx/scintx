@@ -17,6 +17,7 @@ import (
 	"github.com/eclipse-scintx/scintx/api"
 	"github.com/eclipse-scintx/scintx/internal/blob"
 	"github.com/eclipse-scintx/scintx/internal/config"
+	"github.com/eclipse-scintx/scintx/internal/policy"
 )
 
 // This file wires registered adapter.ProviderAdapter implementations into the
@@ -24,11 +25,14 @@ import (
 // compatible provider adapters and store their normalized ProviderReport list.
 
 // NewOrchestratorWithAdapters constructs an Orchestrator that evaluates claimed
-// submissions against the provided adapter.ProviderAdapter instances.
+// submissions against the provided adapter.ProviderAdapter instances. The serve
+// command uses it. policies is the loaded catalog; nil means only the built-in
+// policy.
 func NewOrchestratorWithAdapters(
 	cfg *config.Config,
 	store Store,
 	blobs blob.Store,
+	policies *policy.Catalog,
 	adapters ...adapter.ProviderAdapter,
 ) *Orchestrator {
 	copied := make([]adapter.ProviderAdapter, 0, len(adapters))
@@ -37,7 +41,7 @@ func NewOrchestratorWithAdapters(
 			copied = append(copied, a)
 		}
 	}
-	return newOrchestrator(cfg, store, withBlobs(blobs), func(o *Orchestrator) {
+	return newOrchestrator(cfg, store, withBlobs(blobs), withPolicies(policies), func(o *Orchestrator) {
 		o.adapters = copied
 	})
 }
@@ -47,9 +51,8 @@ func NewOrchestratorWithAdapters(
 // multi-provider evaluations bound latency by the slowest provider rather than
 // the sum of providers, and attaches their normalized ProviderReport outputs to
 // sub.Reports in deterministic registration order.
-func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission) error {
+func (o *Orchestrator) evaluateAdapters(ctx context.Context, sub *api.Submission, polDef api.PolicyDefinition) error {
 	artIn, inputType := o.prepareAdapterArtifact(sub)
-	polDef := o.policyFor(*sub).Definition()
 	matched := o.matchAdapters(artIn, inputType, polDef)
 	if len(matched) == 0 {
 		for _, prov := range o.adapters {
