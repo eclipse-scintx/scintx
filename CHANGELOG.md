@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A policy rule that compares a severity, finding type, status or error code
   with a value that does not exist, such as `"Critical"`, is refused at
   startup. The rule never matched, so it let every artifact pass.
+- A policy rule that names a check under the wrong capability, such as
+  `vulnerabilities.checks["malware"]`, is refused at startup. No provider could
+  ever evaluate it.
 - `evidenceStatus` is `complete` only when every capability the policy declares
   was scanned. `baseline-security` now declares only `threats` and
   `vulnerabilities`. It used to list `health`, `licenses` and `integrity` too,

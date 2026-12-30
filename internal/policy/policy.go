@@ -404,6 +404,32 @@ func checkValue(field, value string, allowed []string) error {
 	return fmt.Errorf("unknown %s value %q (expected one of %q)", field, value, allowed)
 }
 
+// capabilityChecks lists the checks of each capability (see api.Check).
+var capabilityChecks = map[api.Capability][]api.Check{
+	api.CapabilityVulnerabilities: {api.CheckKnownVulnerabilities, api.CheckExploitability, api.CheckReachability},
+	api.CapabilityThreats:         {api.CheckMalware, api.CheckTyposquatting, api.CheckInstallScripts, api.CheckObfuscation},
+	api.CapabilityLicenses:        {api.CheckLicenseDetection, api.CheckLicenseCompatibility},
+	api.CapabilityHealth:          {api.CheckMaintainerActivity, api.CheckScorecard, api.CheckAbandonment},
+	api.CapabilityIntegrity:       {api.CheckSignatureVerification, api.CheckSLSAProvenance, api.CheckChecksumMatch},
+	api.CapabilityDependencies:    {api.CheckDependencyGraph, api.CheckSBOMExtraction},
+}
+
+// checkBelongs refuses a check that capName does not have. No provider can ever
+// evaluate such a rule. An empty chk means that the rule names no check, and
+// validateRuleMap refuses an unknown capability.
+func checkBelongs(capName api.Capability, chk api.Check, expr string) error {
+	if chk == "" {
+		return nil
+	}
+	if !chk.IsValid() {
+		return fmt.Errorf("unknown check %q in expression %q", chk, expr)
+	}
+	if capName.IsValid() && !slices.Contains(capabilityChecks[capName], chk) {
+		return fmt.Errorf("capability %q has no check %q in expression %q", capName, chk, expr)
+	}
+	return nil
+}
+
 func parseFindingAtom(raw, fullNorm string) (findingAtom, error) {
 	m := findingAtomRe.FindStringSubmatch(strings.TrimSpace(raw))
 	if m == nil {
@@ -437,8 +463,8 @@ func parseExpression(raw string) (*parsedExpr, error) {
 	}
 	if m := findingAnyHeaderRe.FindStringSubmatch(norm); m != nil {
 		chk := api.Check(m[2])
-		if chk != "" && !chk.IsValid() {
-			return nil, fmt.Errorf("unknown check %q in expression %q", chk, norm)
+		if err := checkBelongs(api.Capability(m[1]), chk, norm); err != nil {
+			return nil, err
 		}
 		rawClauses, err := splitTopLevelAnd(strings.TrimSpace(m[3]))
 		if err != nil || len(rawClauses) == 0 {
@@ -478,8 +504,8 @@ func parseExpression(raw string) (*parsedExpr, error) {
 	}
 	if m := findingSizeRe.FindStringSubmatch(norm); m != nil {
 		chk := api.Check(m[2])
-		if chk != "" && !chk.IsValid() {
-			return nil, fmt.Errorf("unknown check %q in expression %q", chk, norm)
+		if err := checkBelongs(api.Capability(m[1]), chk, norm); err != nil {
+			return nil, err
 		}
 		return &parsedExpr{
 			target:     "findings",

@@ -235,6 +235,61 @@ func TestRuleValuesMustExist(t *testing.T) {
 	}
 }
 
+// A check under the wrong capability can never be evaluated, so the gateway must
+// refuse the policy. Every check must stay usable under its own capability.
+func TestRuleChecksMustBelongToTheirCapability(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "schema", "provider-report.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs struct {
+			CapabilityReport struct {
+				Properties struct {
+					Checks struct {
+						PropertyNames struct {
+							Enum []api.Check `json:"enum"`
+						} `json:"propertyNames"`
+					} `json:"checks"`
+				} `json:"properties"`
+			} `json:"capabilityReport"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	checks := schema.Defs.CapabilityReport.Properties.Checks.PropertyNames.Enum
+	if len(checks) == 0 {
+		t.Fatal("the schema lists no checks")
+	}
+	for _, chk := range checks {
+		owners := 0
+		for capName, own := range capabilityChecks {
+			belongs := slices.Contains(own, chk)
+			if belongs {
+				owners++
+			}
+			for _, suffix := range []string{`.size() > 0`, `.any(f => f.severity == "high")`} {
+				when := string(capName) + `.checks["` + string(chk) + `"].findings` + suffix
+				def := Default().def
+				def.Capabilities = []api.Capability{capName}
+				def.Violations = map[string]api.PolicyRule{"rule": {When: when}}
+				def.Annotations = nil
+				err := Validate(&def)
+				if belongs && err != nil {
+					t.Error(err)
+				}
+				if !belongs && (err == nil || !strings.Contains(err.Error(), "has no check")) {
+					t.Errorf("%s: got error %v, want the check refused", when, err)
+				}
+			}
+		}
+		if owners != 1 {
+			t.Errorf("check %q belongs to %d capabilities, want 1", chk, owners)
+		}
+	}
+}
+
 func TestEvaluateVerdictsViolationsAnnotationsAndEvidence(t *testing.T) {
 	pol := Default()
 	art := api.ArtifactInput{PURL: "pkg:npm/lodash@4.17.20"}
