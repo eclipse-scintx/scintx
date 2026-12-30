@@ -131,6 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The database holds the provider reports of a submission once. They used to be
+  stored a second time inside the aggregate report. API responses are the same.
 - A policy's `evaluationDeadline` counts from the time a submission is accepted
   and covers all retries. Every attempt used to get the full time again. A retry
   that could only start after the deadline is not made.

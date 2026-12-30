@@ -7,7 +7,6 @@ package gateway
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -111,8 +110,8 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		return api.Submission{}, queueEmpty, err
 	}
 
-	var sub api.Submission
-	if err := json.Unmarshal([]byte(payload), &sub); err != nil {
+	sub, err := decodeSubmission(payload)
+	if err != nil {
 		return api.Submission{}, queueEmpty, err
 	}
 
@@ -142,7 +141,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 		sub.Attempts++
 	}
 
-	newPayload, err := json.Marshal(sub)
+	newPayload, err := encodeSubmission(sub)
 	if err != nil {
 		return api.Submission{}, queueEmpty, err
 	}
@@ -154,7 +153,7 @@ func (s *SQLStore) claimOneCandidate(ctx context.Context, now time.Time, leaseDu
 	// be written back to "running", and a lease renewed in between must not
 	// be overwritten.
 	res, err := tx.ExecContext(ctx, s.dialect(claimUpdateSQLite, claimUpdatePostgres),
-		string(sub.Status), sub.Attempts, newLease, completedAt, string(newPayload), sub.ID, prevAttempts, s.leaseArg(now, 0),
+		string(sub.Status), sub.Attempts, newLease, completedAt, newPayload, sub.ID, prevAttempts, s.leaseArg(now, 0),
 	)
 	if err != nil {
 		return api.Submission{}, queueEmpty, err

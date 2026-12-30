@@ -7,7 +7,6 @@ package gateway
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -86,7 +85,7 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	if !sub.Reason.ValidFor(sub.Status) {
 		return fmt.Errorf("invalid submission reason %q for status %q", sub.Reason, sub.Status)
 	}
-	payload, err := json.Marshal(sub)
+	payload, err := encodeSubmission(sub)
 	if err != nil {
 		return fmt.Errorf("marshal submission %s: %w", sub.ID, err)
 	}
@@ -96,7 +95,7 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 	}
 
 	if sub.Status == api.SubmissionAccepted && sub.Attempts == 0 {
-		return s.insertAccepted(ctx, sub, completedAt, string(payload))
+		return s.insertAccepted(ctx, sub, completedAt, payload)
 	}
 	// "accepted" is only ever the first state. A submission that has been
 	// claimed (attempts > 0) must never go back to it. Without this check the
@@ -106,7 +105,7 @@ func (s *SQLStore) PutSubmission(ctx context.Context, sub api.Submission) error 
 		return fmt.Errorf("invalid submission state transition for %s: a claimed submission cannot return to %q", sub.ID, sub.Status)
 	}
 
-	return s.execFencedTransition(ctx, sub, completedAt, string(payload))
+	return s.execFencedTransition(ctx, sub, completedAt, payload)
 }
 
 // insertAccepted and execFencedTransition are in sql_transition.go.
@@ -120,8 +119,8 @@ func (s *SQLStore) GetSubmission(ctx context.Context, id string) (api.Submission
 	} else if err != nil {
 		return api.Submission{}, false, err
 	}
-	var sub api.Submission
-	if err := json.Unmarshal([]byte(payload), &sub); err != nil {
+	sub, err := decodeSubmission(payload)
+	if err != nil {
 		return api.Submission{}, false, fmt.Errorf("unmarshal submission %s: %w", id, err)
 	}
 	return sub, true, nil
